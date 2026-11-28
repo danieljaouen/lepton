@@ -94,8 +94,7 @@ In a virtual machine the picture is at most three times the SNES's
 (768x672): full screen, or a bigger window, shows it that size in the
 middle, black around it. UTM's display stopped showing a bigger moving
 picture (the screen kept its old one while the game played on); on a
-computer of its own, the picture fills the screen. A picture bigger than
-the first window's also comes fewer times a second (about 40 at 3x),
-while the game itself runs at full speed.
+computer of its own, the picture fills the screen. Any size shows every
+frame the game makes (60 a second), as fast as the display shows them.
 
 <!-- commands: snes -->

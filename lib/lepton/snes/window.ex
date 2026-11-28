@@ -39,13 +39,6 @@ defmodule Lepton.SNES.Window do
   @pause 119
   @watchdog_ms 3000
   @vm_picture {768, 672}
-  # Screen lines a second the window may change: what a 2x window (448
-  # lines) at 60 frames takes. A virtual machine's display copies every
-  # changed line out to its window on the host; past what it keeps up
-  # with, the host falls behind and the whole picture hangs while the
-  # machine runs on (a full screen, 800 lines at 60, did that in UTM).
-  # Bigger than 2x, the game shows fewer pictures a second instead.
-  @lines_per_second 27_000
 
   require Logger
   @key_r 19
@@ -102,7 +95,6 @@ defmodule Lepton.SNES.Window do
       busy: false,
       shown: nil,
       last_draw: nil,
-      draw_timer: nil,
       frame: nil,
       drawn: false,
       buttons: 0,
@@ -206,7 +198,6 @@ defmodule Lepton.SNES.Window do
   def handle_info({:snes_pad_removed, player}, st), do: {:noreply, show(st, "player #{player + 1}'s pad unplugged")}
 
   def handle_info(:title, st), do: {:noreply, %{st | c: Client.request(st.c, st.ids.top, :set_title, [title(st)])}}
-  def handle_info(:draw, st), do: {:noreply, draw(%{st | draw_timer: nil})}
 
   # The emulator sends 50 or 60 pictures a second while the game runs:
   # none for a while (not paused) means it's stuck, which is logged
@@ -472,17 +463,6 @@ defmodule Lepton.SNES.Window do
   # Nothing new since the last (black, until the first frame comes).
   defp draw(%{frame: nil, drawn: true} = st), do: st
 
-  defp draw(%{frame: frame, last_draw: last} = st) when frame != nil and last != nil do
-    # (the lines that change: the picture's, not the black around it)
-    wait = interval(elem(picture(st.w, st.h, st.cap), 3)) - (System.monotonic_time(:millisecond) - last)
-
-    cond do
-      wait <= 0 -> really_draw(st)
-      st.draw_timer -> st
-      true -> %{st | draw_timer: Process.send_after(self(), :draw, wait)}
-    end
-  end
-
   defp draw(st), do: really_draw(st)
 
   defp really_draw(st) do
@@ -498,11 +478,6 @@ defmodule Lepton.SNES.Window do
     # (the next frame waits for the compositor to let this buffer go, and to show this one)
     %{st | c: c, busy: true, shown: shown, frame: nil, drawn: true, last_draw: System.monotonic_time(:millisecond)}
   end
-
-  @doc false
-  # The least time between pictures `h` lines tall: 60 a second up to 448
-  # lines, fewer above (a full screen of 800: about 33).
-  def interval(h), do: max(div(1000 * h, Application.get_env(:lepton, :snes_lines_per_second, @lines_per_second)), 16)
 
   @doc false
   # Where the frontend puts the picture in a `w` by `h` window: the
