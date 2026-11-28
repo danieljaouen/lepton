@@ -36,6 +36,10 @@ defmodule Lepton.Sound do
   # The software volume control: 0..255, from -51 dB to 0 dB (softvol's defaults).
   @soft_max 255
   @soft_min_db -51.0
+  @aplay "/usr/libexec/lepton/aplay"
+  # The mixer's format (`mix/1`), and how far ahead of it sound is written.
+  @mix_rate 48_000
+  @lead_ms 150
 
   # -- the volume -------------------------------------------------------------------------------------
 
@@ -100,6 +104,106 @@ defmodule Lepton.Sound do
   end
 
   defp play_alsa(chunks, rate, channels, out) do
+    if File.exists?(@aplay), do: play_mixed(chunks, rate, channels, out), else: play_card(chunks, rate, channels, out)
+  end
+
+  # Through aplay to the mixer (dmix) Firefox and the SNES play through:
+  # everything plays at once. A card opened directly plays one stream, so
+  # the Radio and Firefox's videos took turns.
+  #
+  # Paced here, a little ahead of the clock: a pipe holds a third of a
+  # second, and the Media Player counts what it has handed over as played.
+  defp play_mixed(chunks, rate, channels, out) do
+    target = %{rate: @mix_rate, channels: 2}
+
+    port =
+      Port.open({:spawn_executable, @aplay}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: ~w(-q -t raw -f S16_LE -r #{@mix_rate} -c 2 -D lepton_mix),
+        env: [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{mix_config(out.card)}"}]
+      ])
+
+    try do
+      Enum.reduce(chunks, {System.monotonic_time(:millisecond), 0}, fn data, {start, frames} ->
+        gain = case output() do
+          {:ok, now} -> now.gain
+          _ -> out.gain
+        end
+
+        data = convert(data, rate, channels, target, gain)
+        true = Port.command(port, data)
+        frames = frames + div(byte_size(data), 4)
+        now = System.monotonic_time(:millisecond)
+        ahead = div(frames * 1000, @mix_rate) - (now - start)
+
+        cond do
+          # (a pause in what comes, a station's network: the clock starts again from here)
+          ahead < 0 ->
+            {now - div(frames * 1000, @mix_rate), frames}
+
+          ahead > @lead_ms ->
+            Process.sleep(ahead - @lead_ms)
+            {start, frames}
+
+          true ->
+            {start, frames}
+        end
+      end)
+      |> then(fn {start, frames} ->
+        receive do
+          {^port, {:exit_status, s}} when s != 0 -> {:error, aplay_error(port, s)}
+        after
+          0 ->
+            # (aplay plays the rest and stops; this returns once it has been heard)
+            Port.close(port)
+            Process.sleep(max(0, div(frames * 1000, @mix_rate) - (System.monotonic_time(:millisecond) - start)))
+            :ok
+        end
+      end)
+    rescue
+      # (aplay stopped: it couldn't open the mixer)
+      ArgumentError -> {:error, aplay_error(port, nil)}
+    end
+  end
+
+  # What aplay said before it stopped.
+  defp aplay_error(port, status) do
+    said =
+      Stream.repeatedly(fn ->
+        receive do
+          {^port, {:data, d}} -> d
+          {^port, {:exit_status, _}} when status == nil -> nil
+        after
+          if(status, do: 0, else: 500) -> nil
+        end
+      end)
+      |> Enum.take_while(& &1)
+      |> Enum.join()
+      |> String.split("\n", trim: true)
+      |> List.last()
+
+    "the sound card didn't open#{if said, do: " (#{said})"}"
+  end
+
+  @doc """
+  The ALSA configuration aplay plays through: card `n`'s mixer, the one
+  Firefox's configuration (`alsa_config/0`) names, so they share it.
+  """
+  def mix_config(n) do
+    path = "/run/lepton/sound-#{n}.conf"
+    text = mix(n) <> "\n"
+
+    if File.read(path) != {:ok, text} do
+      File.mkdir_p("/run/lepton")
+      File.write(path, text)
+    end
+
+    path
+  end
+
+  defp play_card(chunks, rate, channels, out) do
     with {:ok, pcm} <- ALSA.open_pcm(out.card, out.device, rate, channels) do
       try do
         Enum.each(chunks, fn data ->

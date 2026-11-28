@@ -116,7 +116,8 @@ stream drops, `radio` opens it again.
 - "FFmpeg isn't installed": `sudo app install ffmpeg`.
 - "no sound card": the pictures still play, without sound. In a virtual
   machine, add a sound device (see [Sound](sound.html)).
-- "is in use": another program (Firefox, say) has the sound card. Stop
-  it there.
+- "the sound card didn't open": something outside Lepton's mixer holds
+  the card. Sound from Firefox, games and the Radio plays alongside
+  the Media Player.
 - Anything else: FFmpeg's words about it are in
   `~/.cache/lepton/ffmpeg.log`.

@@ -92,10 +92,16 @@ defmodule LeptonBuild.Image do
     brcmfmac brcmfmac-cyw brcmfmac-bca brcmfmac-wcc
   )
 
-  # The musl-linked Wi-Fi programs (Alpine), kept apart from ERTS's glibc
+  # The musl-linked programs (Alpine), kept apart from ERTS's glibc
   # libraries: binaries in /usr/libexec/lepton, libraries in /usr/lib/musl.
   # ({package, path in it}; installed as /usr/libexec/lepton/BASENAME)
-  @musl_programs [{"wpa_supplicant", "sbin/wpa_supplicant"}, {"hostapd", "usr/sbin/hostapd"}, {"e2fsprogs", "sbin/e2fsck"}]
+  # aplay: Lepton's sound goes through it to ALSA's mixer (Lepton.Sound).
+  @musl_programs [
+    {"wpa_supplicant", "sbin/wpa_supplicant"},
+    {"hostapd", "usr/sbin/hostapd"},
+    {"e2fsprogs", "sbin/e2fsck"},
+    {"alsa-utils", "usr/bin/aplay"}
+  ]
   @musl_lib_dir "/usr/lib/musl"
 
   @lib_dir "/usr/lib/aarch64-linux-gnu"
@@ -579,7 +585,16 @@ defmodule LeptonBuild.Image do
         {:symlink, "#{@musl_lib_dir}/libc.musl-aarch64.so.1", "../ld-musl-aarch64.so.1"},
         # Search only Alpine's libraries: /usr/lib also holds glibc's libssl.
         {:file, "/etc/ld-musl-aarch64.path", 0o644, {:data, @musl_lib_dir <> "\n"}}
-      ]
+      ] ++ alsa_config(src)
+  end
+
+  # alsa-lib's configuration (/usr/share/alsa), which aplay reads.
+  defp alsa_config(src) do
+    root = Path.join(src["alsa-lib"].dir, "usr/share/alsa")
+    files = Path.wildcard(Path.join(root, "**/*"))
+    dirs = for f <- files, File.dir?(f), do: {:dir, Path.join("/usr/share/alsa", Path.relative_to(f, root)), 0o755}
+    regular = for f <- files, File.regular?(f), do: {:file, Path.join("/usr/share/alsa", Path.relative_to(f, root)), 0o644, {:path, f}}
+    [{:dir, "/usr/share/alsa", 0o755}] ++ dirs ++ regular
   end
 
   defp musl_closure([], _available, acc), do: acc

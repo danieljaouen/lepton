@@ -49,7 +49,11 @@ defmodule LeptonBuild.Sources do
     {"main", "libcom_err"},
     {"main", "libblkid"},
     {"main", "libuuid"},
-    {"main", "libeconf"}
+    {"main", "libeconf"},
+    # aplay, through which Lepton's own sound joins the mixer (dmix) that
+    # Firefox plays through, so both play at once (Lepton.Sound).
+    {"main", "alsa-lib"},
+    {"main", "alsa-utils"}
   ]
 
   @alpine_firmware ~w(mediatek rtw88 rtw89 rtlwifi realtek rtl_bt ath9k_htc brcm cypress other)
@@ -146,7 +150,8 @@ defmodule LeptonBuild.Sources do
 
   # -- Alpine ----------------------------------------------------------------
 
-  defp fetch_alpine({repo, name}) do
+  @doc false
+  def fetch_alpine({repo, name}) do
     base = "#{@alpine_mirror}/#{@alpine_branch}/#{repo}/aarch64"
     index = alpine_index(base, repo)
     version = Map.get(index, name) || raise "alpine package #{name} not found"

@@ -132,6 +132,13 @@ defmodule Lepton.SoundTest do
       assert Sound.alsa_config() =~ ~r/softvol; slave.pcm "lepton_mix".*\n.*type dmix/
 
       assert Sound.beep(440, 100) == :ok
+      # Several at once, through the mixer Firefox plays through (the Radio and a video)
+      assert File.exists?("/usr/libexec/lepton/aplay")
+      t0 = System.monotonic_time(:millisecond)
+      tasks = for hz <- [440, 550, 660], do: Task.async(fn -> Sound.play([Sound.tone(hz, 600)], 48_000, 1) end)
+      assert Enum.map(tasks, &Task.await(&1, 10_000)) == [:ok, :ok, :ok]
+      # (together, not one after another)
+      assert System.monotonic_time(:millisecond) - t0 < 1_700
       path = Path.join(tmp_dir("wavplay"), "t.wav")
       data = Sound.tone(330, 100, 22050)
       File.write!(path, "RIFF" <> <<36 + byte_size(data)::little-32>> <> "WAVEfmt " <> <<16::little-32, 1::little-16, 1::little-16, 22050::little-32, 44100::little-32, 2::little-16, 16::little-16>> <> "data" <> <<byte_size(data)::little-32>> <> data)

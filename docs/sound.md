@@ -52,6 +52,10 @@ plug it in and hands back when you unplug it, and so do
 `bt`). `sound use 0` keeps sound on card 0 instead, `sound use bluetooth`
 on the headphones; `sound use auto` goes back to the one added last.
 
+Everything plays at once, mixed: the Radio, the Media Player, `play`,
+`beep`, games and Firefox's tabs all go through ALSA's mixer (dmix) on
+the card that plays.
+
 The volume works in software: each card gets a volume control of
 Lepton's (`Lepton Playback Volume`), and Lepton's sounds and Firefox's
 are made quieter, or silent when muted, before they reach the card. The
@@ -73,9 +77,6 @@ Intel HD Audio, played on the Mac's speakers too.
 ## What it doesn't do yet
 
 - Recording: microphones and line-in.
-- Mixing Lepton's own sounds with Firefox's: Firefox's tabs and windows
-  play together, mixed, but while Firefox plays, `beep` and `play` may
-  say the device is in use.
 - Files other than WAV for `play` (Firefox plays the web's formats).
 - Bluetooth headset microphones (headphones play; see [Bluetooth](bluetooth.html)).
 
