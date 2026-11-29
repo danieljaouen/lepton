@@ -21,6 +21,13 @@ the IRC window has the keyboard; clicking one brings the IRC window
 forward on that channel. On the desktop the window's title says where you
 are (`IRC: #lepton`), and goes back to what it was when irc quits. CTCP VERSION, PING and TIME are answered.
 
+A connection that drops (or goes quiet: a PING after a minute of
+silence, and no answer within another) is tried again by itself, after
+5 s, 10 s, 30 s, 1 min, 2 min, then every 5 min, until it's back; the
+status bar counts down, and the channels you were in are joined again
+without taking you from the window you're reading. `/disconnect` stops
+the trying.
+
 Lines you type go to the window's channel or person; a line starting
 with `/` is a command (`//` sends one that starts with `/`). Text pasted
 in several lines is sent a line at a time.
@@ -44,7 +51,8 @@ in several lines is sent a line at a time.
 ## COMMANDS
 
 - `/connect NETWORK | HOST[:PORT] [-plain]` (`/server`), `/disconnect
-  [NETWORK] [MESSAGE]`, `/reconnect [NETWORK]`.
+  [NETWORK] [MESSAGE]` (while it's waiting to reconnect: stop trying),
+  `/reconnect [NETWORK]`.
 - `/join CHANNEL [KEY]` (`/j`; the `#` may be left out), `/part
   [CHANNEL] [MESSAGE]`.
 - `/msg NICK|CHANNEL TEXT`, `/query NICK [TEXT]` (a window for talking

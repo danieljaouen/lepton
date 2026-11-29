@@ -365,9 +365,30 @@ defmodule Lepton.Cron do
         {_, text} = StringIO.contents(out)
         for line <- String.split(text, "\n", trim: true), do: log.("(#{account.name}) #{line}")
         if status != 0, do: log.("(#{account.name}) exited with status #{status}: #{job.command}")
+        mail_output(job, account, env, text, status, log)
       end)
 
     beam
+  end
+
+  # MAILTO=ADDRESS[,ADDRESS]: a job that printed anything mails it there
+  # (as Vixie cron's do), through the owner's mail settings (Lepton.Mail).
+  # Unset or empty: no mail.
+  defp mail_output(job, account, env, text, status, log) do
+    to = (job.env["MAILTO"] || "") |> String.split(",", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+    if to != [] and String.trim(text) != "" do
+      host = Lepton.Sys.hostname()
+      note = if status != 0, do: "\n(exited with status #{status})\n", else: ""
+      subject = "Cron <#{account.name}@#{host}> #{String.slice(job.command, 0, 120)}"
+      message = Lepton.Mail.compose(%{to: to, subject: subject, body: text <> note})
+      {:ok, err} = StringIO.open("")
+      ctx = %Lepton.Ctx{user: account.name, env: env, cwd: env["HOME"], stdout: err, stderr: err}
+      sent = Lepton.Mail.deliver(ctx, message, [], headers: true, from: job.env["MAILFROM"], who: "cron")
+      {_, problems} = StringIO.contents(err)
+      for line <- String.split(problems, "\n", trim: true), do: log.("(#{account.name}) #{line}")
+      if sent == 0, do: log.("(#{account.name}) MAIL (#{Enum.join(to, ", ")})")
+    end
   end
 
   # -- the daemon (crond) -----------------------------------------------------------------------

@@ -9,7 +9,8 @@ catches up on the last five.
 You don't run `crond` yourself: the `cron` service runs it, and is on by
 default. Its log, `svc logs cron`, shows each job as it starts
 (`(alice) CMD (date)`), what the jobs print, and the exit status of jobs
-that fail.
+that fail; a job with `MAILTO` set mails what it printed (`(alice) MAIL
+(me@example.com)`).
 
     svc status cron
     sudo svc disable --now cron   # turn cron off
@@ -17,4 +18,4 @@ that fail.
 
 ## SEE ALSO
 
-crontab(1), svc(1), journalctl(1)
+crontab(1), svc(1), journalctl(1), sendmail(1)

@@ -94,6 +94,20 @@ The ones you'll use most:
 - `/topic`, `/names`, `/whois nick`
 - `/connect network`, `/disconnect`, `/quit`
 
+## When the connection drops
+
+Connections get lost: a server restarts, the network goes away, a Tor
+circuit breaks. `irc` notices, even when nothing says so: when a server
+has been quiet for a minute it sends a PING, and with no answer a minute
+later it takes the connection for dead (a "ping timeout"). Then it
+connects again by itself, after 5 seconds, then 10, 30, a minute, 2
+minutes and every 5 minutes after that, until it's back. The status bar
+counts down to the next try; each channel's window says it was
+disconnected and why. Once back, you're in your channels again, and you
+stay in the window you were reading.
+
+`/disconnect NETWORK` stops the trying; `/reconnect NETWORK` tries now.
+
 ## Logs
 
 Every channel and conversation is logged, as irssi's autolog does: a
@@ -309,8 +323,8 @@ log on
 - `network NAME HOST [PORT] [tls | plain | insecure] [tor]`: a network
   to `/connect` to by name (`tor`: always through [Tor](#over-tor)). Without any, `libera` and `oftc` are there.
 - `autoconnect NAME...`: connected to when `irc` starts without one.
-- `autojoin NAME #channel...`: joined on connecting (again after a
-  `/reconnect`, with the channels you were in).
+- `autojoin NAME #channel...`: joined on connecting (and again on
+  reconnecting, with the channels you were in).
 - `sasl NAME ACCOUNT PASSWORD`, `password NAME PASSWORD` (a server
   password).
 - `cert NAME FILE`: log in with a key instead (see [above](#logging-in-with-a-key)).

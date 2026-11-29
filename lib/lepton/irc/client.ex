@@ -43,9 +43,10 @@ defmodule Lepton.IRC.Client do
   @impl true
   def init({owner, opts}) do
     Process.monitor(owner)
-    opts = Map.merge(%{port: if(Map.get(opts, :tls, true), do: 6697, else: 6667), tls: true, insecure: false, password: nil, sasl: nil, cert: nil}, opts)
+    # Keep-alive: a PING after `ping_after` ms of silence; no answer in `ping_timeout` ms, the connection's dead (checked each `tick` ms).
+    opts = Map.merge(%{port: if(Map.get(opts, :tls, true), do: 6697, else: 6667), tls: true, insecure: false, password: nil, sasl: nil, cert: nil, ping_after: 60_000, ping_timeout: 60_000, tick: 10_000}, opts)
     nick = opts[:nick] || "lepton"
-    st = %{owner: owner, opts: opts, sock: nil, mod: nil, nick: nick, tries: 0, registered: false, caps: [], ls: []}
+    st = %{owner: owner, opts: opts, sock: nil, mod: nil, nick: nick, tries: 0, registered: false, caps: [], ls: [], last_rx: now(), ping_sent: nil}
     {:ok, st, {:continue, :connect}}
   end
 
@@ -61,7 +62,8 @@ defmodule Lepton.IRC.Client do
 
     case connect(host, port, st.opts) do
       {:ok, mod, sock} ->
-        st = %{st | sock: sock, mod: mod}
+        st = %{st | sock: sock, mod: mod, last_rx: now()}
+        Process.send_after(self(), :keepalive, st.opts.tick)
         tell(st, {:status, "Connected to #{host}:#{port}; logging in as #{st.nick}"})
         if st.opts.password, do: out(st, Message.build("PASS", [st.opts.password]))
         out(st, "CAP LS 302")
@@ -157,6 +159,9 @@ defmodule Lepton.IRC.Client do
 
   @impl true
   def handle_info({proto, sock, data}, %{sock: sock} = st) when proto in [:tcp, :ssl] do
+    # (anything from the server: it's there)
+    st = %{st | last_rx: now(), ping_sent: nil}
+
     st =
       case String.trim_trailing(data, "\n") |> String.trim_trailing("\r") do
         "" -> st
@@ -183,7 +188,33 @@ defmodule Lepton.IRC.Client do
     {:stop, :normal, st}
   end
 
+  # Quiet for a while: a PING; still nothing long after it: the connection's gone
+  # (a Tor circuit broken, a network that dropped it without a word).
+  def handle_info(:keepalive, %{sock: nil} = st), do: {:noreply, st}
+
+  def handle_info(:keepalive, st) do
+    t = now()
+
+    cond do
+      st.ping_sent && t - st.ping_sent >= st.opts.ping_timeout ->
+        close(st)
+        tell(st, {:closed, "no answer from the server for #{div(t - st.last_rx, 1000)} s (ping timeout)"})
+        {:stop, :normal, %{st | sock: nil}}
+
+      st.ping_sent == nil and t - st.last_rx >= st.opts.ping_after ->
+        out(st, "PING :lepton-#{t}")
+        Process.send_after(self(), :keepalive, st.opts.tick)
+        {:noreply, %{st | ping_sent: t}}
+
+      true ->
+        Process.send_after(self(), :keepalive, st.opts.tick)
+        {:noreply, st}
+    end
+  end
+
   def handle_info(_, st), do: {:noreply, st}
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   # -- the protocol's housekeeping; everything goes on to the owner too --
 

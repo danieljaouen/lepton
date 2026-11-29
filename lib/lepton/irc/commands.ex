@@ -10,7 +10,7 @@ defmodule Lepton.IRC.Commands do
   # {name, aliases, usage, what it does}: /help shows them.
   @commands [
     {"connect", ["server"], "/connect [NETWORK | HOST[:PORT]] [-plain]", "connect to a network (named in your settings) or a server"},
-    {"disconnect", [], "/disconnect [NETWORK] [MESSAGE]", "leave the window's network (or NETWORK)"},
+    {"disconnect", [], "/disconnect [NETWORK] [MESSAGE]", "leave the window's network (or NETWORK), or stop reconnecting to it"},
     {"reconnect", [], "/reconnect [NETWORK]", "disconnect and connect again"},
     {"join", ["j"], "/join CHANNEL [KEY]", "join a channel (and go to its window)"},
     {"part", ["leave"], "/part [CHANNEL] [MESSAGE]", "leave a channel (this one)"},
@@ -170,8 +170,9 @@ defmodule Lepton.IRC.Commands do
   defp command("disconnect", args, st) do
     {net, msg} = net_arg(st, args)
 
+    # (also while it's waiting to reconnect: that stops)
     case Session.net(st, net) do
-      %{client: c} when c != nil -> {st, [{:disconnect, net, if(msg == "", do: "Leaving", else: msg)}]}
+      %{} -> {st, [{:disconnect, net, if(msg == "", do: "Leaving", else: msg)}]}
       _ -> {st, [{:message, "Not connected#{if net, do: " to " <> net, else: ""}"}]}
     end
   end

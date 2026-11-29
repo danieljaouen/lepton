@@ -319,9 +319,12 @@ defmodule Lepton.HTTPD do
     end
   end
 
+  @doc "A file's MIME type, by its extension (`application/octet-stream` when unknown)."
+  def content_type(file), do: Map.get(@types, String.downcase(Path.extname(file)), "application/octet-stream")
+
   defp send_file(conn, req, file, cfg) do
     %{size: size, mtime: mtime} = File.stat!(file, time: :posix)
-    type = Map.get(@types, String.downcase(Path.extname(file)), "application/octet-stream")
+    type = content_type(file)
     modified = mtime |> DateTime.from_unix!() |> Calendar.strftime("%a, %d %b %Y %H:%M:%S GMT")
     headers = [{"Content-Type", type}, {"Content-Length", to_string(size)}, {"Last-Modified", modified}]
     send_data(conn, head(200, headers ++ connection_header(req)))

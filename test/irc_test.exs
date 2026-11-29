@@ -187,6 +187,17 @@ defmodule Lepton.IRCTest do
     assert elem(Session.take_log(st2), 0) == []
   end
 
+  test "joining shows a new channel's window; joining it again (after a reconnect) leaves you where you are" do
+    st = session()
+    {st, _} = ev(st, ":me!u@h JOIN #a")
+    assert Session.current(st).name == "#a"
+    st = Session.switch(st, 0)
+    st = Session.closed(st, "net", "timeout")
+    {st, _} = ev(st, ":srv 001 me :Welcome again")
+    {st, _} = ev(st, ":me!u@h JOIN #a")
+    assert st.current == 0 and Enum.at(st.windows, 1).joined
+  end
+
   test "desktop notices: not for the window you're looking at while IRC has the keyboard" do
     st = session()
     {st, _} = ev(st, ":me!u@h JOIN #a")
@@ -494,9 +505,20 @@ defmodule Lepton.IRCTLSTest do
 
   @tag :network
   test "TLS to a real network: Libera.Chat" do
-    {:ok, c} = Client.start(self(), host: "irc.libera.chat", port: 6697, tls: true, nick: "lepton#{:rand.uniform(99999)}")
-    assert_receive {:irc, ^c, {:registered, _}}, 30_000
-    Client.quit(c, "test")
+    # (up to three tries: a server out there, reached over whatever network the machine has)
+    registered =
+      Enum.find_value(1..3, fn _ ->
+        {:ok, c} = Client.start(self(), host: "irc.libera.chat", port: 6697, tls: true, nick: "lepton#{:rand.uniform(99999)}")
+
+        receive do
+          {:irc, ^c, {:registered, nick}} -> Client.quit(c, "test"); nick
+          {:irc, ^c, {:closed, _}} -> nil
+        after
+          30_000 -> Client.quit(c, "test"); nil
+        end
+      end)
+
+    assert registered
   end
 end
 
@@ -600,5 +622,118 @@ defmodule Lepton.IRCCertTest do
     assert_receive {:got, "AUTHENTICATE +"}, 5000
     assert_receive {:irc, ^c, {:registered, "key"}}, 5000
     refute_received {:irc, ^c, {:status, "SASL login failed" <> _}}
+  end
+end
+
+defmodule Lepton.IRCReconnectTest do
+  use ExUnit.Case
+  import Lepton.TestHelpers
+
+  alias Lepton.IRC.{Client, Message, UI}
+
+  defp eventually(fun, tries) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(100); eventually(fun, tries - 1)
+    end
+  end
+
+  # A server for `plan`'s connections, one after another: for each, :pong
+  # (answers PINGs) or :silent (never does), and :drop_after_join (closes
+  # the connection once the client has joined a channel).
+  defp server(test, plan) do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, packet: :line, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(l)
+
+    spawn_link(fn ->
+      for {how, n} <- Enum.with_index(plan, 1) do
+        {:ok, s} = :gen_tcp.accept(l)
+        send(test, {:accepted, n})
+        serve(s, test, how, n)
+      end
+
+      Process.sleep(:infinity)
+    end)
+
+    port
+  end
+
+  defp serve(s, test, how, n) do
+    case :gen_tcp.recv(s, 0, 20_000) do
+      {:ok, line} ->
+        line = String.trim(line)
+        send(test, {:got, n, line})
+        put = &:gen_tcp.send(s, &1 <> "\r\n")
+        m = Message.parse(line)
+
+        case {m.command, how} do
+          {"NICK", _} -> put.(":srv 001 #{hd(m.params)} :Welcome #{n}")
+          {"PING", :pong} -> put.(":srv PONG srv :" <> List.last(m.params))
+          {"JOIN", :drop_after_join} -> put.(":t!u@h JOIN #{hd(m.params)}"); Process.sleep(100); :gen_tcp.close(s)
+          {"JOIN", _} -> put.(":t!u@h JOIN #{hd(m.params)}")
+          _ -> :ok
+        end
+
+        if m.command == "JOIN" and how == :drop_after_join, do: :ok, else: serve(s, test, how, n)
+
+      _ ->
+        :ok
+    end
+  end
+
+  test "keep-alive: a PING when it's quiet; no answer, the connection is called dead" do
+    port = server(self(), [:silent])
+    {:ok, c} = Client.start(self(), host: "127.0.0.1", port: port, tls: false, nick: "t", ping_after: 300, ping_timeout: 400, tick: 50)
+    assert_receive {:irc, ^c, {:registered, "t"}}, 5000
+    assert_receive {:got, 1, "PING :lepton-" <> _}, 3000
+    assert_receive {:irc, ^c, {:closed, why}}, 3000
+    assert why =~ "ping timeout"
+
+    port = server(self(), [:pong])
+    {:ok, c} = Client.start(self(), host: "127.0.0.1", port: port, tls: false, nick: "t", ping_after: 200, ping_timeout: 300, tick: 50)
+    assert_receive {:irc, ^c, {:registered, "t"}}, 5000
+    assert_receive {:got, 1, "PING :lepton-" <> _}, 3000
+    # answered: still there, pinging again when it's quiet again
+    assert_receive {:got, 1, "PING :lepton-" <> _}, 3000
+    refute_received {:irc, ^c, {:closed, _}}
+    Client.quit(c)
+  end
+
+  test "irc reconnects when the connection is lost, and rejoins its channels; /disconnect stops it" do
+    port = server(self(), [:drop_after_join, :drop_after_join, :pong])
+    home = tmp_dir("ircre")
+    {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+    ctx = %Lepton.Ctx{cwd: home, env: %{"HOME" => home, "TERM" => "xterm", "NO_COLOR" => "1"}, user: nil, tty: tty, stdin: tty, stdout: tty, stderr: tty}
+    task = Task.async(fn -> UI.run(ctx, ["127.0.0.1:#{port}"], nick: "t", plain: true, retry_delays: [1500]) end)
+
+    shown = fn ->
+      {_, agent} = :sys.get_state(tty).backend
+      Lepton.Screen.new(24, 100) |> Lepton.Screen.feed(Lepton.TTY.Capture.output(agent)) |> Lepton.Screen.text()
+    end
+
+    count = fn text -> length(String.split(shown.(), text)) - 1 end
+    type = fn text -> for k <- String.graphemes(text <> "\r"), do: Lepton.TTY.input(tty, k) end
+
+    assert_receive {:got, 1, "NICK t"}, 5000
+    assert eventually(fn -> shown.() =~ "Welcome 1" end, 50)
+    type.("/join #lepton")
+    assert_receive {:got, 1, "JOIN #lepton"}, 5000
+    # dropped: said in the channel's window; the wait counts down in the status bar
+    assert eventually(fn -> shown.() =~ "Disconnected: the server closed the connection" end, 50)
+    assert eventually(fn -> shown.() =~ ~r/127\.0\.0\.1: reconnecting in [12] s/ end, 30)
+    # then connected again, and #lepton joined again, by itself
+    assert_receive {:accepted, 2}, 5000
+    assert_receive {:got, 2, "JOIN #lepton"}, 5000
+    Lepton.TTY.input(tty, "\e1")
+    assert eventually(fn -> shown.() =~ "Welcome 2" end, 50)
+    assert shown.() =~ "Reconnecting to 127.0.0.1 in 2 s (try 1;"
+    # dropped again (in again in between: the waits start over); /disconnect calls it off
+    assert eventually(fn -> count.("Reconnecting to 127.0.0.1 in 2 s (try 1;") == 2 end, 50)
+    type.("/disconnect 127.0.0.1")
+    assert eventually(fn -> shown.() =~ "Stopped reconnecting to 127.0.0.1" end, 30)
+    refute_receive {:accepted, 3}, 2500
+    type.("/quit bye")
+    assert Task.await(task, 5000) == 0
   end
 end

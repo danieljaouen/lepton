@@ -247,10 +247,12 @@ defmodule Lepton.IRC.Session do
     chan = hd(m.params)
 
     if c.from_me do
+      new? = find(st, c.net, chan) == nil
       {st, i} = ensure(st, c.net, chan, :channel)
       st = update_window(st, i, &%{&1 | joined: true, names: %{}, name: chan, names_shown: false})
       st = add(st, i, %{kind: :join, text: "You have joined #{chan}"}, 1)
-      {switch(st, i), [{:send, c.net, Message.build("MODE", [chan])}]}
+      # (a new window is shown; joining again after a reconnect leaves you where you are)
+      {if(new?, do: switch(st, i), else: st), [{:send, c.net, Message.build("MODE", [chan])}]}
     else
       in_window(st, c.net, chan, fn st, i ->
         st

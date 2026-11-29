@@ -63,7 +63,9 @@ defmodule Lepton.IRC.UI do
         st
       end
 
-    ui = %{ctx: ctx, tty: tty, input: %Input{}, message: nil, list: :auto, color: Lepton.Style.color?(ctx), key_ref: nil, last_click: nil, prefix: nil, plain: opts[:plain] == true, log_dir: Log.dir(ctx, config), opened: %{}, title: nil, restore_title: desktop_title(), notices: %{}}
+    ui = %{ctx: ctx, tty: tty, input: %Input{}, message: nil, list: :auto, color: Lepton.Style.color?(ctx), key_ref: nil, last_click: nil, prefix: nil, plain: opts[:plain] == true, log_dir: Log.dir(ctx, config), opened: %{}, title: nil, restore_title: desktop_title(), notices: %{},
+      # reconnecting after a connection is lost: per network, how many tries and when the next
+      retry: %{}, retry_delays: opts[:retry_delays] || [5_000, 10_000, 30_000, 60_000, 120_000, 300_000], client_opts: opts[:client_opts] || []}
 
     TTY.set_mode(tty, :raw)
     TTY.write(tty, "\e[?1049h\e[?25l\e[?2004h" <> Lepton.ListMouse.on())
@@ -98,6 +100,10 @@ defmodule Lepton.IRC.UI do
       {:irc, pid, event} ->
         {st, ui} = irc(st, ui, pid, event)
         {st, ui} = drain(st, ui)
+        loop(st, ui)
+
+      {:retry, net, ref} ->
+        {st, ui} = retry(st, ui, net, ref)
         loop(st, ui)
 
       {:notice_closed, id, reason} ->
@@ -236,9 +242,38 @@ defmodule Lepton.IRC.UI do
             effects(effects, st, ui)
 
           {:status, text} -> {Session.status(st, net, text), ui}
-          {:registered, nick} -> {Session.update_net(st, net, &%{&1 | nick: nick}), ui}
-          {:closed, reason} -> {Session.closed(st, net, reason), ui}
+          # (in: the next loss starts the waits over)
+          {:registered, nick} -> {Session.update_net(st, net, &%{&1 | nick: nick}), %{ui | retry: Map.delete(ui.retry, net)}}
+          {:closed, reason} -> st |> Session.closed(net, reason) |> schedule_retry(ui, net)
         end
+    end
+  end
+
+  # -- reconnecting ------------------------------------------------------------------
+
+  # The connection was lost (not /disconnect, not /quit): try again after a
+  # wait, longer after each failed try (5 s, 10 s, 30 s, 1 min, 2 min, then
+  # every 5 min), until it's back or you /disconnect.
+  defp schedule_retry(st, %{quitting: true} = ui, _net), do: {st, ui}
+
+  defp schedule_retry(st, ui, net) do
+    attempt = (get_in(ui.retry, [net, :attempt]) || 0) + 1
+    delay = Enum.at(ui.retry_delays, attempt - 1) || List.last(ui.retry_delays)
+    ref = make_ref()
+    Process.send_after(self(), {:retry, net, ref}, delay)
+    secs = max(div(delay + 999, 1000), 1)
+    st = Session.status(st, net, "Reconnecting to #{net} in #{secs} s (try #{attempt}; /disconnect #{net} stops it)")
+    {st, %{ui | retry: Map.put(ui.retry, net, %{attempt: attempt, ref: ref, at: System.monotonic_time(:millisecond) + delay})}}
+  end
+
+  # The wait is over: connect again (unless it was called off, or it's back already).
+  defp retry(st, ui, net, ref) do
+    with %{ref: ^ref} = r <- ui.retry[net],
+         %{client: nil, network: n} <- Session.net(st, net) do
+      {st, ui} = effect({:connect, n}, st, ui)
+      {st, %{ui | retry: Map.put(ui.retry, net, %{r | ref: nil, at: nil})}}
+    else
+      _ -> {st, ui}
     end
   end
 
@@ -254,19 +289,24 @@ defmodule Lepton.IRC.UI do
   end
 
   defp effect({:connect, n}, st, ui) do
-    {:ok, pid} = Client.start(self(), Config.client_opts(st.config, n, ui.ctx.env))
+    {:ok, pid} = Client.start(self(), Config.client_opts(st.config, n, ui.ctx.env) ++ ui.client_opts)
     st = Session.connecting(st, n, pid)
     via = if Map.get(n, :tor), do: ", through Tor", else: ""
     {Session.status(st, n.name, "Connecting to #{n.name} (#{n.host}:#{n.port}#{if n.tls, do: ", TLS", else: ", not encrypted"}#{via})"), ui}
   end
 
+  # (and no more reconnecting to it)
   defp effect({:disconnect, net, msg}, st, ui) do
+    waiting = ui.retry[net] != nil and ui.retry[net].ref != nil
+    ui = %{ui | retry: Map.delete(ui.retry, net)}
+
     case Session.net(st, net) do
       %{client: c} when c != nil ->
         Client.quit(c, msg)
         {Session.closed(st, net, "you disconnected"), ui}
 
-      _ -> {st, ui}
+      _ when waiting -> {Session.status(st, net, "Stopped reconnecting to #{net}"), %{ui | message: "Stopped reconnecting to #{net}"}}
+      _ -> {st, %{ui | message: "Not connected to #{net}"}}
     end
   end
 
@@ -632,7 +672,9 @@ defmodule Lepton.IRC.UI do
       if(act != [], do: [br.("Act: " <> Enum.join(act, ","))], else: []) ++
       if(w.scroll > 0, do: [style(ui, "-- more --", :act3) <> sgr(ui, :bar)], else: []) ++
       # (a /list coming in: how many so far)
-      for({net, got} <- st.listing, do: br.("listing #{net}: #{length(got)} channels"))
+      for({net, got} <- st.listing, do: br.("listing #{net}: #{length(got)} channels")) ++
+      # (a connection lost: when the next try is)
+      for({net, %{at: at}} when at != nil <- ui.retry, do: br.("#{net}: reconnecting in #{max(div(at - System.monotonic_time(:millisecond) + 999, 1000), 0)} s"))
 
     line = if ui.message, do: " " <> ui.message, else: " " <> Enum.join(parts, " ")
     sgr(ui, :bar) <> fit(line, cols) <> sgr(ui, :bar) <> reset(ui)

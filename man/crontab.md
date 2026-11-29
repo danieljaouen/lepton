@@ -43,6 +43,8 @@ Times are local, in the time zone `date` shows (see `timedatectl`).
 Other lines:
 
 - `NAME=value` sets an environment variable for the jobs after it.
+  `MAILTO=ADDRESS[,ADDRESS]`: what the jobs after it print is mailed
+  there (`MAILTO=` turns it off); `MAILFROM=` sets the sender.
 - Blank lines and lines starting with `#` are ignored.
 
 In a command, `%` ends the command: what follows is given to it as
@@ -55,7 +57,9 @@ Jobs run with `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH` and `LANG`
 set, plus your `NAME=value` lines, in your home directory, by the shell
 without its startup files (`~/.zshrc` aliases are not loaded). What a
 job prints, and a failing job's exit status, go to the cron log: `svc
-logs cron`.
+logs cron`; with `MAILTO` set, a job that printed anything also mails
+it there (subject `Cron <USER@HOST> COMMAND`), through your mail
+settings (sendmail(1)). A job that prints nothing sends nothing.
 
 ## OPTIONS
 
@@ -74,4 +78,4 @@ logs cron`.
 
 ## SEE ALSO
 
-crond(1), svc(1), date(1), https://trylepton.app/docs/cron.html
+crond(1), svc(1), date(1), sendmail(1), https://trylepton.app/docs/cron.html

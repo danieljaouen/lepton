@@ -56,7 +56,8 @@ Times are **local**, in the time zone `date` shows (see [time](time.html)): a jo
 
 ## The log
 
-What a job prints goes to the cron log, not to a terminal or mail:
+What a job prints goes to the cron log, not to a terminal (and by
+mail too, with `MAILTO`: below):
 
 ```sh
 svc logs cron       # recent lines
@@ -67,6 +68,24 @@ svc logs cron -f    # follow it
 Nov 20 03:00:00 cron[105]: (alice) CMD (rsync -a ~/notes/ /media/BACKUP/notes/)
 Nov 20 03:00:01 cron[105]: (alice) exited with status 23: rsync -a ~/notes/ /media/BACKUP/notes/
 ```
+
+## Mail: MAILTO
+
+With a `MAILTO` line, a job that prints anything mails it to you, as
+cron always has: set up [sending mail](mail.html) once, then
+
+```text
+MAILTO=me@example.com
+0 3 * * * rsync -a ~/notes/ /media/BACKUP/notes/
+```
+
+The message's subject is `Cron <alice@lepton> rsync -a ...`, its text
+what the job printed (and its exit status, when that isn't 0). A job
+that prints nothing sends nothing, so a quiet backup stays quiet until
+something goes wrong. Several addresses go with commas; `MAILTO=` (empty)
+turns it off for the lines after it; `MAILFROM=` sets the sender. It
+goes through your own mail settings (`~/.config/lepton/mail`, else the
+system's); a mail that can't be sent is noted in the cron log.
 
 ## The service
 

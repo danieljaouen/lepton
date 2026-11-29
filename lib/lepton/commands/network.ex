@@ -82,6 +82,104 @@ defmodule Lepton.Commands.Network do
     end
   end
 
+  defcmd "sendmail", "send a message (read from standard input) through your mail provider's server, as sendmail and msmtp do",
+    usage: "sendmail [-t] [-i] [-v] [-f FROM] [-F NAME] [RECIPIENT...]" do
+    {opts, rcpts} = getopt(args, "tivf:F:r:o:b:")
+    sendmail(opts, rcpts, ctx)
+  end
+
+  defp sendmail(%{"b" => mode}, _rcpts, ctx) when mode != "m" do
+    IO.err(ctx, "sendmail: -b#{mode} isn't supported: this sendmail hands each message to your mail server at once (no queue, no daemon)")
+    64
+  end
+
+  defp sendmail(opts, rcpts, ctx) do
+    text = Lepton.IO.read_all(ctx.stdin)
+    # (traditionally a line with a dot alone ends the message; -i and -oi: it doesn't)
+    text = if opts["i"] || opts["o"] == "i", do: text, else: text |> String.split(~r/\r?\n\.\r?\n|\r?\n\.\z|\A\.\r?\n/, parts: 2) |> hd()
+    Lepton.Mail.deliver(ctx, text, rcpts, from: opts["f"] || opts["r"], name: opts["F"], headers: opts["t"] == true, verbose: opts["v"] == true, who: "sendmail")
+  end
+
+  defcmd "mail", "send a quick message: mail -s SUBJECT ADDRESS (the text from standard input, or typed), with attachments",
+    usage: "mail [-s SUBJECT] [-c ADDRS] [-b ADDRS] [-a FILE]... [-r FROM] [-v] ADDRESS..." do
+    case mail_args(args, %{to: [], cc: [], bcc: [], files: [], subject: nil, from: nil, verbose: false}) do
+      {:error, msg} ->
+        IO.err(ctx, "mail: " <> msg)
+        IO.err(ctx, "usage: mail [-s SUBJECT] [-c ADDRS] [-b ADDRS] [-a FILE]... [-r FROM] [-v] ADDRESS...")
+        64
+
+      %{to: [], cc: [], bcc: []} ->
+        IO.err(ctx, "mail: who to? mail [-s SUBJECT] ADDRESS... (this mail sends; Lepton keeps no mailbox to read)")
+        64
+
+      o ->
+        mail_send(o, ctx)
+    end
+  end
+
+  # -s SUBJECT, -c/-b ADDRS (comma lists), -a FILE (again for more), -r FROM, -v; the rest: addresses.
+  defp mail_args([], o), do: %{o | files: Enum.reverse(o.files)}
+  defp mail_args(["-s", s | rest], o), do: mail_args(rest, %{o | subject: s})
+  defp mail_args(["-c", a | rest], o), do: mail_args(rest, %{o | cc: o.cc ++ split_addrs(a)})
+  defp mail_args(["-b", a | rest], o), do: mail_args(rest, %{o | bcc: o.bcc ++ split_addrs(a)})
+  defp mail_args(["-a", f | rest], o), do: mail_args(rest, %{o | files: [f | o.files]})
+  defp mail_args(["-r", f | rest], o), do: mail_args(rest, %{o | from: f})
+  defp mail_args(["-v" | rest], o), do: mail_args(rest, %{o | verbose: true})
+  defp mail_args(["--" | rest], o), do: mail_args([], %{o | to: o.to ++ Enum.flat_map(rest, &split_addrs/1)})
+  defp mail_args([flag], _o) when flag in ~w(-s -c -b -a -r), do: {:error, "#{flag} needs a value"}
+  defp mail_args(["-" <> _ = flag | _], _o) when flag != "-", do: {:error, "no option #{flag}"}
+  defp mail_args([a | rest], o), do: mail_args(rest, %{o | to: o.to ++ split_addrs(a)})
+
+  defp split_addrs(s), do: s |> String.split(",", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+  defp mail_send(o, ctx) do
+    files =
+      Enum.reduce_while(o.files, {:ok, []}, fn f, {:ok, acc} ->
+        path = Lepton.Ctx.path(ctx, f)
+
+        with :ok <- Lepton.Users.check_read(ctx, path),
+             {:ok, bytes} <- File.read(path) do
+          {:cont, {:ok, acc ++ [{Path.basename(path), Lepton.HTTPD.content_type(path), bytes}]}}
+        else
+          {:error, why} -> {:halt, {:error, "#{f}: #{:file.format_error(why)}"}}
+        end
+      end)
+
+    case files do
+      {:error, why} ->
+        IO.err(ctx, "mail: " <> why)
+        66
+
+      {:ok, attachments} ->
+        typed? = Lepton.TTY.tty?(ctx.stdin)
+        subject = o.subject || if(typed?, do: ask_line(ctx, "Subject: "), else: "")
+        if typed?, do: IO.puts(ctx, "(the message: end it with a line holding a dot, or Ctrl-D)")
+        body = if typed?, do: typed_body(ctx, []), else: Lepton.IO.read_all(ctx.stdin)
+        text = Lepton.Mail.compose(%{to: o.to, cc: o.cc, bcc: o.bcc, subject: subject, body: body, attachments: attachments})
+        status = Lepton.Mail.deliver(ctx, text, [], from: o.from, headers: true, verbose: o.verbose, who: "mail")
+        if status == 0 and typed?, do: IO.puts(ctx, "Sent to #{Enum.join(o.to ++ o.cc ++ o.bcc, ", ")}.")
+        status
+    end
+  end
+
+  defp ask_line(ctx, prompt) do
+    IO.write(ctx, prompt)
+
+    case Lepton.IO.read_line(ctx) do
+      :eof -> ""
+      line -> String.trim_trailing(line, "\n")
+    end
+  end
+
+  # Typed at a terminal: up to a line with a dot alone, or the end (Ctrl-D).
+  defp typed_body(ctx, acc) do
+    case Lepton.IO.read_line(ctx) do
+      :eof -> acc |> Enum.reverse() |> Enum.join()
+      line ->
+        if String.trim_trailing(line, "\n") == ".", do: acc |> Enum.reverse() |> Enum.join(), else: typed_body(ctx, [line | acc])
+    end
+  end
+
   defcmd "ip", "show / manipulate network interfaces, addresses and routes", usage: "ip [addr|link|route]" do
     case args do
       [obj | _] when obj in ["r", "route"] -> routes(ctx)

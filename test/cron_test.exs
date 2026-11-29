@@ -106,6 +106,48 @@ defmodule Lepton.CronTest do
       refute_received {:log, "(alice) not now"}
     end
 
+    test "MAILTO: a job that prints mails it there (through the owner's mail settings); none that's quiet; MAILTO= stops it", %{homes: homes} do
+      {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, packet: :line, reuseaddr: true, ip: {127, 0, 0, 1}])
+      {:ok, port} = :inet.port(l)
+      me = self()
+
+      spawn_link(fn ->
+        {:ok, s} = :gen_tcp.accept(l)
+        :gen_tcp.send(s, "220 ok\r\n")
+
+        serve = fn serve, rcpts ->
+          case :gen_tcp.recv(s, 0, 10_000) do
+            {:ok, "RCPT TO:<" <> r} -> :gen_tcp.send(s, "250 ok\r\n"); serve.(serve, [String.trim_trailing(r, ">\r\n") | rcpts])
+            {:ok, "DATA" <> _} ->
+              :gen_tcp.send(s, "354 go\r\n")
+              data = Stream.repeatedly(fn -> elem(:gen_tcp.recv(s, 0, 5000), 1) end) |> Enum.take_while(&(&1 != ".\r\n")) |> Enum.join()
+              send(me, {:mail, rcpts, data})
+              :gen_tcp.send(s, "250 queued\r\n")
+              serve.(serve, rcpts)
+
+            {:ok, "QUIT" <> _} -> :gen_tcp.send(s, "221 bye\r\n")
+            {:ok, _} -> :gen_tcp.send(s, "250 ok\r\n"); serve.(serve, rcpts)
+            _ -> :ok
+          end
+        end
+
+        serve.(serve, [])
+      end)
+
+      File.mkdir_p!(Path.join(homes, "alice/.config/lepton"))
+      File.write!(Path.join(homes, "alice/.config/lepton/mail"), "host 127.0.0.1\nport #{port}\ntls off\nfrom alice@x.test\n")
+      :ok = Cron.install("alice", "MAILTO=boss@x.test\n15 10 * * * echo the report; exit 2\n15 10 * * * true\nMAILTO=\n15 10 * * * echo not mailed\n")
+      log = fn line -> send(me, {:log, line}) end
+      beams = Cron.run_due({{2026, 11, 20}, {10, 15, 0}}, log, home: &Path.join(homes, &1.name))
+      for b <- beams, ref = Process.monitor(b), do: assert_receive({:DOWN, ^ref, _, _, _}, 10_000)
+
+      assert_received {:mail, ["boss@x.test"], data}
+      assert data =~ ~r/Subject: Cron <alice@[^>]+> echo the report; exit 2\r\n/
+      assert data =~ "From: alice@x.test\r\n" and data =~ "\r\n\r\nthe report\r\n\r\n(exited with status 2)\r\n"
+      assert_received {:log, "(alice) MAIL (boss@x.test)"}
+      refute_received {:mail, _, _}
+    end
+
     test "the cron service is on by default, and stays off once disabled" do
       assert "cron" in Services.defaults()
       assert Services.enabled?("cron")
