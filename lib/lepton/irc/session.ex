@@ -7,7 +7,8 @@ defmodule Lepton.IRC.Session do
   `event/3` applies a message from a server; `Lepton.IRC.Commands` the
   lines you type. Both return `{session, effects}`, the effects being
   what the program around it does: `{:send, net, line}`, `{:connect,
-  network}`, `{:disconnect, net, message}`, `{:notify, summary, body}`,
+  network}`, `{:disconnect, net, message}`, `{:notify, summary, body, {net, window}}` (the window it's
+  about, nil: none in particular),
   `{:message, text}`, `{:config, fun}`, `:quit`.
 
   Activity, as irssi's: 1 for joins, parts and the like, 2 for messages,
@@ -417,7 +418,7 @@ defmodule Lepton.IRC.Session do
 
   defp handle("INVITE", m, c, st) do
     chan = List.last(m.params)
-    {notice_here(st, c.net, %{kind: :info, text: "#{m.nick} invites you to #{chan} (/join #{chan})", hl: true}, 3), [{:notify, "IRC: invitation to #{chan}", "from #{m.nick}"}]}
+    {notice_here(st, c.net, %{kind: :info, text: "#{m.nick} invites you to #{chan} (/join #{chan})", hl: true}, 3), [{:notify, "IRC: invitation to #{chan}", "from #{m.nick}", {c.net, nil}}]}
   end
 
   defp handle("ERROR", m, c, st), do: {status(st, c.net, "Error: " <> (List.last(m.params) || ""), :error), []}
@@ -528,7 +529,7 @@ defmodule Lepton.IRC.Session do
 
     notify =
       if hl and kind != :notice,
-        do: [{:notify, if(chan, do: "#{nick} in #{target}", else: nick), Message.strip(text)}],
+        do: [{:notify, if(chan, do: "#{nick} in #{target}", else: nick), Message.strip(text), {c.net, Enum.at(st.windows, i).name}}],
         else: []
 
     {st, notify}

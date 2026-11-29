@@ -110,6 +110,47 @@ defmodule Lepton.Tor do
     end
   end
 
+  @doc """
+  At power-off, after the services are stopped: wait (up to `timeout`
+  ms) until the tor program has really exited (it's told to by
+  `Lepton.Sys.guard/3` once its service is gone), then make sure, so it
+  isn't still writing its state when the data partition goes read-only.
+  `proc` for tests.
+  """
+  def await_stopped(timeout \\ 5_000, proc \\ "/proc") do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    wait_gone(deadline, proc)
+  end
+
+  defp wait_gone(deadline, proc) do
+    case pids(proc) do
+      [] ->
+        :ok
+
+      pids ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(100)
+          wait_gone(deadline, proc)
+        else
+          for p <- pids, do: Lepton.Sys.shim("kill", ["-KILL", p])
+          :killed
+        end
+    end
+  end
+
+  @doc "The tor programs running (as the tor account): their process IDs."
+  def pids(proc \\ "/proc") do
+    for entry <- File.ls!(proc),
+        entry =~ ~r/^\d+$/,
+        {:ok, status} <- [File.read(Path.join([proc, entry, "status"]))],
+        status =~ ~r/^Name:\s+tor\s*$/m,
+        status =~ ~r/^Uid:\s+#{@uid}\s/m,
+        not (status =~ ~r/^State:\s+Z/m),
+        do: entry
+  rescue
+    _ -> []
+  end
+
   @doc "Is something answering on 127.0.0.1:#{@socks}?"
   def listening? do
     case :gen_tcp.connect(~c"127.0.0.1", @socks, [:binary, active: false], 500) do

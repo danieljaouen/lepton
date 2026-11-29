@@ -86,8 +86,8 @@ defmodule Lepton.IRCTest do
 
     # talk: a highlight (the nick, or a highlight word) notifies
     {st, []} = ev(st, ":op!o@h PRIVMSG #elixir :hello all")
-    {st, [{:notify, "op in #elixir", "hey me, look"}]} = ev(st, ":op!o@h PRIVMSG #elixir :hey me, look")
-    {st, [{:notify, _, _}]} = ev(st, ":plain!p@h PRIVMSG #elixir :the BEAM is nice")
+    {st, [{:notify, "op in #elixir", "hey me, look", {"net", "#elixir"}}]} = ev(st, ":op!o@h PRIVMSG #elixir :hey me, look")
+    {st, [{:notify, _, _, _}]} = ev(st, ":plain!p@h PRIVMSG #elixir :the BEAM is nice")
     {st, []} = ev(st, ":plain!p@h PRIVMSG #elixir :meme")
     [last, beam, hey, hello | _] = Session.current(st).lines
     assert {hello.hl, hey.hl, beam.hl, last.hl} == {false, true, true, false} and hello.prefix == "@" and hello.kind == :msg
@@ -99,7 +99,7 @@ defmodule Lepton.IRCTest do
     assert Session.sorted_names(Session.current(st), Session.net(st, "net")) |> Enum.take(3) == ["~founder", "@op", "@plain"]
 
     # a private message: its own window, with activity 3, and a notice on the desktop
-    {st, [{:notify, "friend", "psst"}]} = ev(st, ":friend!f@h PRIVMSG me :psst")
+    {st, [{:notify, "friend", "psst", {"net", "friend"}}]} = ev(st, ":friend!f@h PRIVMSG me :psst")
     q = Session.find(st, "net", "friend")
     assert Enum.at(st.windows, q).kind == :query and Enum.at(st.windows, q).activity == 3
     assert Session.next_active(st) == q
@@ -185,6 +185,17 @@ defmodule Lepton.IRCTest do
     st2 = %{st | config: %{st.config | log: false}}
     {st2, _} = ev(st2, ":friend!f@h PRIVMSG me :again")
     assert elem(Session.take_log(st2), 0) == []
+  end
+
+  test "desktop notices: not for the window you're looking at while IRC has the keyboard" do
+    st = session()
+    {st, _} = ev(st, ":me!u@h JOIN #a")
+    {st, _} = ev(st, ":me!u@h JOIN #b")
+    assert Session.current(st).name == "#b"
+    assert UI.quiet?(st, {"net", "#b"}, true)
+    refute UI.quiet?(st, {"net", "#b"}, false)
+    refute UI.quiet?(st, {"net", "#a"}, true)
+    refute UI.quiet?(st, {"net", nil}, true)
   end
 
   test "windows: switching sees the activity and leaves a trackbar; /go; closing renumbers" do

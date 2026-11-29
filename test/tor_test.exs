@@ -59,8 +59,64 @@ defmodule Lepton.TorTest do
       assert File.read!("/proc/#{pid}/status") =~ ~r/Uid:\s+75\s/
       assert {out, 0} = sh("tor check")
       assert out =~ "come out of Tor"
+      # stopped (as at power-off): the tor program is gone, of itself, soon after
+      assert Tor.pids() != []
+      assert {_, 0} = sh("svc stop tor")
+      assert Tor.await_stopped(10_000) == :ok and Tor.pids() == []
     after
       sh("svc stop tor")
     end
+  end
+end
+
+defmodule Lepton.TorFirefoxTest do
+  use ExUnit.Case
+  import Lepton.TestHelpers
+
+  alias Lepton.Tor.Firefox
+
+  test "Firefox through Tor: its profile sends everything to Tor (names too), never directly, privately" do
+    js = Firefox.user_js()
+    for line <- [~s|user_pref("network.proxy.type", 1);|, ~s|user_pref("network.proxy.socks", "127.0.0.1");|, ~s|user_pref("network.proxy.socks_port", 9050);|,
+                 ~s|user_pref("network.proxy.socks_remote_dns", true);|, ~s|user_pref("network.proxy.failover_direct", false);|,
+                 ~s|user_pref("media.peerconnection.enabled", false);|, ~s|user_pref("browser.privatebrowsing.autostart", true);|,
+                 ~s|user_pref("privacy.resistFingerprinting", true);|, ~s|user_pref("network.proxy.no_proxies_on", "");|] do
+      assert js =~ line
+    end
+
+    assert Firefox.profile("/home/a") == "/home/a/.mozilla/lepton-tor"
+  end
+
+  test "firefox --tor says what's missing" do
+    if Firefox.problem() do
+      assert {out, 1} = sh("firefox --tor 2>&1", env: %{"HOME" => tmp_dir("fftor")})
+      assert out =~ "firefox --tor: " <> Firefox.problem()
+    end
+  end
+end
+
+defmodule Lepton.TorShutdownTest do
+  use ExUnit.Case
+  import Lepton.TestHelpers
+
+  # At power-off: the tor program (the tor account's), waited for until it's gone.
+  test "await_stopped: the tor account's tor processes, waited for until they've exited" do
+    proc = tmp_dir("torproc")
+    status = fn name, uid, state -> "Name:\t#{name}\nState:\t#{state}\nUid:\t#{uid}\t#{uid}\t#{uid}\t#{uid}\n" end
+
+    for {pid, text} <- [{"100", status.("tor", 75, "S (sleeping)")}, {"200", status.("tor", 1000, "S (sleeping)")}, {"300", status.("bash", 75, "S (sleeping)")}, {"400", status.("tor", 75, "Z (zombie)")}] do
+      File.mkdir_p!(Path.join(proc, pid))
+      File.write!(Path.join([proc, pid, "status"]), text)
+    end
+
+    File.mkdir_p!(Path.join(proc, "self"))
+    assert Lepton.Tor.pids(proc) == ["100"]
+    # it exits a moment later: waited for
+    spawn(fn -> Process.sleep(300); File.rm_rf!(Path.join(proc, "100")) end)
+    t0 = System.monotonic_time(:millisecond)
+    assert Lepton.Tor.await_stopped(5_000, proc) == :ok
+    assert System.monotonic_time(:millisecond) - t0 in 250..3000
+    assert Lepton.Tor.pids(proc) == []
+    assert Lepton.Tor.await_stopped(5_000, tmp_dir("torproc-none")) == :ok
   end
 end

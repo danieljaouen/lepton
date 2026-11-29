@@ -39,6 +39,10 @@ sudo svc enable tor
 sudo proxy off; sudo svc stop tor
 ```
 
+Firefox through Tor: `firefox --tor` (**Firefox (Tor)** on the desktop's
+Start menu and icons), a Firefox of its own whose profile only ever goes through Tor;
+see firefox(1).
+
 ## FILES
 
 - `/etc/tor/torrc`: Tor's settings (`man tor` is Tor's own manual,
@@ -50,4 +54,4 @@ sudo proxy off; sudo svc stop tor
 
 ## SEE ALSO
 
-proxy(1), svc(1), app(1), irc(1)
+proxy(1), svc(1), app(1), firefox(1), irc(1)

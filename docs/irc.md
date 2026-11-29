@@ -44,8 +44,14 @@ hello, everyone
 Window 1 is the status window, where servers' messages go; each channel
 you join and each person you `/query` (or who writes to you) gets the
 next number. When you come back to a window, a line (the trackbar)
-marks where you were when you left it. Mentions and private messages
-also pop up as a [notification](desktop.html) on the desktop.
+marks where you were when you left it.
+
+On the desktop, mentions, private messages and invitations also pop up
+as a [notification](desktop.html) (who, where, what they said), except
+for the window you're looking at while the IRC window has the keyboard.
+Click one and the IRC window comes forward, on that channel or
+conversation. The IRC window's title (and its taskbar button) says
+where you are: `IRC: #lepton`.
 
 ## Keys
 

@@ -919,39 +919,43 @@ defmodule Lepton.PhotonTest do
     assert Enum.any?(evs, &match?({_, "xdg_toplevel", :configure, [w, h, _]} when w == 640 - bw and h == 400 - 28 - bh, &1)) or
              match?([%{maximized: true, x: 0, y: 0} | _], Photon.info(ph).windows)
 
-    # The Start menu: Firefox first, then Terminal; Ctrl+Esc opens it too.
-    menu_top = 400 - 28 - 350 + 2
+    # The Start menu: Firefox first, then Firefox (Tor), Terminal; Ctrl+Esc opens it too.
+    menu_top = 400 - 28 - 374 + 2
     click.(20, 390)
     Photon.sync(ph)
     assert pixel_at(out, 100, 400 - 28 - 20) == Render.rgb("#c0c0c0")
     click.(80, menu_top + 10)
     assert_receive {:spawned, [app: "firefox", title: "Firefox"]}, 1000
+    # Firefox (Tor), the second: Firefox through Tor (or what's missing for it)
     click.(20, 390)
     click.(80, menu_top + 3 + 24 + 10)
+    assert_receive {:spawned, [tor_firefox: true, title: "Firefox (Tor)"]}, 1000
+    click.(20, 390)
+    click.(80, menu_top + 3 + 2 * 24 + 10)
     assert_receive {:spawned, []}, 1000
-    # The Typst Editor, the fourth: le on a Typst file
+    # The Typst Editor, the fifth: le on a Typst file
     click.(20, 390)
-    click.(80, menu_top + 3 + 3 * 24 + 10)
+    click.(80, menu_top + 3 + 4 * 24 + 10)
     assert_receive {:spawned, [command: "le --typst", title: "Typst Editor"]}, 1000
-    # The Media Player, the sixth: play's folder view in a terminal window
+    # The Media Player, the seventh: play's folder view in a terminal window
     click.(20, 390)
-    click.(80, menu_top + 3 + 5 * 24 + 10)
+    click.(80, menu_top + 3 + 6 * 24 + 10)
     assert_receive {:spawned, [command: "play", title: "Media Player"]}, 1000
-    # IRC, the ninth: irc in a terminal window
-    click.(20, 390)
-    click.(80, menu_top + 3 + 8 * 24 + 10)
-    assert_receive {:spawned, [command: "irc", title: "IRC"]}, 1000
-    # SNES, the tenth: the game chooser in a terminal window
+    # IRC, the tenth: irc in a terminal window
     click.(20, 390)
     click.(80, menu_top + 3 + 9 * 24 + 10)
-    assert_receive {:spawned, [command: "snes", title: "SNES"]}, 1000
-    # Printers, the eleventh: the chooser in a terminal window
+    assert_receive {:spawned, [command: "irc", title: "IRC"]}, 1000
+    # SNES, the eleventh: the game chooser in a terminal window
     click.(20, 390)
     click.(80, menu_top + 3 + 10 * 24 + 10)
-    assert_receive {:spawned, [command: "printers" <> _, title: "Printers"]}, 1000
-    # Passwords, the twelfth: the password manager's window
+    assert_receive {:spawned, [command: "snes", title: "SNES"]}, 1000
+    # Printers, the twelfth: the chooser in a terminal window
     click.(20, 390)
     click.(80, menu_top + 3 + 11 * 24 + 10)
+    assert_receive {:spawned, [command: "printers" <> _, title: "Printers"]}, 1000
+    # Passwords, the thirteenth: the password manager's window
+    click.(20, 390)
+    click.(80, menu_top + 3 + 12 * 24 + 10)
     assert_receive {:spawned, [vault: true, title: "Passwords"]}, 1000
     for {k, down} <- [{29, true}, {1, true}, {1, false}, {29, false}], do: Photon.input(ph, {:key, k, down})
     Photon.sync(ph)
@@ -1013,6 +1017,18 @@ defmodule Lepton.PhotonTest do
     assert Enum.any?(1..30, fn _ -> Photon.info(ph).clients == 1 || (Process.sleep(50) && false) end)
     Process.exit(owner, :kill)
     assert Enum.any?(1..40, fn _ -> Photon.info(ph).clients == 0 || (Process.sleep(50) && false) end)
+  end
+
+  # IRC's notices: a click brings its window forward, by its title.
+  test "activate: the window with a title comes forward and gets the keyboard" do
+    {ph, _out, env} = start_photon(wm: "classic")
+    a = window(env, 100, 50, Render.px(1, 1, 1))
+    _b = window(env, 100, 50, Render.px(2, 2, 2))
+    _ = a.c |> Client.request(a.top, :set_title, ["IRC: #elixir"]) |> Client.request(a.surface, :commit, [])
+    assert eventually(fn -> Enum.any?(Photon.info(ph).windows, &(&1.title == "IRC: #elixir" and not &1.focused)) end)
+    assert Photon.activate(ph, "IRC: #elixir") == :ok
+    assert [%{title: "IRC: #elixir", focused: true} | _] = Enum.sort_by(Photon.info(ph).windows, &(not &1.focused))
+    assert Photon.activate(ph, "nothing like it") == :none
   end
 
   test "the classic desktop's emoji picker: categories, typed into text fields and terminals, else copied" do

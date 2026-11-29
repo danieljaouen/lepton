@@ -36,6 +36,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @menu [
     {"Firefox", :web, [app: "firefox", title: "Firefox"]},
+    {"Firefox (Tor)", :tor_web, [tor_firefox: true, title: "Firefox (Tor)"]},
     {"Terminal", :terminal, []},
     {"Text Editor", :editor, [command: "le", title: "Text Editor"]},
     {"Typst Editor", :typst, [command: "le --typst", title: "Typst Editor"]},
@@ -193,7 +194,7 @@ defmodule Lepton.Photon.WM.Classic do
   # card that is mounted (Lepton.Media), which opens a terminal there.
   defp icons do
     drives = for m <- Lepton.Media.mounted(), name = Path.basename(m.dir), do: {name, :drive, [title: name, cwd: m.dir]}
-    @icons ++ [postgres_icon(), tor_icon()] ++ drives
+    @icons ++ [postgres_icon(), tor_icon()] ++ tor_firefox_icon() ++ drives
   end
 
   # PostgreSQL: "Install PostgreSQL" until it is (installs it, creates the
@@ -210,6 +211,11 @@ defmodule Lepton.Photon.WM.Classic do
     if Lepton.Tor.installed?(),
       do: {"Tor", :tor, [command: "tor status; read -p 'Press Enter to close. ' x", title: "Tor"]},
       else: {"Install Tor", :tor, [command: "sudo tor setup; read -p 'Press Enter to close. ' x", title: "Install Tor"]}
+  end
+
+  # Firefox through Tor (its own profile; Lepton.Tor.Firefox): once Tor is installed.
+  defp tor_firefox_icon do
+    if Lepton.Tor.installed?(), do: [{"Firefox (Tor)", :tor_web, [tor_firefox: true, title: "Firefox (Tor)"]}], else: []
   end
 
   defp label(c, text, w, y, selected?) do
@@ -1071,6 +1077,18 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.fill(x + 13 * s, y + 7 * s, 1 * s, 1 * s, Render.rgb("#d02020"))
     |> Canvas.fill(x + 11 * s, y + 7 * s, 1 * s, 1 * s, Render.rgb("#20a040"))
     |> Canvas.fill(x + 12 * s, y + 8 * s, 1 * s, 1 * s, Render.rgb("#e0c020"))
+  end
+
+  # Firefox's globe with a small onion at its corner (Firefox through Tor).
+  defp icon(c, x, y, :tor_web, size) do
+    s = div(size, 16)
+    c = icon(c, x, y, :web, size)
+
+    c
+    |> Canvas.fill(x + 9 * s, y + 9 * s, 7 * s, 7 * s, Render.rgb(@dark))
+    |> Canvas.fill(x + 10 * s, y + 10 * s, 5 * s, 5 * s, Render.rgb("#7d4698"))
+    |> Canvas.fill(x + 11 * s, y + 11 * s, 3 * s, 3 * s, Render.rgb("#a374bd"))
+    |> Canvas.fill(x + 12 * s, y + 8 * s, s, 2 * s, Render.rgb("#2e8b2e"))
   end
 
   # An onion (Tor): purple layers, a green sprout.

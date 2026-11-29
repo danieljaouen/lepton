@@ -201,7 +201,8 @@ Photon with a different window manager, styled after Windows 95:
   [SNES](snes.html), [Passwords](passwords.html) and **Install PostgreSQL** (which sets up
   the [database](postgresql.html) and becomes **PostgreSQL**, opening
   `psql`), **Install Tor** (which installs [Tor](tor.html), leaving it
-  off, and becomes **Tor**, showing whether it's on), and one for each
+  off, and becomes **Tor**, showing whether it's on, with **Firefox
+  (Tor)** beside it: [Firefox through Tor](tor.html#firefox-through-tor)), and one for each
   [USB drive or SD card](storage.html) that is mounted: double-click one
   to open it (they fill the left of the screen, then a second column)
 - a **taskbar** with a button for each window (click to bring it to the
@@ -211,6 +212,7 @@ Photon with a different window manager, styled after Windows 95:
   volume's speaker (click it for the volume control: [Sound](sound.html)),
   the emoji picker (below) and a clock
 - the **Start** menu (click Start, or Ctrl+Esc): [Firefox](apps.html),
+  [Firefox (Tor)](tor.html#firefox-through-tor),
   Terminal, Text Editor, [Typst Editor](typst.html), System Monitor, [Media Player, Radio](media.html),
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password

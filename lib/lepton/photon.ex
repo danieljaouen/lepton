@@ -197,6 +197,13 @@ defmodule Lepton.Photon do
   @doc "Clients, windows and the output, for `photon info`."
   def info(server), do: GenServer.call(server, :info)
 
+  @doc """
+  Bring the window titled `title` forward, as clicking its taskbar
+  button does (restored if minimized, raised, focused): `:ok`, or
+  `:none` when no window has that title.
+  """
+  def activate(server, title), do: GenServer.call(server, {:activate, title})
+
   @doc "The composed screen as a PNG."
   def screenshot(server), do: GenServer.call(server, :screenshot, 30_000)
 
@@ -337,6 +344,13 @@ defmodule Lepton.Photon do
       end
 
     {:reply, %{socket: st.socket_path, clients: clients, windows: windows, output: {st.output.width, st.output.height}, wm: st.wm}, st}
+  end
+
+  def handle_call({:activate, title}, _from, st) do
+    case Enum.find(Enum.reverse(st.windows), &(&1.kind != :popup and match?(%{title: ^title}, surface(st, &1.key)))) do
+      nil -> {:reply, :none, st}
+      w -> {:reply, :ok, st |> run_actions([{:focus, w.key}]) |> repaint()}
+    end
   end
 
   def handle_call(:screenshot, _from, st) do

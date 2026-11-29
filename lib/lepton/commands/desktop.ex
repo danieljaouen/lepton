@@ -71,8 +71,11 @@ defmodule Lepton.Commands.Desktop do
   end
 
   defcmd "firefox", "the Firefox web browser (installs it the first time; needs Photon)",
-    usage: "firefox [URL...]" do
+    usage: "firefox [--tor] [URL...]" do
     cond do
+      "--tor" in args ->
+        firefox_tor(args -- ["--tor"], ctx)
+
       not Apps.installed?("firefox") and not Users.root?(ctx) ->
         IO.err(ctx, "firefox: Firefox isn't installed yet. Install it with: sudo app install firefox")
         1
@@ -902,10 +905,35 @@ defmodule Lepton.Commands.Desktop do
 
   # Open a terminal, or an app (in a terminal the first time, to show it
   # installing), or join a Wi-Fi network (in a terminal, for the passphrase).
+  # firefox --tor: its own Firefox, through Tor (Lepton.Tor.Firefox).
+  defp firefox_tor(urls, ctx) do
+    case {Lepton.Tor.Firefox.problem(), session_env(ctx)} do
+      {nil, {:ok, env}} ->
+        {:ok, pid} = Lepton.Tor.Firefox.launch(urls, %{ctx | env: env})
+        IO.puts(ctx, "Firefox through Tor is starting (process #{pid}): its own window, private, every connection through Tor.")
+        0
+
+      {nil, {:error, why}} ->
+        IO.err(ctx, "firefox: #{why}")
+        1
+
+      {why, _} ->
+        IO.err(ctx, "firefox --tor: #{why}")
+        1
+    end
+  end
+
   defp open(opts, env, ctx) do
     app = opts[:app]
 
     cond do
+      opts[:tor_firefox] && Lepton.Tor.Firefox.problem() == nil ->
+        Lepton.Tor.Firefox.launch([], %{ctx | env: env})
+
+      # (not ready: a terminal says why, and how)
+      opts[:tor_firefox] ->
+        Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "firefox --tor || read -p 'Press Enter to close this window. ' answer", title: "Firefox (Tor)")
+
       ssid = opts[:wifi] ->
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: wifi_command(ssid, opts[:open], Users.root?(ctx)), title: "Wi-Fi: #{ssid}")
 

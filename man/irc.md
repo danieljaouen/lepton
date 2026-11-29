@@ -15,8 +15,11 @@ With a `sasl` line in the settings you log in to your account with SASL
 PLAIN while connecting; with a `cert` line (`irc cert`), with a key
 instead: a client certificate and SASL EXTERNAL. A nick that's taken gets a `_` (then two, then
 a number). Connections go through Lepton's proxy when one is set
-(`proxy set`, `all_proxy`: Tor's SOCKS port, say). Messages that mention you, and private messages, also show as
-a notice on the desktop. CTCP VERSION, PING and TIME are answered.
+(`proxy set`, `all_proxy`: Tor's SOCKS port, say). Messages that mention you, private messages and invitations also show
+as notices on the desktop, except for the window you're looking at while
+the IRC window has the keyboard; clicking one brings the IRC window
+forward on that channel. On the desktop the window's title says where you
+are (`IRC: #lepton`), and goes back to what it was when irc quits. CTCP VERSION, PING and TIME are answered.
 
 Lines you type go to the window's channel or person; a line starting
 with `/` is a command (`//` sends one that starts with `/`). Text pasted

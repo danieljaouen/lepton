@@ -63,7 +63,7 @@ defmodule Lepton.IRC.UI do
         st
       end
 
-    ui = %{ctx: ctx, tty: tty, input: %Input{}, message: nil, list: :auto, color: Lepton.Style.color?(ctx), key_ref: nil, last_click: nil, prefix: nil, plain: opts[:plain] == true, log_dir: Log.dir(ctx, config), opened: %{}}
+    ui = %{ctx: ctx, tty: tty, input: %Input{}, message: nil, list: :auto, color: Lepton.Style.color?(ctx), key_ref: nil, last_click: nil, prefix: nil, plain: opts[:plain] == true, log_dir: Log.dir(ctx, config), opened: %{}, title: nil, restore_title: desktop_title(), notices: %{}}
 
     TTY.set_mode(tty, :raw)
     TTY.write(tty, "\e[?1049h\e[?25l\e[?2004h" <> Lepton.ListMouse.on())
@@ -73,6 +73,8 @@ defmodule Lepton.IRC.UI do
       loop(st, ui)
     after
       TTY.write(tty, Lepton.ListMouse.off() <> "\e[?2004l\e[0m\e[?25h\e[?1049l")
+      # (the window's title as it was)
+      if ui.restore_title, do: TTY.write(tty, "\e]2;" <> ui.restore_title <> "\a")
       TTY.set_mode(tty, :cooked)
     end
   end
@@ -82,6 +84,7 @@ defmodule Lepton.IRC.UI do
     ui = Lepton.StatusMessage.expire(ui)
     size = TTY.size(ui.tty)
     draw(st, ui, size)
+    ui = retitle(st, ui)
     ui = if ui.key_ref, do: ui, else: %{ui | key_ref: want_key(ui.tty)}
     ref = ui.key_ref
 
@@ -95,6 +98,10 @@ defmodule Lepton.IRC.UI do
       {:irc, pid, event} ->
         {st, ui} = irc(st, ui, pid, event)
         {st, ui} = drain(st, ui)
+        loop(st, ui)
+
+      {:notice_closed, id, reason} ->
+        {st, ui} = notice_closed(st, ui, id, reason)
         loop(st, ui)
     after
       1000 -> loop(st, ui)
@@ -124,6 +131,75 @@ defmodule Lepton.IRC.UI do
     if ui.key_ref, do: GenServer.cast(ui.tty, {:cancel_key, ui.key_ref})
     for {_, %{client: c}} <- st.nets, c != nil, do: Client.quit(c, Map.get(ui, :quit_message, "Leaving"))
     0
+  end
+
+  # -- the desktop: the window's title, notices ------------------------------------
+
+  @doc false
+  # Whether a notice about `target` would only repeat what's on screen:
+  # it's the window shown, and the IRC window has the keyboard.
+  def quiet?(st, {net, name}, focused?) when is_binary(name) do
+    focused? and Session.find(st, net, name) == st.current
+  end
+
+  def quiet?(_st, _target, _focused?), do: false
+
+  # On the desktop: the title of the terminal window irc started in (the
+  # one with the keyboard), to put back when it quits; else nil, and irc
+  # leaves titles alone.
+  defp desktop_title do
+    with pid when pid != nil <- Process.whereis(Lepton.Photon),
+         %{} = w <- Enum.find(Lepton.Photon.info(pid).windows, &(&1.focused and &1.app_id == "lepton.term")) do
+      w.title
+    else
+      _ -> nil
+    end
+  catch
+    :exit, _ -> nil
+  end
+
+  # "IRC: #channel", so its taskbar button says where you are and irc can find its window.
+  defp retitle(_st, %{restore_title: nil} = ui), do: ui
+
+  defp retitle(st, ui) do
+    w = Session.current(st)
+    title = "IRC: " <> w.name <> if(w.net && map_size(st.nets) > 1, do: " (#{w.net})", else: "")
+
+    if title == ui.title do
+      ui
+    else
+      TTY.write(ui.tty, "\e]2;" <> title <> "\a")
+      %{ui | title: title}
+    end
+  end
+
+  defp focused?(_pid, %{title: nil}), do: false
+
+  defp focused?(pid, ui) do
+    Enum.any?(Lepton.Photon.info(pid).windows, &(&1.title == ui.title and &1.focused))
+  catch
+    :exit, _ -> false
+  end
+
+  # A notice clicked (2): its window, and the IRC window brought forward.
+  defp notice_closed(st, ui, id, reason) do
+    {target, notices} = Map.pop(ui.notices, id)
+    ui = %{ui | notices: notices}
+
+    case {reason, target} do
+      {2, {net, name}} ->
+        i = name && Session.find(st, net, name)
+        st = if i, do: Session.switch(st, i), else: st
+        ui = retitle(st, ui)
+        pid = Process.whereis(Lepton.Photon)
+        if pid && ui.title, do: Lepton.Photon.activate(pid, ui.title)
+        {st, ui}
+
+      _ ->
+        {st, ui}
+    end
+  catch
+    :exit, _ -> {st, ui}
   end
 
   # -- logs ------------------------------------------------------------------------
@@ -194,9 +270,21 @@ defmodule Lepton.IRC.UI do
     end
   end
 
-  defp effect({:notify, summary, body}, st, ui) do
-    if pid = Process.whereis(Lepton.Photon), do: send(pid, {:notify, summary, [app: "IRC", body: body], nil})
-    {st, ui}
+  # A mention, a private message, an invitation: a notice on the desktop,
+  # unless you're looking at that window already (it's shown and the IRC
+  # window has the keyboard). Clicking the notice comes back here.
+  defp effect({:notify, summary, body, target}, st, ui) do
+    with pid when pid != nil <- Process.whereis(Lepton.Photon),
+         false <- quiet?(st, target, focused?(pid, ui)) do
+      id = Lepton.Photon.notify(pid, summary, app: "IRC", body: body, notify: self())
+      # (the latest hundred are remembered)
+      notices = ui.notices |> Map.put(id, target) |> Enum.sort() |> Enum.take(-100) |> Map.new()
+      {st, %{ui | notices: notices}}
+    else
+      _ -> {st, ui}
+    end
+  catch
+    :exit, _ -> {st, ui}
   end
 
   defp effect({:message, text}, st, ui), do: {st, %{ui | message: text}}

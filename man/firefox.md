@@ -32,17 +32,29 @@ Spotify's web player, Netflix and other streaming sites need Widevine,
 a DRM plugin from Google: install it with `sudo widevine install`, and
 restart Firefox. See widevine(1).
 
+## OPTIONS
+
+- `--tor`: a Firefox of its own, beside the usual one, that goes through
+  Tor: its own profile (`~/.mozilla/lepton-tor`) sends every connection
+  to Tor's SOCKS port, names too, never directly, whatever Lepton's
+  proxy is. It browses privately (nothing kept), resists
+  fingerprinting, and has WebRTC, prefetching and geolocation off. Tor
+  must be running (`sudo svc start tor`). It's **Firefox (Tor)** on the
+  desktop's Start menu and icons. It isn't the Tor Browser. See tor(1).
+
 ## FILES
 
 - `~/.cache/lepton/firefox.log`: Firefox's output.
-- `~/.mozilla`: your Firefox profile.
+- `~/.mozilla`: your Firefox profile; `~/.mozilla/lepton-tor`: the one
+  `firefox --tor` uses (its `user.js` is written at each start).
 - `$XDG_RUNTIME_DIR/bus`: Firefox's session bus, while it runs.
 
 ## EXAMPLES
 
     firefox
     firefox https://trylepton.app/
+    firefox --tor https://check.torproject.org/
 
 ## SEE ALSO
 
-app(1), widevine(1), photon(1), classic(1), www(1), https://trylepton.app/docs/apps.html
+app(1), widevine(1), tor(1), photon(1), classic(1), www(1), https://trylepton.app/docs/apps.html

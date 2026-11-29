@@ -53,6 +53,10 @@ sudo proxy set socks5h://127.0.0.1:9050
 sudo proxy off            # back to direct connections
 ```
 
+(A Firefox already running keeps its way until it's restarted. For
+Firefox through Tor without changing anything else, see [Firefox
+through Tor](#firefox-through-tor).)
+
 For one command:
 
 ```
@@ -68,11 +72,35 @@ Some networks refuse Tor's exits or ask more of them: Libera.Chat, for
 example, takes Tor connections only on its onion service, with a key
 (see [IRC over Tor](irc.html#over-tor)).
 
+## Firefox through Tor
+
+**Firefox (Tor)**, on the Start menu (and, once Tor is installed, an
+icon on the desktop), or `firefox --tor`, is a Firefox of its own, beside your usual one, that goes
+through Tor without touching Lepton's proxy. Your usual Firefox keeps
+connecting directly; this one only ever through Tor:
+
+- its own profile (`~/.mozilla/lepton-tor`), separate from your usual
+  one: no bookmarks, logins or cookies shared;
+- every connection to Tor's SOCKS port, names looked up by Tor (nothing
+  leaks through your network's DNS, and `.onion` sites open), and never
+  directly, even if Tor stops: pages just fail to load;
+- private browsing: nothing kept when you close it;
+- WebRTC off (it could reveal your address), with prefetching,
+  speculative connections and geolocation;
+- fingerprinting resisted (Firefox's settings from the Tor Browser:
+  a common time zone, window size and fonts).
+
+It opens on check.torproject.org, which says whether you're using Tor.
+Tor must be installed and running (`sudo svc start tor`); if it isn't, it opens a
+window saying so.
+
 ## What it doesn't do
 
-Firefox through the proxy isn't the Tor Browser: a browser can be
-recognised by much more than its address (its fonts, its window size,
-what's logged in). For anonymity on the web, the Tor Browser is the tool.
+Firefox through Tor isn't the Tor Browser: a browser can still be
+recognised by more than its address, and the Tor Browser goes further
+(its own fonts, letterboxing, a security slider, the same build as
+everyone else's). For anonymity on the web against someone determined,
+the Tor Browser is the tool.
 
 ## Settings
 
