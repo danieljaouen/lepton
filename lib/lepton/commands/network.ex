@@ -180,6 +180,131 @@ defmodule Lepton.Commands.Network do
     end
   end
 
+  defcmd "dig", "ask a DNS server about a name and show its whole answer, as BIND's dig does",
+    usage: "dig [@SERVER] [-p PORT] [-x ADDRESS] [-t TYPE] [-c CLASS] [NAME] [TYPE] [CLASS] [+short] [+tcp] [+norecurse] [+[no]all|answer|authority|additional|question|comments|stats|cmd] [+time=SECONDS]" do
+    case dig_args(args, %{server: nil, port: 53, queries: [], type: nil, class: nil, show: ~w(cmd comments question answer authority additional stats)a, short: false, tcp: false, recurse: true, time: 5}) do
+      {:error, msg} ->
+        IO.err(ctx, "dig: " <> msg)
+        1
+
+      o ->
+        dig_run(o, args, ctx)
+    end
+  end
+
+  @dig_sections ~w(cmd comments question answer authority additional stats)a
+
+  defp dig_args([], o) do
+    queries = if o.queries == [], do: [{".", o.type || :ns, o.class || :in}], else: Enum.reverse(o.queries)
+    # (a type or class given before or after the name applies to it; -t/-c to the rest)
+    %{o | queries: Enum.map(queries, fn {n, t, c} -> {n, t || o.type || :a, c || o.class || :in} end)}
+  end
+
+  defp dig_args(["@" <> server | rest], o), do: dig_args(rest, %{o | server: server})
+  defp dig_args(["-p", p | rest], o), do: (case Integer.parse(p) do {n, ""} when n in 1..65535 -> dig_args(rest, %{o | port: n}); _ -> {:error, "-p #{p}: not a port"} end)
+  defp dig_args(["-t", t | rest], o), do: (case Lepton.Dig.type(t) do nil -> {:error, "#{t}: no such type"}; ty -> dig_args(rest, %{o | type: ty}) end)
+  defp dig_args(["-c", c | rest], o), do: (case Lepton.Dig.class(c) do nil -> {:error, "#{c}: no such class"}; cl -> dig_args(rest, %{o | class: cl}) end)
+
+  defp dig_args(["-x", addr | rest], o) do
+    case Lepton.Dig.reverse(addr) do
+      {:ok, name} -> dig_args(rest, %{o | queries: [{name, :ptr, nil} | o.queries]})
+      {:error, why} -> {:error, why}
+    end
+  end
+
+  defp dig_args([flag | rest], o) when flag in ["-4", "-6"], do: dig_args(rest, o)
+  defp dig_args(["+short" | rest], o), do: dig_args(rest, %{o | short: true})
+  defp dig_args(["+noshort" | rest], o), do: dig_args(rest, %{o | short: false})
+  defp dig_args([t | rest], o) when t in ["+tcp", "+vc"], do: dig_args(rest, %{o | tcp: true})
+  defp dig_args([t | rest], o) when t in ["+notcp", "+novc"], do: dig_args(rest, %{o | tcp: false})
+  defp dig_args([t | rest], o) when t in ["+norecurse", "+norec"], do: dig_args(rest, %{o | recurse: false})
+  defp dig_args([t | rest], o) when t in ["+recurse", "+rec"], do: dig_args(rest, %{o | recurse: true})
+  defp dig_args(["+all" | rest], o), do: dig_args(rest, %{o | show: @dig_sections})
+  defp dig_args(["+noall" | rest], o), do: dig_args(rest, %{o | show: []})
+
+  defp dig_args(["+time=" <> s | rest], o) do
+    case Integer.parse(s) do
+      {n, ""} when n > 0 -> dig_args(rest, %{o | time: n})
+      _ -> {:error, "+time=#{s}: seconds, a whole number"}
+    end
+  end
+
+  defp dig_args(["+" <> opt = flag | rest], o) do
+    {on?, name} = if String.starts_with?(opt, "no"), do: {false, String.slice(opt, 2..-1//1)}, else: {true, opt}
+    name = %{"auth" => "authority", "add" => "additional", "quest" => "question", "comm" => "comments"}[name] || name
+
+    case Enum.find(@dig_sections, &(Atom.to_string(&1) == name)) do
+      nil -> {:error, "#{flag}: an option this dig doesn't know (man dig)"}
+      s -> dig_args(rest, %{o | show: if(on?, do: Enum.uniq(o.show ++ [s]), else: o.show -- [s])})
+    end
+  end
+
+  defp dig_args(["-" <> _ = flag | _], _o), do: {:error, "no option #{flag} (man dig)"}
+
+  # A name, or a type or class for the name before it (or the next one).
+  defp dig_args([word | rest], o) do
+    {type, class} = {Lepton.Dig.type(word), Lepton.Dig.class(word)}
+
+    cond do
+      # (a name that's also a type's name, `mx.example.com`, has dots)
+      type != nil and not String.contains?(word, ".") -> dig_args(rest, set_last(o, :type, type))
+      class != nil and not String.contains?(word, ".") -> dig_args(rest, set_last(o, :class, class))
+      true -> dig_args(rest, %{o | queries: [{word, nil, nil} | o.queries]})
+    end
+  end
+
+  defp set_last(%{queries: [{n, t, c} | more]} = o, :type, v) when t == nil, do: %{o | queries: [{n, v, c} | more]}
+  defp set_last(%{queries: [{n, t, c} | more]} = o, :class, v) when c == nil, do: %{o | queries: [{n, t, v} | more]}
+  defp set_last(o, key, v), do: Map.put(o, key, v)
+
+  defp dig_run(o, args, ctx) do
+    server =
+      case o.server do
+        nil -> {:ok, hd(Lepton.Dig.system_servers())}
+        s ->
+          case :inet.getaddr(String.to_charlist(s), :inet) do
+            {:ok, ip} -> {:ok, {ip, o.port}}
+            _ -> case :inet.getaddr(String.to_charlist(s), :inet6) do
+              {:ok, ip} -> {:ok, {ip, o.port}}
+              _ -> {:error, "couldn't get the address of '#{s}': not found"}
+            end
+          end
+      end
+
+    case server do
+      {:error, why} ->
+        IO.err(ctx, "dig: " <> why)
+        10
+
+      {:ok, {ip, port}} ->
+        port = if o.server, do: port, else: (if o.port != 53, do: o.port, else: port)
+        shown = "#{:inet.ntoa(ip)}##{port}(#{o.server || :inet.ntoa(ip)})"
+        if :cmd in o.show and not o.short, do: IO.puts(ctx, "\n; <<>> Lepton dig <<>> #{Enum.join(args, " ")}\n;; global options: +cmd")
+
+        Enum.reduce(o.queries, 0, fn {name, type, class}, status ->
+          case Lepton.Dig.query({ip, port}, name, type: type, class: class, tcp: o.tcp, recurse: o.recurse, timeout: o.time * 1000) do
+            {:ok, r} ->
+              lines =
+                if o.short,
+                  do: Lepton.Dig.short(r),
+                  else: Lepton.Dig.format(r, o.show, %{server: shown, when: Calendar.strftime(NaiveDateTime.local_now(), "%a %b %d %H:%M:%S %Y")})
+
+              for l <- lines, do: IO.puts(ctx, l)
+              status
+
+            {:error, :timeout} ->
+              IO.puts(ctx, ";; communications error to #{shown}: timed out")
+              IO.puts(ctx, ";; no servers could be reached")
+              9
+
+            {:error, why} ->
+              IO.puts(ctx, ";; communications error to #{shown}: #{why}")
+              9
+          end
+        end)
+    end
+  end
+
   defcmd "ip", "show / manipulate network interfaces, addresses and routes", usage: "ip [addr|link|route]" do
     case args do
       [obj | _] when obj in ["r", "route"] -> routes(ctx)

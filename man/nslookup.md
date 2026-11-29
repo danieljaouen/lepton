@@ -13,4 +13,4 @@ command.
 
 ## SEE ALSO
 
-ping(1), curl(1), ip(1)
+dig(1), ping(1), curl(1), ip(1)
