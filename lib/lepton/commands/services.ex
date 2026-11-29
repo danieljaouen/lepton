@@ -58,6 +58,11 @@ defmodule Lepton.Commands.Services do
     postgresql(args, ctx)
   end
 
+  defcmd "tor", "Tor, the anonymity network: install it, see how it is, check that traffic goes through it (off until you start it)",
+    usage: "tor [status] | setup | check | server" do
+    tor(args, ctx)
+  end
+
   defcmd "psql", "PostgreSQL's SQL shell, with Lepton's line editor (as the postgres role by default)",
     usage: "psql [-U ROLE] [-d DATABASE] [-h HOST] [-p PORT] [-c SQL] [-f FILE] [DATABASE [ROLE]]" do
     Lepton.Postgres.Psql.run(args, ctx)
@@ -603,6 +608,105 @@ defmodule Lepton.Commands.Services do
         end
     end
   end
+
+  # -- tor ---------------------------------------------------------------------------------------------
+
+  defp tor([cmd | _], ctx) when cmd in ["setup", "server"] and ctx.user != "root", do: Lepton.Users.denied(ctx, "tor #{cmd}")
+
+  defp tor(args, ctx) when args in [[], ["status"]] do
+    alias Lepton.Tor
+
+    if Tor.installed?() do
+      svc = Services.status("tor")
+      state = if is_map(svc), do: svc.state, else: :inactive
+      up? = Tor.listening?()
+      boot = if Services.enabled?("tor"), do: "starts at boot", else: "not started at boot"
+      IO.puts(ctx, "Tor #{Tor.version()}: #{if up?, do: "running, SOCKS on 127.0.0.1:#{Tor.socks_port()}", else: "off"}")
+      IO.puts(ctx, "  service:  tor, #{state}, #{boot}")
+
+      if up? do
+        case Tor.bootstrap() do
+          {100, _} -> IO.puts(ctx, "  network:  connected (bootstrapped 100%)")
+          {pct, what} -> IO.puts(ctx, "  network:  connecting, #{pct}% (#{what})")
+          nil -> IO.puts(ctx, "  network:  connecting (svc logs tor)")
+        end
+      end
+
+      routed = Enum.any?(Lepton.Proxy.system().chain, &String.contains?(&1, "127.0.0.1:#{Tor.socks_port()}"))
+      IO.puts(ctx, "  Lepton:   " <> if(routed, do: "its connections go through Tor (sudo proxy off stops that)", else: "connects directly (sudo proxy set #{Tor.proxy_url()} sends it through Tor)"))
+      IO.puts(ctx, "  settings: #{Tor.torrc_path()}")
+
+      unless up?, do: IO.puts(ctx, "Start it with: sudo svc start tor (sudo svc enable tor: at every boot too)")
+      0
+    else
+      IO.puts(ctx, "Tor isn't installed. Install it with: sudo tor setup (it stays off until you start it)")
+      1
+    end
+  end
+
+  defp tor(["setup"], ctx) do
+    alias Lepton.Tor
+    say = &IO.puts(ctx, String.trim_trailing(&1))
+
+    installed =
+      if Tor.installed?() do
+        :ok
+      else
+        IO.puts(ctx, "Installing Tor...")
+        Lepton.Apps.install(Tor.app(), say)
+      end
+
+    with :ok <- installed, :ok <- Tor.prepare() do
+      IO.puts(ctx, """
+      Tor #{Tor.version()} is installed, and off: nothing goes through it yet.
+
+        sudo svc start tor        turn it on (a SOCKS proxy on 127.0.0.1:#{Tor.socks_port()})
+        sudo svc enable tor       ... and at every boot
+        tor check                 does traffic come out of Tor?
+        sudo proxy set #{Tor.proxy_url()}
+                                  send Lepton's connections (web, git, ssh, irc) through it
+        sudo svc stop tor         turn it off (sudo proxy off first, if you set it)\
+      """)
+
+      0
+    else
+      {:error, e} ->
+        IO.err(ctx, "tor: #{e}")
+        1
+    end
+  end
+
+  defp tor(["check"], ctx) do
+    alias Lepton.Tor
+
+    cond do
+      not Tor.listening?() ->
+        IO.err(ctx, "tor: Tor isn't running (sudo svc start tor)")
+        1
+
+      true ->
+        IO.puts(ctx, "Asking check.torproject.org through Tor...")
+
+        case Tor.check() do
+          {:ok, %{tor: true, ip: ip}} -> IO.puts(ctx, "Yes: connections through 127.0.0.1:#{Tor.socks_port()} come out of Tor (as #{ip})."); 0
+          {:ok, %{tor: false, ip: ip}} -> IO.puts(ctx, "No: the connection came from #{ip}, which isn't a Tor exit."); 1
+          {:error, why} -> IO.err(ctx, "tor: #{why} (still connecting? tor status)"); 1
+        end
+    end
+  end
+
+  defp tor(["server"], ctx) do
+    case Lepton.Tor.serve(&IO.write(ctx, &1)) do
+      status when is_integer(status) -> status
+      {:error, e} -> IO.err(ctx, "tor: #{e}"); 1
+    end
+  end
+
+  defp tor(_, ctx) do
+    IO.err(ctx, "usage: tor [status] | setup | check | server")
+    2
+  end
+
 
   # -- postgresql ------------------------------------------------------------------------------------
 

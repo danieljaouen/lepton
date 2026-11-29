@@ -309,9 +309,9 @@ defmodule Lepton.IRCTLSTest do
   alias Lepton.IRC.Client
 
   # A TLS server with a certificate for "localhost": from an authority, or self-signed.
-  defp tls_server(issuer) do
+  defp tls_server(issuer, name \\ "localhost") do
     key = Certs.generate_key()
-    der = Certs.certificate(key, "localhost", ["localhost"], issuer)
+    der = Certs.certificate(key, name, [name], issuer)
     opts = [:binary, packet: :line, active: false, reuseaddr: true, cert: der, key: {:ECPrivateKey, :public_key.der_encode(:ECPrivateKey, key)}]
     {:ok, l} = :ssl.listen(0, opts)
     {:ok, {_, port}} = :ssl.sockname(l)
@@ -354,6 +354,39 @@ defmodule Lepton.IRCTLSTest do
 
     port = tls_server(nil)
     {:ok, c} = Client.start(self(), host: "localhost", port: port, tls: true, insecure: true, nick: "tls")
+    assert_receive {:irc, ^c, {:registered, "tls"}}, 10_000
+  end
+
+  # A SOCKS5 proxy that resolves names itself (as Tor does): every name is this machine.
+  defp socks5h(test) do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, packet: :raw, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(l)
+
+    spawn_link(fn ->
+      {:ok, c} = :gen_tcp.accept(l)
+      {:ok, <<5, n>>} = :gen_tcp.recv(c, 2)
+      {:ok, _} = :gen_tcp.recv(c, n)
+      :gen_tcp.send(c, <<5, 0>>)
+      {:ok, <<5, 1, 0, 3, len>>} = :gen_tcp.recv(c, 5)
+      {:ok, name} = :gen_tcp.recv(c, len)
+      {:ok, <<p::16>>} = :gen_tcp.recv(c, 2)
+      send(test, {:socks5h, name, p})
+      {:ok, up} = :gen_tcp.connect(~c"127.0.0.1", p, [:binary, active: false])
+      :gen_tcp.send(c, <<5, 0, 0, 1, 0, 0, 0, 0, 0, 0>>)
+      Lepton.Proxy.splice(c, up)
+    end)
+
+    port
+  end
+
+  test "through a SOCKS proxy (all_proxy: Tor's, say), names resolved by it; TLS inside" do
+    ca_key = Certs.generate_key()
+    ca = {Certs.certificate(ca_key, "Test CA", [], nil, ca: true), ca_key}
+    port = tls_server(ca, "irc.example.test")
+    proxy = socks5h(self())
+    env = %{"all_proxy" => "socks5h://127.0.0.1:#{proxy}"}
+    {:ok, c} = Client.start(self(), host: "irc.example.test", port: port, tls: true, nick: "tls", cacerts: [elem(ca, 0)], env: env)
+    assert_receive {:socks5h, "irc.example.test", ^port}, 10_000
     assert_receive {:irc, ^c, {:registered, "tls"}}, 10_000
   end
 

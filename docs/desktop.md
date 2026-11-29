@@ -200,7 +200,8 @@ Photon with a different window manager, styled after Windows 95:
   [Media Player and Radio](media.html), [Torrents](torrents.html), [IRC](irc.html),
   [SNES](snes.html), [Passwords](passwords.html) and **Install PostgreSQL** (which sets up
   the [database](postgresql.html) and becomes **PostgreSQL**, opening
-  `psql`), and one for each
+  `psql`), **Install Tor** (which installs [Tor](tor.html), leaving it
+  off, and becomes **Tor**, showing whether it's on), and one for each
   [USB drive or SD card](storage.html) that is mounted: double-click one
   to open it (they fill the left of the screen, then a second column)
 - a **taskbar** with a button for each window (click to bring it to the

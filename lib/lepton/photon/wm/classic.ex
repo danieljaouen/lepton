@@ -193,7 +193,7 @@ defmodule Lepton.Photon.WM.Classic do
   # card that is mounted (Lepton.Media), which opens a terminal there.
   defp icons do
     drives = for m <- Lepton.Media.mounted(), name = Path.basename(m.dir), do: {name, :drive, [title: name, cwd: m.dir]}
-    @icons ++ [postgres_icon()] ++ drives
+    @icons ++ [postgres_icon(), tor_icon()] ++ drives
   end
 
   # PostgreSQL: "Install PostgreSQL" until it is (installs it, creates the
@@ -202,6 +202,14 @@ defmodule Lepton.Photon.WM.Classic do
     if Lepton.Postgres.installed?(),
       do: {"PostgreSQL", :database, [command: "psql", title: "PostgreSQL"]},
       else: {"Install PostgreSQL", :database, [command: "sudo postgresql setup; read -p 'Press Enter to close. ' x", title: "Install PostgreSQL"]}
+  end
+
+  # Tor: "Install Tor" until it is (installs it and leaves it off), then
+  # its status (on or off, connected or not, and how to turn it on).
+  defp tor_icon do
+    if Lepton.Tor.installed?(),
+      do: {"Tor", :tor, [command: "tor status; read -p 'Press Enter to close. ' x", title: "Tor"]},
+      else: {"Install Tor", :tor, [command: "sudo tor setup; read -p 'Press Enter to close. ' x", title: "Install Tor"]}
   end
 
   defp label(c, text, w, y, selected?) do
@@ -1063,6 +1071,23 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.fill(x + 13 * s, y + 7 * s, 1 * s, 1 * s, Render.rgb("#d02020"))
     |> Canvas.fill(x + 11 * s, y + 7 * s, 1 * s, 1 * s, Render.rgb("#20a040"))
     |> Canvas.fill(x + 12 * s, y + 8 * s, 1 * s, 1 * s, Render.rgb("#e0c020"))
+  end
+
+  # An onion (Tor): purple layers, a green sprout.
+  defp icon(c, x, y, :tor, size) do
+    s = div(size, 16)
+    dark = Render.rgb(@dark)
+
+    c
+    |> Canvas.fill(x + 7 * s, y, 2 * s, 3 * s, Render.rgb("#2e8b2e"))
+    |> Canvas.fill(x + 5 * s, y + 3 * s, 6 * s, s, dark)
+    |> Canvas.fill(x + 3 * s, y + 4 * s, 10 * s, 2 * s, dark)
+    |> Canvas.fill(x + 2 * s, y + 6 * s, 12 * s, 7 * s, dark)
+    |> Canvas.fill(x + 3 * s, y + 13 * s, 10 * s, 2 * s, dark)
+    |> Canvas.fill(x + 4 * s, y + 5 * s, 8 * s, 9 * s, Render.rgb("#7d4698"))
+    |> Canvas.fill(x + 3 * s, y + 7 * s, 10 * s, 5 * s, Render.rgb("#7d4698"))
+    |> Canvas.fill(x + 6 * s, y + 6 * s, 4 * s, 7 * s, Render.rgb("#a374bd"))
+    |> Canvas.fill(x + 7 * s, y + 7 * s, 2 * s, 5 * s, Render.rgb("#d4b8e3"))
   end
 
   # Two speech bubbles (IRC).

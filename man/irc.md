@@ -13,7 +13,8 @@ Connections use TLS (port 6697) and check the server's certificate, as
 Firefox and git do; `plain` (or `--plain`) connects without encryption.
 With a `sasl` line in the settings you log in to your account with SASL
 PLAIN while connecting. A nick that's taken gets a `_` (then two, then
-a number). Messages that mention you, and private messages, also show as
+a number). Connections go through Lepton's proxy when one is set
+(`proxy set`, `all_proxy`: Tor's SOCKS port, say). Messages that mention you, and private messages, also show as
 a notice on the desktop. CTCP VERSION, PING and TIME are answered.
 
 Lines you type go to the window's channel or person; a line starting
@@ -114,4 +115,4 @@ there. The file is readable only by you (it may hold passwords).
 
 ## SEE ALSO
 
-ssh(1), fzf(1), notify-send(1)
+ssh(1), fzf(1), notify-send(1), proxy(1), tor(1)

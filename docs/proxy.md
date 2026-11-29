@@ -9,7 +9,7 @@ summary: Reach the internet through a proxy, or a chain of them (HTTP and SOCKS)
 
 Some networks only reach the internet through a **proxy**: a server that
 makes connections on your behalf. Offices and schools often have an
-HTTP proxy; a SOCKS proxy is what `ssh -D` and Tor provide. Lepton can
+HTTP proxy; a SOCKS proxy is what `ssh -D` and [Tor](tor.html) provide. Lepton can
 send its connections through one, or through a **chain** of them, each
 reached through the one before (as `proxychains` does).
 

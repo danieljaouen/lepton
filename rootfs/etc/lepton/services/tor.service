@@ -1,0 +1,10 @@
+# Tor, as a SOCKS proxy on 127.0.0.1:9050 (see: tor). Off until you start
+# it: sudo svc start tor (and sudo svc enable tor to start it at boot).
+[Unit]
+Description=Tor client (SOCKS on 127.0.0.1:9050)
+
+[Service]
+ExecStart=tor server
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10

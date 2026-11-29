@@ -100,8 +100,8 @@ defmodule Lepton.IRC.Config do
   end
 
   @doc "Client options for network `n`."
-  def client_opts(c, n) do
-    [host: n.host, port: n.port, tls: n.tls, insecure: n.insecure, nick: c.nick, user: c.user, realname: c.realname, sasl: c.sasl[n.name], password: c.passwords[n.name]]
+  def client_opts(c, n, env \\ %{}) do
+    [env: env, host: n.host, port: n.port, tls: n.tls, insecure: n.insecure, nick: c.nick, user: c.user, realname: c.realname, sasl: c.sasl[n.name], password: c.passwords[n.name]]
   end
 
   @doc "Change the file's lines: `fun` gets them and returns new ones."

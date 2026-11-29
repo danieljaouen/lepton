@@ -1,0 +1,168 @@
+defmodule Lepton.Tor do
+  @moduledoc """
+  Tor: the anonymity network's client, as a SOCKS proxy on this machine.
+
+  Tor is Alpine's, installed as an app (`Lepton.Apps`, `tor`; `sudo tor
+  setup` installs it). It's **off until you turn it on**: the `tor`
+  service isn't started by the install, nor at boot until you `svc
+  enable` it. It runs as the `tor` system account (not root), through
+  `Lepton.RunAs`, with its settings in `/etc/tor/torrc` and its state in
+  `/var/lib/lepton/tor`.
+
+  Running, it listens for SOCKS on `127.0.0.1:9050` (this machine only).
+  Nothing goes through it on its own: `proxy set socks5h://127.0.0.1:9050`
+  sends Lepton's connections there (`Lepton.Proxy`), or `all_proxy=...`
+  one command's.
+  """
+
+  alias Lepton.{Apps, Persist}
+
+  @app "tor"
+  @uid 75
+  @gid 75
+  @socks 9050
+  @torrc "/etc/tor/torrc"
+
+  def app, do: @app
+  def socks_port, do: @socks
+  def proxy_url, do: "socks5h://127.0.0.1:#{@socks}"
+  def torrc_path, do: @torrc
+  def installed?, do: Apps.installed?(@app)
+  def version, do: Apps.version(@app)
+  def prefix, do: Apps.dir(@app)
+  def bin, do: Path.join(prefix(), "usr/bin/tor")
+  def state_dir, do: Persist.state_path("tor")
+  def data_dir, do: Path.join(state_dir(), "data")
+
+  @doc "The `tor` system account, as `Lepton.RunAs` takes it."
+  def user, do: %Lepton.Users{name: "tor", uid: @uid, gid: @gid, gecos: "Tor", home: state_dir(), shell: "/bin/false"}
+
+  def env(prefix \\ prefix()) do
+    %{"LD_LIBRARY_PATH" => Enum.map_join(["usr/lib", "lib"], ":", &Path.join(prefix, &1)), "HOME" => state_dir()}
+  end
+
+  @doc "Lepton's `torrc`, written when there isn't one."
+  def default_torrc do
+    """
+    # Tor's settings (man tor: torrc). Lepton runs tor as the tor account;
+    # sudo svc restart tor after a change.
+
+    # SOCKS on this machine only (proxy set socks5h://127.0.0.1:#{@socks}).
+    SocksPort 127.0.0.1:#{@socks}
+    DataDirectory #{data_dir()}
+    # The log goes to the service's (svc logs tor).
+    Log notice stdout
+    """
+  end
+
+  @doc "The torrc in place and the state folder the tor account's (each start)."
+  def prepare(torrc \\ @torrc) do
+    unless File.exists?(torrc) do
+      File.mkdir_p!(Path.dirname(torrc))
+      File.write!(torrc, default_torrc())
+    end
+
+    for d <- [state_dir(), data_dir()] do
+      File.mkdir_p!(d)
+      File.chown(d, @uid)
+      File.chgrp(d, @gid)
+      # (tor refuses a DataDirectory others may read)
+      File.chmod(d, 0o700)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Run tor until it exits, `out` getting its output (the `tor server`
+  command, which the service runs). Returns its exit status; if the
+  calling process ends first (the service stopped), tor is stopped.
+  """
+  def serve(out) do
+    with true <- installed?() || {:error, "Tor isn't installed (sudo tor setup)"},
+         :ok <- prepare() do
+      {exe, argv} = Lepton.RunAs.command(user(), bin(), ["-f", @torrc])
+      port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: state_dir(), env: charlists(env())])
+      Lepton.Sys.guard(port, self())
+      out.("Tor #{version()} is starting: SOCKS on 127.0.0.1:#{@socks}\n")
+      relay(port, out)
+    end
+  end
+
+  defp relay(port, out) do
+    receive do
+      {^port, {:data, d}} ->
+        out.(d)
+        relay(port, out)
+
+      {^port, {:exit_status, s}} ->
+        s
+    end
+  end
+
+  @doc "Is something answering on 127.0.0.1:#{@socks}?"
+  def listening? do
+    case :gen_tcp.connect(~c"127.0.0.1", @socks, [:binary, active: false], 500) do
+      {:ok, s} ->
+        :gen_tcp.close(s)
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  @doc "How far tor got connecting to the network: `{percent, what}` from its log, or nil."
+  def bootstrap(log \\ Lepton.Services.log_path("tor")) do
+    case File.read(log) do
+      {:ok, text} ->
+        case Regex.scan(~r/Bootstrapped (\d+)%[^:]*: ?(.*)/, text) |> List.last() do
+          [_, pct, what] -> {String.to_integer(pct), String.trim(what)}
+          nil -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  Ask the Tor Project whether a connection through `proxy` (Tor's SOCKS
+  port) comes out of Tor: `{:ok, %{tor: bool, ip: address}}` or `{:error, why}`.
+  """
+  def check(proxy \\ proxy_url()) do
+    host = "check.torproject.org"
+
+    with {:ok, hop} <- Lepton.Proxy.parse(proxy),
+         {:ok, sock} <- Lepton.Proxy.connect(host, 443, [hop], 60_000),
+         {:ok, tls} <- tls(sock, host),
+         :ok <- :ssl.send(tls, "GET /api/ip HTTP/1.1\r\nHost: #{host}\r\nUser-Agent: Lepton\r\nConnection: close\r\n\r\n"),
+         {:ok, resp} <- read_all(tls, []) do
+      body = resp |> String.split("\r\n\r\n", parts: 2) |> List.last()
+
+      case JSON.decode(body) do
+        {:ok, %{"IsTor" => tor, "IP" => ip}} -> {:ok, %{tor: tor, ip: ip}}
+        _ -> {:error, "unexpected answer from #{host}"}
+      end
+    else
+      {:error, why} when is_binary(why) -> {:error, why}
+      {:error, why} -> {:error, Lepton.IRC.Client.describe(why)}
+      other -> {:error, inspect(other)}
+    end
+  end
+
+  defp tls(sock, host) do
+    opts = Lepton.Git.Remote.ssl_opts([]) ++ [server_name_indication: String.to_charlist(host), mode: :binary, active: false]
+    :ssl.connect(sock, opts, 60_000)
+  end
+
+  defp read_all(tls, acc) do
+    case :ssl.recv(tls, 0, 60_000) do
+      {:ok, d} -> read_all(tls, [acc, d])
+      {:error, :closed} -> {:ok, IO.iodata_to_binary(acc)}
+      {:error, why} -> if acc == [], do: {:error, why}, else: {:ok, IO.iodata_to_binary(acc)}
+    end
+  end
+
+  defp charlists(env), do: Enum.map(env, fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
+end

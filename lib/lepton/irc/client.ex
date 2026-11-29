@@ -23,7 +23,8 @@ defmodule Lepton.IRC.Client do
   @doc """
   Connect, for `owner`. `opts`: `:host`, `:port`, `:tls` (true),
   `:insecure` (don't check the certificate), `:cacerts` (more
-  authorities to trust, DER), `:nick`, `:user`,
+  authorities to trust, DER), `:env` (a command's, for its `all_proxy`),
+  `:nick`, `:user`,
   `:realname`, `:password` (the server's), `:sasl` (`{user, password}`).
   """
   def start(owner, opts), do: GenServer.start(__MODULE__, {owner, Map.new(opts)})
@@ -71,14 +72,29 @@ defmodule Lepton.IRC.Client do
     tcp = [:binary, packet: :line, active: :once, recbuf: 65536, buffer: 65536, send_timeout: 15_000]
     host_c = String.to_charlist(host)
 
-    if opts.tls do
-      ssl = if opts.insecure, do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
-      # (more authorities to trust: DER certificates)
-      ssl = if opts[:cacerts], do: Keyword.update(ssl, :cacerts, opts[:cacerts], &(&1 ++ opts[:cacerts])), else: ssl
+    ssl = if opts.insecure, do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
+    # (more authorities to trust: DER certificates)
+    ssl = if opts[:cacerts], do: Keyword.update(ssl, :cacerts, opts[:cacerts], &(&1 ++ opts[:cacerts])), else: ssl
 
-      with {:ok, s} <- :ssl.connect(host_c, port, tcp ++ ssl ++ sni(host), 20_000), do: {:ok, :ssl, s}
-    else
-      with {:ok, s} <- :gen_tcp.connect(host_c, port, tcp, 20_000), do: {:ok, :gen_tcp, s}
+    # Through the proxies Lepton's set to use (`proxy set`, `all_proxy`: Tor's SOCKS port, say)
+    case Lepton.Proxy.chain(host, :tcp, opts[:env] || %{}) do
+      [] ->
+        if opts.tls do
+          with {:ok, s} <- :ssl.connect(host_c, port, tcp ++ ssl ++ sni(host), 20_000), do: {:ok, :ssl, s}
+        else
+          with {:ok, s} <- :gen_tcp.connect(host_c, port, tcp, 20_000), do: {:ok, :gen_tcp, s}
+        end
+
+      hops ->
+        with {:ok, sock} <- Lepton.Proxy.connect(host, port, hops, 60_000) do
+          if opts.tls do
+            :inet.setopts(sock, packet: :raw, active: false)
+            with {:ok, s} <- :ssl.connect(sock, [:binary, packet: :line, active: :once] ++ ssl ++ sni(host), 60_000), do: {:ok, :ssl, s}
+          else
+            :inet.setopts(sock, Keyword.drop(tcp, [:binary]))
+            {:ok, :gen_tcp, sock}
+          end
+        end
     end
   end
 
@@ -105,6 +121,7 @@ defmodule Lepton.IRC.Client do
   def describe(:econnrefused), do: "connection refused"
   def describe(:timeout), do: "timed out"
   def describe(:closed), do: "the server closed the connection"
+  def describe(other) when is_binary(other), do: other
   def describe(other) when is_atom(other), do: to_string(:inet.format_error(other))
   def describe(other), do: inspect(other)
 

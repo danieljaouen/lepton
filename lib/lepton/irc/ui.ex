@@ -153,7 +153,7 @@ defmodule Lepton.IRC.UI do
   end
 
   defp effect({:connect, n}, st, ui) do
-    {:ok, pid} = Client.start(self(), Config.client_opts(st.config, n))
+    {:ok, pid} = Client.start(self(), Config.client_opts(st.config, n, ui.ctx.env))
     st = Session.connecting(st, n, pid)
     {Session.status(st, n.name, "Connecting to #{n.name} (#{n.host}:#{n.port}#{if n.tls, do: ", TLS", else: ", not encrypted"})"), ui}
   end

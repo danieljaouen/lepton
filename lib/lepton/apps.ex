@@ -11,8 +11,8 @@ defmodule Lepton.Apps do
   found through environment variables, so nothing outside its directory
   changes.
 
-  Firefox is the one you open; Bluetooth and PostgreSQL are daemons
-  Lepton runs (`Lepton.Bluetooth`, `Lepton.Postgres`). Firefox's packages leave out what a software-
+  Firefox is the one you open; Bluetooth, PostgreSQL and Tor are daemons
+  Lepton runs (`Lepton.Bluetooth`, `Lepton.Postgres`, `Lepton.Tor`). Firefox's packages leave out what a software-
   rendered browser in a VM doesn't load: Mesa and LLVM (GPU drawing).
   FFmpeg's decoders (libavcodec) are in: Firefox plays WebM and AV1 with
   its own, but H.264 and AAC (MP4 video: TikTok, LinkedIn, Instagram)
@@ -169,6 +169,17 @@ defmodule Lepton.Apps do
       packages: ["libretro-bsnes", "tcc", "tcc-libs", "tcc-libs-static", "musl-dev", "alsa-lib"],
       exclude: ~r/^(busybox.*|pkgconf)$/,
       main: "libretro-bsnes",
+      exe: nil,
+      gtk: false
+    },
+    # Not a program you open: Tor's client, a SOCKS proxy that
+    # Lepton.Tor runs as the tor service (off until you start it).
+    "tor" => %{
+      title: "Tor",
+      summary: "Tor, the anonymity network (a SOCKS proxy on 127.0.0.1:9050)",
+      packages: ["tor"],
+      exclude: ~r/^(busybox.*)$/,
+      main: "tor",
       exe: nil,
       gtk: false
     },

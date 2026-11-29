@@ -63,11 +63,11 @@ defmodule Lepton.UsersTest do
 
     etc = tmp_dir("etc")
     Users.sync_etc(etc)
-    # (and the daemons' accounts: PostgreSQL's)
+    # (and the daemons' accounts: PostgreSQL's and Tor's)
     assert File.read!(Path.join(etc, "passwd")) ==
-             "root:x:0:0:root:/root:/bin/lsh\npostgres:x:70:70:PostgreSQL:/var/lib/lepton/postgresql:/bin/false\nalice:x:1000:1000:Alice:/home/alice:/bin/lsh\n"
+             "root:x:0:0:root:/root:/bin/lsh\npostgres:x:70:70:PostgreSQL:/var/lib/lepton/postgresql:/bin/false\ntor:x:75:75:Tor:/var/lib/lepton/tor:/bin/false\nalice:x:1000:1000:Alice:/home/alice:/bin/lsh\n"
 
-    assert File.read!(Path.join(etc, "group")) == "root:x:0:\nsudo:x:27:alice\npostgres:x:70:\nalice:x:1000:\n"
+    assert File.read!(Path.join(etc, "group")) == "root:x:0:\nsudo:x:27:alice\npostgres:x:70:\ntor:x:75:\nalice:x:1000:\n"
   end
 
   test "users write in their home and the temp directories, not elsewhere; root writes anywhere", %{alice: alice} do

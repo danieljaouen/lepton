@@ -95,6 +95,10 @@ network's line (or `irc --plain host`) connects without encryption, on
 port 6667; `insecure` keeps TLS but skips the certificate check (for a
 server with a self-signed certificate).
 
+Connections go through Lepton's [proxy](proxy.html) when one is set
+(`proxy set`, or `all_proxy` for one command), so `irc` can reach IRC
+over [Tor](tor.html): `all_proxy=socks5h://127.0.0.1:9050 irc libera`.
+
 To log in to your account (NickServ) as you connect, give `irc` your
 account and password with a `sasl` line (below): it uses SASL PLAIN,
 inside the TLS connection.

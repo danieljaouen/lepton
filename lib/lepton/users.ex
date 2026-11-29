@@ -31,8 +31,12 @@ defmodule Lepton.Users do
   defstruct [:name, :uid, :gid, :gecos, :home, :shell]
 
   # Accounts for daemons (not people): in /etc/passwd, so their programs
-  # can look themselves up, but not in `list/0`. PostgreSQL refuses root.
-  @system_accounts [%{__struct__: __MODULE__, name: "postgres", uid: 70, gid: 70, gecos: "PostgreSQL", home: "/var/lib/lepton/postgresql", shell: "/bin/false"}]
+  # can look themselves up, but not in `list/0`. PostgreSQL refuses root;
+  # Tor runs as its own account so a flaw in it reaches nothing else.
+  @system_accounts [
+    %{__struct__: __MODULE__, name: "postgres", uid: 70, gid: 70, gecos: "PostgreSQL", home: "/var/lib/lepton/postgresql", shell: "/bin/false"},
+    %{__struct__: __MODULE__, name: "tor", uid: 75, gid: 75, gecos: "Tor", home: "/var/lib/lepton/tor", shell: "/bin/false"}
+  ]
 
   @first_uid 1000
   @sudo_gid 27
