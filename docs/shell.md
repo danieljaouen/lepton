@@ -2,7 +2,7 @@
 title: The shell (lsh)
 order: 2
 section: shell
-summary: Line editing, your zsh aliases, the starship prompt, jobs and scripting.
+summary: Line editing, history expansion, globbing, your zsh aliases, the starship prompt and jobs.
 ---
 
 # The shell: lsh
@@ -68,6 +68,46 @@ styles, `username show_always`, `hostname ssh_only = false`,
 formats. If your character symbols are empty strings (stripped Nerd Font
 glyphs), starship's `❯` is used, or `>` on the Linux console.
 
+## History expansion
+
+`!` brings back an earlier command, or words from it, as in bash and zsh.
+The command, expanded, is shown before it runs.
+
+```sh
+sudo !!                  # the last command again, with sudo
+vi !$                    # the last command's last word
+cd !$:h                  # its folder (after vi ~/notes/todo.txt: cd ~/notes)
+^notes^todo^             # the last command with "notes" replaced by "todo"
+!!:gs/old/new/           # ... every "old" replaced
+!!:gs/old/new/:p         # show that, without running it (it's in the history)
+!git                     # the last command starting with git
+!?main.ex?               # the last command containing main.ex
+!42                      # command 42 (as history numbers them); !-2: the one before last
+```
+
+**Events**: `!!` the last command, `!N` command N, `!-N` the Nth before
+this one, `!STR` the last starting with STR, `!?STR?` the last
+containing STR, `!#` this line so far.
+
+**Words**, after the event and `:` (the `:` can go before `^ $ * %`):
+`0` the command, `N` the Nth argument, `^` the first, `$` the last, `*`
+all of them, `X-Y` a range, `X*` from X on, `%` the word `!?STR?` found.
+Quoted strings count as one word.
+
+**Modifiers**, each after a `:`: `h` the folder part, `t` the file name,
+`r` without the extension, `e` just the extension, `s/OLD/NEW/` replace
+the first OLD (any character can stand for `/`; `&` in NEW is OLD;
+`s//NEW/` reuses the last OLD), `gs/OLD/NEW/` replace them all, `&` and
+`g&` the last replacement again, `u` and `l` upper and lower case, `q`
+quote, `x` quote each word, `p` print instead of running.
+
+`^OLD^NEW^` at the start of a line is `!!:s^OLD^NEW^`; what follows
+the last `^` is added (`^a^b^ -v`), or taken as modifiers (`^a^b^:p`).
+Nothing is expanded inside single quotes, after a backslash (`\!`), or
+where `!` is followed by a space, `=` or `(` (so `[ ! -e x ]` and
+`a!=b` are left alone). A command that can't be found (`!nosuch`) is
+an error, and nothing runs.
+
 ## Globbing and braces
 
 Unquoted `*`, `?` and `[...]` in a word match file names, and the word
@@ -120,23 +160,16 @@ writing to a closed pipe ends the writer, like SIGPIPE.
 
 ## Scripting
 
-- `if`/`elif`/`else`, `for … in`, `while`, `until`, and
-  `break [N]` / `continue [N]` (also out of nested loops)
-- `$VAR`, `${VAR}`, `$?`, `$$`, `$!`, `$#`, `$@`, `$1`… and `~`
-- `$(command)` and backquotes
-- `$((expression))`: integer arithmetic with C precedence, including
-  comparisons, `&&`, `||` and `!`; names inside are variables
-- `test` / `[ … ]` for files, strings and numbers
-- scripts: `lsh script.sh ARGS`, or an executable file starting with a
-  `#!` line naming a shell; executable `*.exs` files run as Elixir
+`lsh` runs `sh` and `bash` scripts: `if`, `for`, `while`, variables,
+`$(...)`, `$((...))`, `test`, and also `set -euo pipefail`, functions
+(with `local` and `return`) and `trap`. See
+[Shell scripting](scripting.html).
 
 ```sh
-i=0
-while true; do
-  i=$((i + 1))
-  [ $i -gt 3 ] && break
-  echo "round $i"
-done
+set -euo pipefail                       # stop at the first failure
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT # cleaned up however it ends
+greet() { local who=${1:-world}; echo "hello, $who"; }
+greet Lepton
 ```
 
 ## Builtins
@@ -144,7 +177,7 @@ done
 These run inside the shell itself: `cd pwd export unset alias unalias
 history exit logout source . jobs fg bg wait type which read eval shift
 set setopt unsetopt bindkey hash rehash umask local dirs pushd popd exec
-builtin command return break continue`.
+builtin command return break continue trap`.
 
 `builtin NAME` runs the command shipped with Lepton even when an
 [official update](packages.html#official-updates-for-built-in-apps)

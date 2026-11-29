@@ -655,6 +655,73 @@ defmodule Lepton.Commands.Core do
     end
   end
 
+  defcmd "mktemp", "make a temporary file (or folder, -d) with a name of its own, and print its path",
+    usage: "mktemp [-d] [-p DIR] [TEMPLATE]" do
+    {opts, rest, bad} = OptionParser.parse(args, strict: [directory: :boolean, tmpdir: :string], aliases: [d: :directory, p: :tmpdir])
+
+    case {bad, rest} do
+      {[], [_, _ | _]} ->
+        IO.err(ctx, "usage: mktemp [-d] [-p DIR] [TEMPLATE]")
+        1
+
+      {[], rest} ->
+        template = List.first(rest) || "tmp.XXXXXXXXXX"
+        # (TEMPLATE's trailing Xs are replaced; a bare name goes in $TMPDIR, else /tmp)
+        dir = opts[:tmpdir] || if(String.contains?(template, "/"), do: nil, else: ctx.env["TMPDIR"] || "/tmp")
+        base = if dir, do: Path.join(dir, template), else: template
+        mktemp(ctx, base, opts[:directory] == true, 100)
+
+      _ ->
+        IO.err(ctx, "usage: mktemp [-d] [-p DIR] [TEMPLATE]")
+        1
+    end
+  end
+
+  defp mktemp(ctx, _base, _dir?, 0) do
+    IO.err(ctx, "mktemp: couldn't make a file with a name of its own")
+    1
+  end
+
+  defp mktemp(ctx, base, dir?, tries) do
+    {xs, stem} = base |> String.reverse() |> then(&{String.length(&1) - String.length(String.trim_leading(&1, "X")), &1})
+    xs = max(xs, 3)
+    chars = ~c"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    random = for _ <- 1..xs, into: "", do: <<Enum.random(chars)>>
+    # (printed as given: a relative template, a relative path)
+    shown = String.reverse(stem) |> String.trim_trailing("X") |> Kernel.<>(random)
+    path = Lepton.Ctx.path(ctx, shown)
+
+    # (made only if it isn't there: :exclusive; the user's, and only theirs)
+    made =
+      Lepton.Users.own_new(ctx, path, fn ->
+        result =
+          if dir? do
+            File.mkdir(path)
+          else
+            case File.open(path, [:write, :exclusive]) do
+              {:ok, f} -> File.close(f)
+              e -> e
+            end
+          end
+
+        if result == :ok, do: File.chmod(path, if(dir?, do: 0o700, else: 0o600))
+        result
+      end)
+
+    case made do
+      :ok ->
+        IO.puts(ctx, shown)
+        0
+
+      {:error, :eexist} ->
+        mktemp(ctx, base, dir?, tries - 1)
+
+      {:error, why} ->
+        IO.err(ctx, "mktemp: #{Path.dirname(path)}: #{:file.format_error(why)}")
+        1
+    end
+  end
+
   defcmd "dirname", "strip last component from file name", usage: "dirname NAME" do
     for a <- args, do: IO.puts(ctx, Path.dirname(a))
     0

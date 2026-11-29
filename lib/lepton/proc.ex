@@ -11,7 +11,9 @@ defmodule Lepton.Proc do
 
   @table :lepton_proc
 
-  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, state: :running]
+  # (`handles`: the signals its program catches, a shell's trap: they come as a
+  # message, {:signal, :term | :hup}, and it carries on)
+  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, state: :running, handles: []]
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -75,6 +77,9 @@ defmodule Lepton.Proc do
 
   def set_state(pid, state), do: GenServer.cast(__MODULE__, {:state, pid, state})
 
+  @doc "The signals (`:term`, `:hup`) process `pid` catches itself: they come to it as messages instead of ending it."
+  def handle_signals(pid, sigs), do: GenServer.cast(__MODULE__, {:handles, pid, sigs})
+
   @doc "Deliver a signal. Returns :ok or {:error, reason}."
   def signal(pid, sig) when is_integer(pid) do
     case lookup(pid) do
@@ -97,9 +102,11 @@ defmodule Lepton.Proc do
             :erlang.resume_process(beam)
             set_state(pid, :running)
 
-          _ ->
-            send(beam, {:signal, :term})
-            Process.exit(beam, :terminated)
+          s ->
+            name = if s in [:hup, 1], do: :hup, else: :term
+            send(beam, {:signal, name})
+            # (unless it catches that one: a shell with a trap for it)
+            if name not in Map.get(lookup(pid) || %{}, :handles, []), do: Process.exit(beam, :terminated)
         end
 
         :ok
@@ -137,6 +144,15 @@ defmodule Lepton.Proc do
   end
 
   @impl true
+  def handle_cast({:handles, pid, sigs}, state) do
+    case :ets.lookup(@table, pid) do
+      [{_, e}] -> :ets.insert(@table, {pid, %{e | handles: sigs}})
+      _ -> :ok
+    end
+
+    {:noreply, state}
+  end
+
   def handle_cast({:state, pid, s}, state) do
     case :ets.lookup(@table, pid) do
       [{_, e}] -> :ets.insert(@table, {pid, %{e | state: s}})

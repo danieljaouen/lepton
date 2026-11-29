@@ -37,17 +37,25 @@ defmodule Lepton.Commands.Dev do
 
   # -- shells ---------------------------------------------------------------------------------
 
-  defcmd "lsh", "the Lepton shell", usage: "lsh [-c COMMANDS | SCRIPT [ARG...]]", aliases: ["sh", "zsh", "bash"] do
-    case args do
-      ["-c", src | rest] ->
-        Lepton.Shell.run_string(src, cwd: ctx.cwd, env: ctx.env, stdin: ctx.stdin, stdout: ctx.stdout, stderr: ctx.stderr, tty: ctx.tty, args: rest, user: ctx.user)
+  defcmd "lsh", "the Lepton shell", usage: "lsh [-euxfCvn] [-o OPTION] [-c COMMANDS | SCRIPT [ARG...]]", aliases: ["sh", "zsh", "bash"] do
+    # set's options first: lsh -ex script.sh, sh -euo pipefail -c '...'
+    case Lepton.Shell.Options.invocation(args) do
+      {:error, msg} ->
+        IO.err(ctx, "lsh: " <> msg)
+        2
 
-      [file | rest] ->
-        shell = Lepton.Shell.new(ctx, args: rest, name: file)
-        Lepton.Shell.run_file(Ctx.path(ctx, file), rest, shell)
+      {options, args} ->
+        case args do
+          ["-c", src | rest] ->
+            Lepton.Shell.run_string(src, cwd: ctx.cwd, env: ctx.env, stdin: ctx.stdin, stdout: ctx.stdout, stderr: ctx.stderr, tty: ctx.tty, args: rest, user: ctx.user, options: options)
 
-      [] ->
-        if ctx.tty, do: Lepton.Shell.interactive(ctx), else: Lepton.Shell.run_string(IO.read_all(ctx.stdin), cwd: ctx.cwd, env: ctx.env, stdout: ctx.stdout, user: ctx.user)
+          [file | rest] ->
+            shell = Lepton.Shell.new(ctx, args: rest, name: file, options: options)
+            Lepton.Shell.run_file(Ctx.path(ctx, file), rest, shell)
+
+          [] ->
+            if ctx.tty, do: Lepton.Shell.interactive(ctx), else: Lepton.Shell.run_string(IO.read_all(ctx.stdin), cwd: ctx.cwd, env: ctx.env, stdout: ctx.stdout, user: ctx.user, options: options)
+        end
     end
   end
 

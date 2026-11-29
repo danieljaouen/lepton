@@ -22,6 +22,25 @@ defmodule Lepton.CoreutilsTest do
     refute File.exists?(Path.join(dir, "x"))
   end
 
+  test "mktemp: a file (600) or folder (700) of its own, from a template, in -p DIR or $TMPDIR", %{dir: dir} do
+    {path, 0} = sh("mktemp", env: %{"TMPDIR" => dir})
+    path = String.trim(path)
+    assert Path.dirname(path) == dir and Path.basename(path) =~ ~r/^tmp\.[A-Za-z0-9]{10}$/
+    assert File.regular?(path) and Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+    {d, 0} = sh("mktemp -d -p #{dir} work.XXXX")
+    d = String.trim(d)
+    assert File.dir?(d) and Path.basename(d) =~ ~r/^work\.[A-Za-z0-9]{4}$/ and Bitwise.band(File.stat!(d).mode, 0o777) == 0o700
+    {rel, 0} = sh("mktemp sub/x.XXXXX", cwd: dir |> tap(&File.mkdir_p!(Path.join(&1, "sub"))))
+    assert String.starts_with?(rel, "sub/x.") and File.exists?(Path.join(dir, String.trim(rel)))
+    # each its own
+    names = for _ <- 1..20, do: elem(sh("mktemp -p #{dir} n.XXX"), 0)
+    assert length(Enum.uniq(names)) == 20
+    assert {_, 1} = sh("mktemp a b")
+    # with trap, the way scripts use it
+    {out, 0} = sh("t=$(mktemp -p #{dir}); trap 'rm -f \"$t\"' EXIT; echo $t")
+    refute File.exists?(String.trim(out))
+  end
+
   test "cat, cp, mv", %{dir: dir} do
     assert {"banana\napple\ncherry\napple\n", 0} = sh("cat fruits.txt", cwd: dir)
     assert {"", 0} = sh("cp fruits.txt copy.txt && mv copy.txt moved.txt", cwd: dir)

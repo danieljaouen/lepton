@@ -11,6 +11,21 @@ and write scripts in. It also answers to `sh`, `zsh` and `bash`.
 - With no arguments and no terminal, run the commands read from
   standard input.
 
+## OPTIONS
+
+`set`'s options, before `-c` or SCRIPT (see builtins(1)):
+
+- `-e`: stop at the first command that fails (outside conditions and
+  `&&`/`||` lists).
+- `-x`: print each command, expanded, before running it.
+- `-u`: an unset variable is an error.
+- `-o pipefail`: a pipeline fails when any of its commands does.
+- `-f`, `-C`, `-v`, `-n`: no globbing; `>` won't overwrite a file;
+  print commands as they're read; read without running (check a
+  script's syntax).
+
+They combine (`lsh -euo pipefail script.sh`), and `+` turns one off.
+
 ## LINE EDITING
 
 Emacs-style keys, as in oh-my-zsh: `C-a`/`C-e` start and end of line,
@@ -43,9 +58,18 @@ turns green when it exists and red when it does not.
   for a pattern starting with a dot; the paths keep the way they were
   written; quoted characters are literal; a pattern that matches nothing
   stays as it is; a variable's value isn't globbed.
+- History expansion: `!!`, `!N`, `!-N`, `!STR`, `!?STR?`, `!#`; words
+  `:0`, `:N`, `^`, `$`, `*`, `:X-Y`, `%`; modifiers `:h`, `:t`, `:r`, `:e`,
+  `:s/OLD/NEW/`, `:gs/OLD/NEW/`, `:&`, `:u`, `:l`, `:q`, `:x`, `:p` (print,
+  don't run); `^OLD^NEW^` for `!!:s^OLD^NEW^`. The expanded command is
+  shown before it runs. Not in single quotes or after `\`.
 - Braces, before globbing: `{a,b}`, `{1..10}`, `{01..10}`, `{a..e}`,
   `{10..0..2}`, nested and side by side. `{}`, `{x}` and quoted braces
   stay.
+- Functions: `NAME() { ...; }` or `function NAME { ...; }`, with their
+  own `$1`..., `$@` and `$#`, `return [N]` and `local` variables; they
+  come before commands of the same name, and `~/.zshrc`'s are defined
+  too. `trap` runs commands on `EXIT`, `ERR`, `INT`, `TERM`, `HUP`.
 - Control: `if ...; then ...; elif ...; else ...; fi`, `for X in ...;
   do ...; done`, `while ...; do ...; done`, `until ...`, `break [N]`,
   `continue [N]`.
@@ -77,7 +101,10 @@ The status of the last command run.
     lsh backup.sh ~/notes
     rm ./._*
     mkdir -p project/{src,test,docs}
+    lsh -ex deploy.sh
+    sudo !!
+    ^draft^final^
 
 ## SEE ALSO
 
-builtins(1), test(1), keys(1), fzf(1), https://trylepton.app/docs/shell.html
+builtins(1), test(1), keys(1), fzf(1), mktemp(1), https://trylepton.app/docs/shell.html, https://trylepton.app/docs/scripting.html

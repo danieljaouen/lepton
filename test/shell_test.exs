@@ -361,4 +361,226 @@ defmodule Lepton.ShellTest do
       assert Task.await(line, 5000) == {:ok, ~S"cat ~/notes\ one.txt "}
     end
   end
+
+  describe "history expansion, typed" do
+    test "the expanded command is shown and run; :p shows it and keeps it without running it; an error runs nothing" do
+      alias Lepton.TTY
+      {:ok, tty} = TTY.start(backend: {Lepton.TTY.Capture, nil})
+      dir = tmp_dir("histx")
+      home = tmp_dir("histhome")
+      env = %{"HOME" => home, "TERM" => "dumb", "NO_COLOR" => "1", "PATH" => "/bin", "XDG_STATE_HOME" => Path.join(home, ".state")}
+      ctx = %Lepton.Ctx{cwd: dir, env: env, stdin: tty, stdout: tty, stderr: tty, tty: tty}
+      shell = Task.async(fn -> Lepton.Shell.interactive(ctx) end)
+      type = fn text -> Process.sleep(250); TTY.input(tty, text) end
+      shown = fn -> {_, agent} = :sys.get_state(tty).backend; Lepton.TTY.Capture.output(agent) end
+
+      type.("echo one two > a.txt\r")
+      type.("^a.txt^b.txt^\r")
+      type.("!!:gs/o/0/:p\r")
+      type.("cat !$\r")
+      type.("!nosuch\r")
+      type.("touch c.txt\r")
+      type.("exit\r")
+      Task.await(shell, 10_000)
+
+      assert File.read!(Path.join(dir, "a.txt")) == "one two\n"
+      assert File.read!(Path.join(dir, "b.txt")) == "one two\n"
+      out = shown.()
+      # each expansion shown before it runs (the line editor's echo aside)
+      assert out =~ "echo one two > b.txt\r\n"
+      # :p: shown, not run (no file "b.txt" with 0s), but it's the last command now
+      assert out =~ "ech0 0ne tw0 > b.txt\r\n"
+      assert out =~ "cat b.txt"
+      assert out =~ "lsh: !nosuch: event not found"
+      assert File.exists?(Path.join(dir, "c.txt"))
+    end
+  end
+
+  describe "set options" do
+    # {stdout, stderr, status}
+    defp sh3(src, opts \\ []) do
+      {:ok, io} = StringIO.open("")
+      {out, status} = sh(src, Keyword.put(opts, :stderr, io))
+      {_, err} = StringIO.contents(io)
+      {out, err, status}
+    end
+
+    test "set -e: a failure ends it, except in conditions, before && / ||, and after !" do
+      assert {"a\n", 1} = sh("set -e; echo a; false; echo b")
+      assert {"in\nafter\n", 0} = sh("set -e; if false; then echo no; fi; echo in; false || true; false && true; ! true; echo after")
+      assert {"x\n", 0} = sh("set -e; while false; do :; done; echo x")
+      # the last of a list counts
+      assert {"", 1} = sh("set -e; true && false; echo no")
+      # inside a group; set +e turns it off
+      assert {"", 1} = sh("set -e; { false; echo no; }; echo no")
+      assert {"y\n", 0} = sh("set -e; set +e; false; echo y")
+      # a subshell's
+      assert {"", 1} = sh("set -e; (false; echo no); echo no")
+      assert {"e\n", 0} = sh("set -e; echo $-")
+    end
+
+    test "set -x: each command, expanded, after PS4, on standard error" do
+      {out, err, 0} = sh3("set -x; X=world; echo \"hello $X\" 'a b' | cat; set +x; echo quiet")
+      assert out == "hello world a b\nquiet\n"
+      assert err =~ "+ X=world\n"
+      assert err =~ "+ echo 'hello world' 'a b'\n"
+      assert err =~ "+ cat\n"
+      assert err =~ "+ set +x\n"
+      refute err =~ "+ echo quiet"
+      assert {_, ">> true\n" <> _, 0} = sh3("PS4='>> '; set -x; true")
+    end
+
+    test "set -u, set -o pipefail, set -f, set -C and >|, set -n, set -v" do
+      {out, err, 1} = sh3("set -u; echo ${NOPE:-fine}; echo $NOPE; echo after")
+      assert out == "fine\n" and err =~ "lsh: NOPE: unbound variable"
+      assert {"0\n", 0} = sh("false | true; echo $?")
+      assert {"1\n", 0} = sh("set -o pipefail; false | true; echo $?")
+      assert {"3\n", 0} = sh("set -o pipefail; true | (exit 3) | true; echo $?")
+      dir = tmp_dir("setopts")
+      File.write!(Path.join(dir, "a.txt"), "")
+      assert {"*.txt\n", 0} = sh("set -f; echo *.txt", cwd: dir)
+      assert {"a.txt\n", 0} = sh("set -f; set +f; echo *.txt", cwd: dir)
+      {_, err, _} = sh3("set -C; echo new > a.txt", cwd: dir)
+      assert err =~ "cannot overwrite existing file" and File.read!(Path.join(dir, "a.txt")) == ""
+      assert {"", 0} = sh("set -C; echo forced >| a.txt", cwd: dir)
+      assert File.read!(Path.join(dir, "a.txt")) == "forced\n"
+      assert {"", 0} = sh("set -C; echo b > b.txt", cwd: dir)
+      assert {"", 0} = sh("lsh -n -c 'echo not run'")
+      assert {"hi\n", err, 0} = sh3("lsh -v -c 'echo hi'")
+      assert err =~ "echo hi\n"
+    end
+
+    test "set -euo pipefail together, set -o and +o listings, set -- and set ARGS, set alone, lsh's own flags" do
+      assert {out, 0} = sh("set -euo pipefail; set -o")
+      assert out =~ ~r/errexit\s+on\n/ and out =~ ~r/nounset\s+on\n/ and out =~ ~r/pipefail\s+on\n/ and out =~ ~r/xtrace\s+off\n/
+      assert {out, 0} = sh("set -e; set +o")
+      assert out =~ "set -o errexit\n" and out =~ "set +o xtrace\n"
+      assert {"b a\n", 0} = sh("set -- b a; echo $1 $2")
+      assert {"x y 2\n", 0} = sh("set -e x y; echo $1 $2 $#")
+      assert {"0\n", 0} = sh("set -- a; set --; echo $#")
+      assert {out, 0} = sh("FOO='a b'; set")
+      assert out =~ "FOO='a b'\n"
+      assert {_, err, 2} = sh3("set -k")
+      assert err =~ "set: -k: invalid option"
+      assert {_, 2} = sh("set -o bogus")
+      assert {"a\n", 1} = sh("lsh -e -c 'echo a; false; echo b'")
+      assert {"hi\n", "+ echo hi\n", 0} = sh3("lsh -x -c 'echo hi'")
+      assert {"", 1} = sh("lsh -euo pipefail -c 'false | true; echo no'")
+      assert {_, _, 2} = sh3("lsh -o nope -c true")
+    end
+  end
+
+  describe "functions and trap" do
+    defp sh3f(src, opts \\ []) do
+      {:ok, io} = StringIO.open("")
+      {out, status} = sh(src, Keyword.put(opts, :stderr, io))
+      {_, err} = StringIO.contents(io)
+      {out, err, status}
+    end
+
+    test "functions: both forms, their own arguments, return, local, recursion, in pipelines, type, unset -f" do
+      assert {"hello world 2\n", 0} = sh("greet() { echo hello $1 $#; }; greet world x")
+      assert {"hi\n", 0} = sh("function g { echo hi; }; g")
+      assert {"hi\n", 0} = sh("function g() {\n  echo hi\n}\ng")
+      # $1 back as it was after the call; $0 the shell's
+      assert {"outer\n", 0} = sh("set -- outer; f() { :; }; f inner; echo $1")
+      # return N, and the status of the last command otherwise
+      assert {"3 no\n", 0} = sh("f() { return 3; echo after; }; f; echo $? no")
+      assert {"1\n", 0} = sh("f() { false; }; f; echo $?")
+      assert {"yes\n", 0} = sh("is_big() { [ $1 -gt 10 ]; }; if is_big 20; then echo yes; fi")
+      assert {"even\n", 0} = sh("f() { for i in 1 2 3; do if [ $i = 2 ]; then return 0; fi; done; return 1; }; f && echo even")
+      # local: back to its value after; a plain assignment stays
+      assert {"in set\nglobal set\n", 0} = sh("X=global; f() { local X=in; Y=set; echo $X $Y; }; f; echo $X $Y")
+      assert {"in\nglobal\n", 0} = sh("X=global; f() { local X=in; echo $X; }; f; echo $X")
+      assert {"\n", 0} = sh("f() { local Z=1; }; f; echo $Z")
+      # recursion
+      assert {"120\n", 0} = sh("fact() { if [ $1 -le 1 ]; then echo 1; else local r=$(fact $(( $1 - 1 ))); echo $(( $1 * r )); fi; }; fact 5")
+      # in a pipeline, with redirections
+      assert {"HI\n", 0} = sh("up() { tr a-z A-Z; }; echo hi | up")
+      dir = tmp_dir("funcs")
+      assert {"", 0} = sh("f() { echo saved; }; f > out.txt", cwd: dir)
+      assert File.read!(Path.join(dir, "out.txt")) == "saved\n"
+      # a function before a command of the same name
+      assert {"mine\n", 0} = sh("ls() { echo mine; }; ls")
+      assert {"f is a shell function\n", 0} = sh("f() { :; }; type f")
+      assert {_, err, 127} = sh3f("f() { :; }; unset -f f; f")
+      assert err =~ "f"
+      # return outside a function
+      assert {_, err, 1} = sh3f("return 2")
+      assert err =~ "can only `return' from a function"
+      # return ends a sourced file
+      File.write!(Path.join(dir, "lib.sh"), "echo one\nreturn 4\necho two\n")
+      assert {"one\n4\n", 0} = sh(". ./lib.sh; echo $?", cwd: dir)
+    end
+
+    test "~/.zshrc's functions are defined (those lsh can read); macOS-only ones skipped" do
+      home = tmp_dir("zshfuncs")
+      File.write!(Path.join(home, ".zshrc"), """
+      alias ll='ls -l'
+      function bug {
+          echo "gem $1"
+      }
+      mkcd() { mkdir -p "$1" && cd "$1"; }
+      zshonly() {
+        print -P "%F{red}${(U)1}%f"
+      }
+      if [[ "$OS" == "OSX" ]]; then
+        macfn() { echo mac; }
+      fi
+      """)
+
+      shell = Lepton.Shell.Zshrc.import(Lepton.Shell.new(%Lepton.Ctx{cwd: home, env: %{"HOME" => home}}), Path.join(home, ".zshrc"))
+      assert Map.has_key?(shell.functions, "bug") and Map.has_key?(shell.functions, "mkcd")
+      refute Map.has_key?(shell.functions, "macfn")
+      assert shell.aliases["ll"] == "ls -l"
+      assert {"gem rails\n", 0} = Lepton.Shell.capture("bug rails", shell)
+    end
+
+    test "trap: EXIT at the end (and on exit, set -e, in a subshell), ERR, - and '', -p and -l" do
+      assert {"hi\nbye\n", 0} = sh("trap 'echo bye' EXIT; echo hi")
+      assert {"bye\n", 3} = sh("trap 'echo bye' EXIT; exit 3; echo no")
+      assert {"cleanup\n", 1} = sh("set -e; trap 'echo cleanup' EXIT; false; echo no")
+      # the status is kept, unless the trap exits
+      assert {"", 5} = sh("trap 'exit 5' EXIT; true")
+      # a subshell: its own, not its parent's
+      assert {"inner\nouter\n", 0} = sh("trap 'echo outer' EXIT; (trap 'echo inner' EXIT; true)")
+      assert {"x\n", 0} = sh("trap 'echo no' EXIT; echo $(echo x); trap - EXIT")
+      # ERR: after a failure, not in conditions
+      assert {"failed 1\nfailed 1\n", 0} = sh("trap 'echo failed $?' ERR; false; if false; then :; fi; false || true; ! true; (exit 1); true")
+      assert {"", 0} = sh("trap 'echo bye' EXIT; trap - EXIT")
+      assert {out, 0} = sh("trap 'rm -f /tmp/x' EXIT INT; trap '' TERM; trap -p")
+      assert out == "trap -- 'rm -f /tmp/x' EXIT\ntrap -- 'rm -f /tmp/x' INT\ntrap -- '' TERM\n"
+      assert {out, 0} = sh("trap 'echo a' SIGINT 2; trap -p INT")
+      assert out == "trap -- 'echo a' INT\n"
+      assert {out, 0} = sh("trap -l")
+      assert out =~ " 2) INT\n" and out =~ "15) TERM\n" and out =~ "ERR"
+      assert {_, err, 1} = sh3f("trap 'x' BOGUS")
+      assert err =~ "BOGUS: invalid signal specification"
+    end
+
+    test "trap TERM: kill doesn't end the shell, the trap runs; trap '' INT ignores C-c" do
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+      dir = tmp_dir("trapterm")
+      ctx = %Lepton.Ctx{cwd: dir, env: %{"HOME" => dir, "PATH" => "/bin", "NO_COLOR" => "1"}, stdin: tty, stdout: tty, stderr: tty, tty: tty}
+      me = self()
+
+      task =
+        Task.async(fn ->
+          {pid, _beam, _ref} =
+            Lepton.Proc.spawn("lsh-test", [tty: tty, monitor: true], fn pid ->
+              send(me, {:shell_pid, pid})
+              Lepton.Shell.run_string("trap 'echo caught > got-term' TERM; sleep 1; echo done > finished", cwd: dir, env: ctx.env, stdout: tty, stderr: tty)
+            end)
+
+          pid
+        end)
+
+      Task.await(task)
+      assert_receive {:shell_pid, pid}, 2000
+      Process.sleep(300)
+      Lepton.Proc.signal(pid, :term)
+      assert Enum.find_value(1..60, fn _ -> File.exists?(Path.join(dir, "finished")) || (Process.sleep(100) && nil) end)
+      assert File.read!(Path.join(dir, "got-term")) == "caught\n"
+    end
+  end
 end

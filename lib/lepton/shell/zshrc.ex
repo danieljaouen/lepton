@@ -10,6 +10,8 @@ defmodule Lepton.Shell.Zshrc do
     * `export NAME=literal` sets variables (values containing `$` or
       command substitutions are skipped, as are `PATH`, `TERM`, `SHELL`)
     * `setopt`/`unsetopt` set shell options
+    * functions (`name() { ... }`, `function name { ... }`) are defined,
+      when `lsh` can read them
     * `if [[ ... OSX/Darwin ... ]]` / `else` / `fi` blocks are followed as
       zsh would on Linux, so macOS-only aliases are skipped and the
       `else` (Linux) branch is used
@@ -31,37 +33,75 @@ defmodule Lepton.Shell.Zshrc do
 
   @doc "Returns a list of `{:alias, k, v} | {:export, k, v} | {:setopt, opt, bool}`."
   def parse(text) do
-    {entries, _stack} =
+    {entries, _stack, _fun} =
       text
       |> String.split("\n")
-      |> Enum.reduce({[], []}, fn line, {acc, stack} ->
-        line = String.trim(line)
+      |> Enum.reduce({[], [], nil}, fn
+        # inside a function: its lines, until its braces close
+        raw, {acc, stack, {lines, depth}} ->
+          depth = depth + braces(raw)
+          lines = [raw | lines]
 
-        cond do
-          Regex.match?(~r/^if\s/, line) ->
-            {acc, [condition_active?(line) | stack]}
+          if depth <= 0,
+            do: {[{:function, lines |> Enum.reverse() |> Enum.join("\n")} | acc], stack, nil},
+            else: {acc, stack, {lines, depth}}
 
-          Regex.match?(~r/^elif\s/, line) ->
-            {acc, [condition_active?(line) and not hd_or(stack, false) | tl_or(stack)]}
+        raw, {acc, stack, nil} ->
+          {acc, stack} = line_entry(String.trim(raw), raw, acc, stack)
 
-          line == "else" ->
-            {acc, [not hd_or(stack, true) | tl_or(stack)]}
+          case acc do
+            [{:function_start, _} | rest] ->
+              depth = braces(raw)
 
-          line == "fi" ->
-            {acc, tl_or(stack)}
+              if depth <= 0,
+                do: {[{:function, raw} | rest], stack, nil},
+                else: {rest, stack, {[raw], depth}}
 
-          not Enum.all?(stack, & &1) ->
-            {acc, stack}
-
-          entry = entry(line) ->
-            {[entry | acc], stack}
-
-          true ->
-            {acc, stack}
-        end
+            _ ->
+              {acc, stack, nil}
+          end
       end)
 
     Enum.reverse(entries)
+  end
+
+  # { minus } on a line, outside quotes
+  defp braces(line) do
+    line
+    |> String.replace(~r/'[^']*'|"(\\.|[^"\\])*"/, "")
+    |> String.split("#")
+    |> hd()
+    |> String.graphemes()
+    |> Enum.reduce(0, fn
+      "{", n -> n + 1
+      "}", n -> n - 1
+      _, n -> n
+    end)
+  end
+
+  defp line_entry(line, _raw, acc, stack) do
+    cond do
+      Regex.match?(~r/^if\s/, line) ->
+        {acc, [condition_active?(line) | stack]}
+
+      Regex.match?(~r/^elif\s/, line) ->
+        {acc, [condition_active?(line) and not hd_or(stack, false) | tl_or(stack)]}
+
+      line == "else" ->
+        {acc, [not hd_or(stack, true) | tl_or(stack)]}
+
+      line == "fi" ->
+        {acc, tl_or(stack)}
+
+      not Enum.all?(stack, & &1) ->
+        {acc, stack}
+
+      entry = entry(line) ->
+        {[entry | acc], stack}
+
+      true ->
+        {acc, stack}
+    end
   end
 
   # Conditions mentioning macOS are false on Lepton; Linux ones are true;
@@ -95,6 +135,13 @@ defmodule Lepton.Shell.Zshrc do
           do: editor_alias(name, value),
           else: {:export, name, value}
 
+      # a function: NAME() {, function NAME {, function NAME() {
+      Regex.match?(
+        ~r/^(function\s+[A-Za-z_][\w.:-]*\s*(\(\))?|[A-Za-z_][\w.:-]*\s*\(\))\s*(\{|$)/,
+        line
+      ) ->
+        {:function_start, line}
+
       m = Regex.run(~r/^(setopt|unsetopt)\s+(\S+)/, line) ->
         [_, kind, opt] = m
         {:setopt, String.downcase(opt), kind == "setopt"}
@@ -114,17 +161,33 @@ defmodule Lepton.Shell.Zshrc do
     v = String.trim(v)
 
     cond do
-      String.starts_with?(v, "'") and String.ends_with?(v, "'") and byte_size(v) >= 2 -> String.slice(v, 1..-2//1)
-      String.starts_with?(v, "\"") and String.ends_with?(v, "\"") and byte_size(v) >= 2 -> String.slice(v, 1..-2//1)
-      true -> v |> String.split(~r/\s+#/) |> hd()
+      String.starts_with?(v, "'") and String.ends_with?(v, "'") and byte_size(v) >= 2 ->
+        String.slice(v, 1..-2//1)
+
+      String.starts_with?(v, "\"") and String.ends_with?(v, "\"") and byte_size(v) >= 2 ->
+        String.slice(v, 1..-2//1)
+
+      true ->
+        v |> String.split(~r/\s+#/) |> hd()
     end
   end
 
   defp apply_entries(shell, entries) do
     Enum.reduce(entries, shell, fn
-      {:alias, k, v}, shell -> %{shell | aliases: Map.put(shell.aliases, k, v)}
-      {:export, k, v}, shell -> put_in(shell.ctx.env[k], v)
-      {:setopt, k, v}, shell -> %{shell | options: Map.put(shell.options, k, v)}
+      {:alias, k, v}, shell ->
+        %{shell | aliases: Map.put(shell.aliases, k, v)}
+
+      {:export, k, v}, shell ->
+        put_in(shell.ctx.env[k], v)
+
+      {:setopt, k, v}, shell ->
+        %{shell | options: Map.put(shell.options, k, v)}
+
+      # (only what lsh can read: zsh-only syntax in it, and it's skipped)
+      {:function, src}, shell ->
+        if match?({:ok, _}, Lepton.Shell.Parser.parse(src, shell.aliases)),
+          do: Shell.eval(src, shell),
+          else: shell
     end)
     |> then(fn %Shell{} = s -> s end)
   end

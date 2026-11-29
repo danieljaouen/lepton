@@ -3,7 +3,8 @@
 Builtin commands run inside the shell, `lsh`, rather than as programs
 of their own, because most of them change the shell itself: its
 directory, variables, aliases or jobs. `man NAME` shows one of them;
-`type NAME` says whether a name is a builtin, an alias or a command.
+`type NAME` says whether a name is a function, a builtin, an alias or a
+command. Functions (`name() { ... }`) are described in lsh(1).
 
 ## BUILTINS
 
@@ -20,10 +21,21 @@ directory, variables, aliases or jobs. `man NAME` shows one of them;
   started by the shell see. A NAME without a value is set to the empty
   string if it is not set already. With no arguments, print every
   variable.
-- `local [NAME[=VALUE]...]`: the same as `export` (lsh has no
-  functions).
+- `local [NAME[=VALUE]...]`: in a function, make NAME the function's
+  own: it has its old value (or none) again when the function returns.
+  Outside a function, the same as `export`.
 - `unset NAME...`: remove variables (`unset TMUX`, not `unset $TMUX`: a
-  name that isn't a variable's is an error).
+  name that isn't a variable's is an error). `unset -f NAME...` removes
+  functions.
+- `return [N]`: leave the function (or the file run by `source`) with
+  status N, else the last command's.
+- `trap COMMANDS SIGNAL...`: run COMMANDS when SIGNAL comes: `EXIT`
+  (the shell or script ends: its end, `exit`, `set -e`), `ERR` (a
+  command fails, where `set -e` would stop), `INT` (C-c), `TERM` (`kill`:
+  the shell then carries on), `HUP` (the terminal closed), `QUIT`.
+  Names may have `SIG` before them or be numbers (`2` is `INT`). `trap -
+  SIGNAL` puts it back, `trap '' SIGNAL` ignores it; `trap` or `trap -p`
+  shows the traps, `trap -l` the signals. Subshells start without them.
 - `alias [NAME[=VALUE]...]`: define aliases, words replaced by VALUE
   when they start a command (`alias ll='ls -l'`). `alias NAME` prints
   one alias; with no arguments, print them all, including those from
@@ -51,12 +63,25 @@ directory, variables, aliases or jobs. `man NAME` shows one of them;
 - `eval ARG...`: run the ARGs, joined by spaces, as a shell command.
 - `shift [N]`: drop the first N (1) positional parameters, so `$2`
   becomes `$1`.
-- `set [--] [ARG...]`: with ARGs, set the positional parameters `$1`,
-  `$2`, ...; with no arguments, print the variables. `set -o` prints
-  the shell's options. Shell options such as `set -e` are not
-  supported.
+- `set [-euxfCvn] [+euxfCvn] [-o NAME] [+o NAME] [--] [ARG...]`: shell
+  options, and the positional parameters (`$1`, `$2`, ... become the
+  ARGs; `set --` clears them). With no arguments, print the variables.
+  `-e` (errexit): a failing command ends the shell or script, except in
+  a condition (`if`, `while`, `until`), before the last of a `&&`/`||`
+  list, or after `!`. `-x` (xtrace): print each command, expanded, after
+  `$PS4` (`+ `), on standard error. `-u` (nounset): an unset variable is
+  an error. `-o pipefail`: a pipeline's status is its last failing
+  command's. `-f` (noglob): no globbing. `-C` (noclobber): `>` won't
+  overwrite a file (`>|` will). `-v` (verbose): print commands as
+  they're read. `-n` (noexec): read commands without running them (not
+  at a prompt). `+` turns an option off; letters combine (`set -euo
+  pipefail`). `set -o` lists the options, `set +o` as commands; `$-`
+  holds the letters of those on. `lsh` takes them too: `lsh -ex
+  script.sh`.
 - `setopt NAME...`, `unsetopt NAME...`: turn shell options on or off,
-  as in zsh.
+  as in zsh; zsh's names for `set`'s options work (`setopt ERR_EXIT`,
+  `XTRACE`, `NO_UNSET`, `PIPE_FAIL`, `NO_GLOB`; `unsetopt CLOBBER` is
+  `set -C`).
 - `bindkey`: list the line editor's key bindings.
 - `exec COMMAND [ARG...]`, `command COMMAND [ARG...]`: run COMMAND,
   ignoring aliases. (`exec` does not end the shell.)
@@ -65,9 +90,9 @@ directory, variables, aliases or jobs. `man NAME` shows one of them;
   stands in for it.
 - `break [N]`, `continue [N]`: leave the innermost loop (or N loops), or
   go on with its next round.
-- `hash`, `rehash`, `umask`, `return`: accepted for compatibility with
+- `hash`, `rehash`, `umask`: accepted for compatibility with
   zsh and bash scripts; they do nothing.
 
 ## SEE ALSO
 
-lsh(1), help(1), test(1), https://trylepton.app/docs/shell.html
+lsh(1), help(1), test(1), mktemp(1), https://trylepton.app/docs/shell.html, https://trylepton.app/docs/scripting.html

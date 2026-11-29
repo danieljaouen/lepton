@@ -9,6 +9,7 @@ defmodule Lepton.Shell.Parser do
       and_or    := pipeline (('&&' | '||') pipeline)*
       pipeline  := ['!'] command ('|' command)*
       command   := simple | '(' list ')' | '{' list '}' | if | for | while
+                 | NAME '(' ')' command | 'function' NAME ['(' ')'] command
       simple    := (NAME=word)* word* redirect*
 
   Words are lists of parts:
@@ -87,7 +88,7 @@ defmodule Lepton.Shell.Parser do
   defp operator(~c">&" ++ [d | r]) when d in ?0..?9, do: {{:redir, {:dup, d - ?0}, nil}, r}
   defp operator(~c">>" ++ r), do: {{:redir, :append, nil}, r}
   defp operator(~c"<<<" ++ r), do: {{:redir, :herestring, nil}, r}
-  defp operator(~c">|" ++ r), do: {{:redir, :out, nil}, r}
+  defp operator(~c">|" ++ r), do: {{:redir, :clobber, nil}, r}
   defp operator([?> | r]), do: {{:redir, :out, nil}, r}
   defp operator([?< | r]), do: {{:redir, :in, nil}, r}
   defp operator([?| | r]), do: {:pipe, r}
@@ -163,7 +164,7 @@ defmodule Lepton.Shell.Parser do
     end
   end
 
-  defp dollar([?$, c | rest]) when c in [??, ?$, ?#, ?@, ?*, ?!, ?0] or c in ?1..?9,
+  defp dollar([?$, c | rest]) when c in [??, ?$, ?#, ?@, ?*, ?!, ?0, ?-] or c in ?1..?9,
     do: {{:var, <<c>>}, rest}
 
   defp dollar([?$ | rest]) do
@@ -295,6 +296,23 @@ defmodule Lepton.Shell.Parser do
     end
   end
 
+  # A function: NAME () BODY (sh), function NAME [()] BODY (bash, zsh).
+  defp parse_command([{:word, parts}, :lparen, :rparen | rest]) do
+    case literal(parts) do
+      name when is_binary(name) and name != "" -> funcdef(name, rest)
+      _ -> throw({:parse_error, "syntax error near unexpected token `('"})
+    end
+  end
+
+  defp parse_command([{:word, [{:lit, "function"}]}, {:word, parts} | rest]) do
+    rest = with [:lparen, :rparen | r] <- rest, do: r
+
+    case literal(parts) do
+      name when is_binary(name) and name != "" -> funcdef(name, rest)
+      _ -> throw({:parse_error, "function: a name is needed"})
+    end
+  end
+
   defp parse_command([{:word, parts} | rest] = tokens) do
     case literal(parts) do
       "{" -> parse_group(rest)
@@ -309,6 +327,13 @@ defmodule Lepton.Shell.Parser do
 
   defp parse_command([{:redir, _, _} | _] = tokens), do: parse_simple(tokens, [], [], [], MapSet.new())
   defp parse_command([tok | _]), do: throw({:parse_error, "syntax error near unexpected token `#{show(tok)}'"})
+
+  # The body: a command, usually a { group } (newlines before it are fine).
+  defp funcdef(name, rest) do
+    if name in @keywords, do: throw({:parse_error, "syntax error near unexpected token `#{name}'"})
+    {body, rest} = parse_command(skip_newlines(rest))
+    {{:funcdef, name, body}, rest}
+  end
 
   defp parse_group(tokens) do
     {body, rest} = parse_list(tokens, ["}"])

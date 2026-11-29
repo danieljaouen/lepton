@@ -27,6 +27,18 @@ defmodule Lepton.Shell do
             exit: nil,
             interrupted: false,
             history: [],
+            # history expansion's last :s replacement ({old, new}), for :& and :s//new/
+            hist_sub: nil,
+            # set -e doesn't apply while this is above 0: in a condition, or before && / ||
+            errexit_off: 0,
+            # functions (name => body), traps ("EXIT", "INT", ... => commands; "" ignores),
+            # local variables' frames (each %{name => value before, or :unset}),
+            # how deep in function calls and sourced files (for return)
+            functions: %{},
+            traps: %{},
+            locals: [],
+            func_depth: 0,
+            sourcing: 0,
             options: %{},
             interactive: false,
             dirstack: [],
@@ -46,6 +58,7 @@ defmodule Lepton.Shell do
       started: System.monotonic_time(:millisecond),
       interactive: Keyword.get(opts, :interactive, false),
       positional: Keyword.get(opts, :args, []),
+      options: Keyword.get(opts, :options, %{}),
       name: Keyword.get(opts, :name, "lsh")
     }
   end
@@ -77,7 +90,8 @@ defmodule Lepton.Shell do
           Lepton.IO.puts(shell.ctx.stderr, "lsh: you have suspended jobs.")
           repl(put_in(shell.options["warned_jobs"], true))
         else
-          shell.status
+          shell = exit_trap(shell)
+          shell.exit || shell.status
         end
 
       {:ok, "", shell} ->
@@ -88,7 +102,7 @@ defmodule Lepton.Shell do
         t0 = System.monotonic_time(:millisecond)
         shell = eval(src, %{shell | interrupted: false})
         shell = %{shell | last_duration: System.monotonic_time(:millisecond) - t0}
-        if shell.exit, do: shell.exit, else: repl(shell)
+        if shell.exit, do: exit_trap(shell).exit, else: repl(shell)
     end
   end
 
@@ -105,12 +119,28 @@ defmodule Lepton.Shell do
         {:ok, "", %{shell | status: 130}}
 
       {:ok, line} ->
-        line = expand_history(line, shell)
-        src = if acc == "", do: line, else: acc <> "\n" <> line
+        case Lepton.Shell.History.expand(line, shell.history, shell.hist_sub) do
+          {:error, msg} ->
+            Lepton.IO.write(shell.ctx.stderr, "lsh: #{msg}\n")
+            {:ok, "", %{shell | status: 1}}
 
-        case Parser.parse(src, shell.aliases) do
-          {:error, :incomplete} -> read_command(shell, Prompt.continuation(), src)
-          _ -> {:ok, String.trim(src), shell}
+          {:ok, line, info} ->
+            shell = %{shell | hist_sub: info.last}
+            src = if acc == "", do: line, else: acc <> "\n" <> line
+            # (the command as expanded is shown, as bash and zsh do; :p shows it
+            # and keeps it in the history without running it)
+            if info.changed, do: Lepton.IO.write(shell.ctx.stdout, line <> "\n")
+
+            cond do
+              info.print ->
+                {:ok, "", remember(shell, String.trim(src))}
+
+              true ->
+                case Parser.parse(src, shell.aliases) do
+                  {:error, :incomplete} -> read_command(shell, Prompt.continuation(), src)
+                  _ -> {:ok, String.trim(src), shell}
+                end
+            end
         end
     end
   end
@@ -123,21 +153,11 @@ defmodule Lepton.Shell do
     end
   end
 
-  @doc "Expand `!!`, `!$` and `!N` history references."
+  @doc "History expansion of `line` (`Lepton.Shell.History`): the line, or it as it was when there's an error."
   def expand_history(line, shell) do
-    if String.contains?(line, "!") and shell.history != [] do
-      [last | _] = shell.history
-
-      line
-      |> String.replace("!!", last)
-      |> String.replace("!$", last |> String.split() |> List.last() || "")
-      |> then(fn l ->
-        Regex.replace(~r/!(\d+)/, l, fn whole, n ->
-          Enum.at(Enum.reverse(shell.history), String.to_integer(n) - 1) || whole
-        end)
-      end)
-    else
-      line
+    case Lepton.Shell.History.expand(line, shell.history, shell.hist_sub) do
+      {:ok, line, _} -> line
+      {:error, _} -> line
     end
   end
 
@@ -145,7 +165,14 @@ defmodule Lepton.Shell do
 
   @doc "Parse and run `src` in `shell`; returns the updated shell."
   def eval(src, shell) do
+    # set -v: what's read, as it's read
+    if shell.options["verbose"] == true, do: Lepton.IO.write(shell.ctx.stderr, String.trim_trailing(src, "\n") <> "\n")
+
     case Parser.parse(src, shell.aliases) do
+      # set -n: read, not run (a script's syntax checked; not at a prompt)
+      {:ok, _ast} when is_map_key(shell.options, "noexec") and :erlang.map_get("noexec", shell.options) == true and not shell.interactive ->
+        %{shell | status: 0}
+
       {:ok, ast} ->
         try do
           Exec.run(ast, shell)
@@ -176,11 +203,13 @@ defmodule Lepton.Shell do
         send(parent, {:captured, self(), Lepton.IO.read_all(pipe)})
       end)
 
-    result = eval(src, %{shell | ctx: %{shell.ctx | stdout: pipe}, interactive: false})
+    # (a subshell: the parent's traps aren't its own, except ignored signals)
+    traps = Map.filter(shell.traps, fn {_, cmd} -> cmd == "" end)
+    result = eval(src, %{shell | ctx: %{shell.ctx | stdout: pipe}, interactive: false, traps: traps}) |> exit_trap()
     Pipe.close_write(pipe)
 
     receive do
-      {:captured, ^reader, out} -> {out, result.status}
+      {:captured, ^reader, out} -> {out, result.exit || result.status}
     end
   end
 
@@ -191,8 +220,24 @@ defmodule Lepton.Shell do
   """
   def run_string(src, opts \\ []) do
     shell = script_shell(opts)
-    shell = eval(src, shell)
+    shell = eval(src, shell) |> exit_trap()
     shell.exit || shell.status
+  end
+
+  @doc """
+  The EXIT trap, when the shell (a script, `lsh -c`, a subshell, a
+  prompt) ends: run once, keeping the exit status unless it `exit`s.
+  """
+  def exit_trap(shell) do
+    case Map.get(shell.traps, "EXIT") do
+      cmd when cmd in [nil, ""] ->
+        shell
+
+      cmd ->
+        status = shell.exit || shell.status
+        result = eval(cmd, %{shell | traps: Map.delete(shell.traps, "EXIT"), exit: nil})
+        %{result | exit: result.exit || status, traps: Map.delete(shell.traps, "EXIT")}
+    end
   end
 
   @doc "Like run_string/2 but returns {stdout, status}."
@@ -217,7 +262,7 @@ defmodule Lepton.Shell do
       user: opts[:user] || "root"
     }
 
-    shell = new(ctx, args: opts[:args] || [], name: opts[:name] || "lsh")
+    shell = new(ctx, args: opts[:args] || [], name: opts[:name] || "lsh", options: opts[:options] || %{})
     if opts[:rc], do: load_rc(shell), else: shell
   end
 
@@ -242,7 +287,7 @@ defmodule Lepton.Shell do
 
       true ->
         sub = %{shell | positional: args, name: path, interactive: false}
-        result = eval(src, sub)
+        result = eval(src, sub) |> exit_trap()
         result.exit || result.status
     end
   end

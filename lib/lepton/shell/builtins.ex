@@ -7,7 +7,7 @@ defmodule Lepton.Shell.Builtins do
 
   @builtins ~w(cd pwd export unset alias unalias history exit logout source . jobs fg bg wait
                type which read eval shift set setopt unsetopt bindkey hash rehash umask local
-               dirs pushd popd exec builtin command return break continue)
+               dirs pushd popd exec builtin command return break continue trap)
 
   def builtin?(name), do: name in @builtins
   def names, do: @builtins
@@ -51,9 +51,29 @@ defmodule Lepton.Shell.Builtins do
     {0, shell}
   end
 
-  defp do_run(cmd, [], shell) when cmd in ["export", "set"] do
+  defp do_run("export", [], shell) do
     for {k, v} <- Enum.sort(shell.ctx.env), do: IO.puts(shell.ctx, "#{k}=#{v}")
     {0, shell}
+  end
+
+  # local in a function: the variable's value before is noted in the
+  # function's frame, and put back when it returns (Exec.call_function/4)
+  defp do_run("local", args, %{locals: [frame | outer]} = shell) do
+    frame =
+      Enum.reduce(args, frame, fn arg, frame ->
+        k = arg |> String.split("=", parts: 2) |> hd()
+        Map.put_new(frame, k, Map.get(shell.ctx.env, k, :unset))
+      end)
+
+    env =
+      Enum.reduce(args, shell.ctx.env, fn arg, env ->
+        case String.split(arg, "=", parts: 2) do
+          [k, v] -> Map.put(env, k, v)
+          [k] -> Map.put(env, k, "")
+        end
+      end)
+
+    {0, %{put_in(shell.ctx.env, env) | locals: [frame | outer]}}
   end
 
   defp do_run(cmd, args, shell) when cmd in ["export", "local"] do
@@ -68,16 +88,29 @@ defmodule Lepton.Shell.Builtins do
     {0, put_in(shell.ctx.env, env)}
   end
 
-  defp do_run("set", ["-o" | _], shell) do
-    for {k, v} <- Enum.sort(shell.options), do: IO.puts(shell.ctx, "#{String.pad_trailing(k, 24)}#{if v, do: "on", else: "off"}")
-    {0, shell}
-  end
+  # set -e, set +x, set -o pipefail, set -- ARGS (Lepton.Shell.Options)
+  defp do_run("set", args, shell) do
+    case Lepton.Shell.Options.set(args, shell) do
+      {:ok, shell} ->
+        {0, shell}
 
-  defp do_run("set", ["--" | args], shell), do: {0, %{shell | positional: args}}
-  defp do_run("set", args, shell), do: {0, %{shell | positional: args}}
+      {:print, text, shell} ->
+        IO.write(shell.ctx, text)
+        {0, shell}
+
+      {:error, msg} ->
+        IO.err(shell.ctx, "lsh: " <> msg)
+        {2, shell}
+    end
+  end
 
   # (-v: variables, the default; a name that isn't one, as with
   # `unset $X`, is an error, as in bash)
+  # unset -f NAME...: functions
+  defp do_run("unset", ["-f" | names], shell) do
+    {0, %{shell | functions: Map.drop(shell.functions, names)}}
+  end
+
   defp do_run("unset", args, shell) do
     names = Enum.reject(args, &(&1 == "-v"))
     {good, bad} = Enum.split_with(names, &Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_]*$/, &1))
@@ -148,8 +181,15 @@ defmodule Lepton.Shell.Builtins do
     case File.read(path) do
       {:ok, src} ->
         saved = shell.positional
-        shell = Shell.eval(src, %{shell | positional: args})
-        {shell.status, %{shell | positional: saved}}
+        # (return ends the file)
+        shell =
+          try do
+            Shell.eval(src, %{shell | positional: args, sourcing: shell.sourcing + 1})
+          catch
+            {:lsh_return, status, s} -> %{s | status: status}
+          end
+
+        {shell.status, %{shell | positional: saved, sourcing: shell.sourcing - 1}}
 
       {:error, reason} ->
         IO.err(shell.ctx, "#{cmd}: #{file}: #{:file.format_error(reason)}")
@@ -206,6 +246,10 @@ defmodule Lepton.Shell.Builtins do
     statuses =
       for name <- names do
         cond do
+          Map.has_key?(shell.functions, name) ->
+            IO.puts(shell.ctx, if(cmd == "which", do: "#{name}: shell function", else: "#{name} is a shell function"))
+            0
+
           Map.has_key?(shell.aliases, name) ->
             IO.puts(shell.ctx, if(cmd == "which", do: "#{name}: aliased to #{shell.aliases[name]}", else: "#{name} is an alias for #{shell.aliases[name]}"))
             0
@@ -271,7 +315,17 @@ defmodule Lepton.Shell.Builtins do
 
   defp do_run(cmd, args, shell) when cmd in ["setopt", "unsetopt"] do
     value = cmd == "setopt"
-    options = Enum.reduce(args, shell.options, &Map.put(&2, String.downcase(&1), value))
+
+    # zsh's names, any case, underscores or not: ERR_EXIT is set -e,
+    # XTRACE -x, NO_UNSET -u, PIPE_FAIL, NO_GLOB -f; CLOBBER is -C's opposite
+    options =
+      Enum.reduce(args, shell.options, fn arg, opts ->
+        case arg |> String.downcase() |> String.replace("_", "") do
+          "clobber" -> Map.put(opts, "noclobber", not value)
+          name -> Map.put(opts, name, value)
+        end
+      end)
+
     {0, %{shell | options: options}}
   end
 
@@ -283,7 +337,34 @@ defmodule Lepton.Shell.Builtins do
     {0, shell}
   end
 
-  defp do_run(cmd, _args, shell) when cmd in ["hash", "rehash", "umask", "return"], do: {0, shell}
+  defp do_run(cmd, _args, shell) when cmd in ["hash", "rehash", "umask"], do: {0, shell}
+
+  # return [N]: out of the function (or sourced file); Exec.call_function catches it
+  defp do_run("return", args, shell) do
+    status =
+      case args do
+        [] -> {:ok, shell.status}
+        [n] -> with({i, ""} <- Integer.parse(n), do: {:ok, Integer.mod(i, 256)}, else: (_ -> :error))
+        _ -> :error
+      end
+
+    cond do
+      status == :error ->
+        IO.err(shell.ctx, "lsh: return: #{Enum.join(args, " ")}: numeric argument required")
+        {2, shell}
+
+      shell.func_depth == 0 and shell.sourcing == 0 ->
+        IO.err(shell.ctx, "lsh: return: can only `return' from a function or sourced script")
+        {1, shell}
+
+      true ->
+        throw({:lsh_return, elem(status, 1), shell})
+    end
+  end
+
+  # trap COMMANDS SIGNAL..., trap - SIGNAL..., trap '' SIGNAL (ignore),
+  # trap / trap -p (show), trap -l (the signals)
+  defp do_run("trap", args, shell), do: Lepton.Shell.Traps.trap(args, shell)
 
   defp do_run(cmd, args, shell) when cmd in ["break", "continue"] do
     levels =

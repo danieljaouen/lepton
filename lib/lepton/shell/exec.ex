@@ -22,26 +22,144 @@ defmodule Lepton.Shell.Exec do
           :bg -> background(item, shell)
         end
 
+      # (a TERM, HUP or INT a trap catches, come while it ran)
+      shell = caught_signals(shell)
+
       if shell.exit || shell.loop_ctl, do: {:halt, shell}, else: {:cont, shell}
     end)
   end
 
+  # (set -e: only the last of a && / || list can end the shell)
   defp run_and_or({:and_or, first, rest}, shell) do
-    shell = run_pipeline(first, shell)
+    last = length(rest)
+    shell = run_pipeline(first, shell, last > 0)
 
-    Enum.reduce(rest, shell, fn
-      {:and, p}, shell -> if shell.status == 0 and !shell.exit and !shell.loop_ctl, do: run_pipeline(p, shell), else: shell
-      {:or, p}, shell -> if shell.status != 0 and !shell.exit and !shell.loop_ctl, do: run_pipeline(p, shell), else: shell
+    rest
+    |> Enum.with_index(1)
+    |> Enum.reduce(shell, fn
+      {{:and, p}, i}, shell -> if shell.status == 0 and !shell.exit and !shell.loop_ctl, do: run_pipeline(p, shell, i < last), else: shell
+      {{:or, p}, i}, shell -> if shell.status != 0 and !shell.exit and !shell.loop_ctl, do: run_pipeline(p, shell, i < last), else: shell
     end)
   end
 
-  defp run_and_or(pipeline, shell), do: run_pipeline(pipeline, shell)
+  defp run_and_or(pipeline, shell), do: run_pipeline(pipeline, shell, false)
 
   # -- pipelines ---------------------------------------------------------------------
 
-  defp run_pipeline({:pipeline, negate, cmds}, shell) do
-    shell = do_pipeline(cmds, shell)
-    if negate, do: %{shell | status: if(shell.status == 0, do: 1, else: 0)}, else: shell
+  defp run_pipeline({:pipeline, negate, cmds}, shell, exempt) do
+    off = shell.errexit_off
+    shell = do_pipeline(cmds, %{shell | errexit_off: if(exempt, do: off + 1, else: off)})
+    shell = %{shell | errexit_off: off}
+
+    cond do
+      negate -> %{shell | status: if(shell.status == 0, do: 1, else: 0)}
+      exempt -> shell
+      true -> errexit(shell)
+    end
+  end
+
+  # set -e: a command that failed, outside a condition, ends the shell
+  # (after the ERR trap, which runs for the same failures).
+  defp errexit(%{status: s, errexit_off: 0} = shell) when s != 0 do
+    shell = run_trap(shell, "ERR")
+    errexit_now(shell)
+  end
+
+  defp errexit(shell), do: shell
+
+  defp errexit_now(shell) do
+    if shell.status != 0 and shell.errexit_off == 0 and shell.options["errexit"] == true and !shell.exit and !shell.loop_ctl,
+      do: %{shell | exit: shell.status},
+      else: shell
+  end
+
+  # A condition (if, while, until): set -e doesn't apply in it.
+  defp condition(list, shell) do
+    shell = run(list, %{shell | errexit_off: shell.errexit_off + 1})
+    %{shell | errexit_off: shell.errexit_off - 1}
+  end
+
+  # -- functions and traps ---------------------------------------------------------
+
+  # A function call: its arguments are $1..., `local` variables are put
+  # back after it, `return N` ends it (thrown from the builtin). `VAR=x f`
+  # sets VAR for the call only.
+  @doc false
+  def call_function(shell, name, args, temp \\ %{}) do
+    body = Map.fetch!(shell.functions, name)
+    saved_env = shell.ctx.env
+    caller = shell
+
+    inner = %{shell | positional: args, locals: [%{} | shell.locals], func_depth: shell.func_depth + 1}
+    inner = put_in(inner.ctx.env, Map.merge(saved_env, temp))
+
+    result =
+      try do
+        run({:list, [{{:pipeline, false, [body]}, :fg}]}, inner)
+      catch
+        {:lsh_return, status, s} -> %{s | status: status}
+      end
+
+    [frame | outer] = result.locals
+
+    env =
+      Enum.reduce(frame, result.ctx.env, fn
+        {k, :unset}, env -> Map.delete(env, k)
+        {k, v}, env -> Map.put(env, k, v)
+      end)
+
+    env = restore_env(env, saved_env, Map.keys(temp) -- Map.keys(frame))
+
+    %{result | positional: caller.positional, locals: outer, func_depth: caller.func_depth, errexit_off: caller.errexit_off,
+      loop_depth: caller.loop_depth, loop_ctl: nil}
+    |> put_in([Access.key(:ctx), Access.key(:env)], env)
+  end
+
+  @doc """
+  Run trap `sig`'s commands, if there are any; the status (`$?`) is put
+  back after them, unless they `exit`.
+  """
+  def run_trap(shell, sig) do
+    case Map.get(shell.traps, sig) do
+      cmd when cmd in [nil, ""] ->
+        shell
+
+      cmd ->
+        status = shell.status
+        # (no ERR trap inside the ERR trap)
+        result = Shell.eval(cmd, %{shell | traps: Map.delete(shell.traps, "ERR")})
+        %{result | status: status, traps: shell.traps}
+    end
+  end
+
+  # TERM and HUP come as messages when a trap catches them (Lepton.Proc);
+  # INT does too. Their traps run between commands.
+  defp caught_signals(shell) do
+    if map_size(shell.traps) == 0 do
+      shell
+    else
+      receive do
+        {:signal, sig} when sig in [:term, :hup, :int] ->
+          name = sig |> to_string() |> String.upcase()
+
+          case Map.get(shell.traps, name) do
+            nil -> shell
+            "" -> shell
+            _ -> shell |> run_trap(name) |> caught_signals()
+          end
+      after
+        0 -> shell
+      end
+    end
+  end
+
+  # set -x: the command, expanded, after $PS4.
+  @doc false
+  def trace(shell, assigns, argv) do
+    if shell.options["xtrace"] == true do
+      words = Enum.map(assigns, fn {k, v} -> "#{k}=#{Lepton.Shell.Options.quote_value(v)}" end) ++ Enum.map(argv, &Lepton.Shell.Options.quote_value/1)
+      Lepton.IO.write(shell.ctx.stderr, Map.get(shell.ctx.env, "PS4", "+ ") <> Enum.join(words, " ") <> "\n")
+    end
   end
 
   # A single builtin or compound command runs in the shell process itself so
@@ -57,7 +175,9 @@ defmodule Lepton.Shell.Exec do
 
   defp in_process({:simple, assigns, [], redirs}, shell) do
     # Bare assignments set shell (exported) variables.
-    env = Enum.reduce(assigns, shell.ctx.env, fn {k, v}, env -> Map.put(env, k, Expand.string(v, shell)) end)
+    values = Enum.map(assigns, fn {k, v} -> {k, Expand.string(v, shell)} end)
+    trace(shell, values, [])
+    env = Enum.reduce(values, shell.ctx.env, fn {k, v}, env -> Map.put(env, k, v) end)
     shell = put_in(shell.ctx.env, env)
     {:ok, with_redirects(redirs, shell, fn shell -> %{shell | status: 0} end)}
   end
@@ -69,8 +189,13 @@ defmodule Lepton.Shell.Exec do
       [] ->
         {:ok, %{shell | status: 0}}
 
+      [name | args] when is_map_key(shell.functions, name) ->
+        trace(shell, assign_map(assigns, shell), argv)
+        {:ok, with_redirects(redirs, shell, &call_function(&1, name, args, assign_map(assigns, &1)))}
+
       [name | args] ->
         if Builtins.builtin?(name) do
+          trace(shell, assign_map(assigns, shell), argv)
           shell = Shell.record_command(shell, Enum.join(argv, " "))
 
           {:ok,
@@ -90,8 +215,10 @@ defmodule Lepton.Shell.Exec do
 
   defp in_process({:group, body, redirs}, shell), do: {:ok, with_redirects(redirs, shell, &run(body, &1))}
 
+  defp in_process({:funcdef, name, body}, shell), do: {:ok, %{shell | functions: Map.put(shell.functions, name, body), status: 0}}
+
   defp in_process({:if, cond, body, else_body}, shell) do
-    shell = run(cond, shell)
+    shell = condition(cond, shell)
 
     cond do
       shell.exit || shell.loop_ctl -> {:ok, shell}
@@ -121,7 +248,7 @@ defmodule Lepton.Shell.Exec do
   defp in_process({:subshell, _, _}, _shell), do: :spawn
 
   defp loop(kind, cond, body, shell, n) do
-    {next, result} = after_body(run(cond, shell))
+    {next, result} = after_body(condition(cond, shell))
     continue? = if kind == :while, do: result.status == 0, else: result.status != 0
 
     cond do
@@ -194,7 +321,7 @@ defmodule Lepton.Shell.Exec do
         %{pid: pid, beam: beam, ref: ref, writes: if(i < n - 1, do: Enum.at(pipes, i)), index: i}
       end)
 
-    %{procs: procs, pids: Enum.map(procs, & &1.pid), statuses: %{}, cmd: describe(cmds)}
+    %{procs: procs, pids: Enum.map(procs, & &1.pid), statuses: %{}, cmd: describe(cmds), pipefail: shell.options["pipefail"] == true, ignore_int: Map.get(shell.traps, "INT") == ""}
   end
 
   defp launch(cmd, shell) do
@@ -203,26 +330,51 @@ defmodule Lepton.Shell.Exec do
     Proc.spawn(title, [tty: shell.ctx.tty, ppid: shell.ctx.pid, monitor: true], fn pid ->
       shell = put_in(shell.ctx.pid, pid)
       if is_pid(shell.ctx.stdout), do: Process.group_leader(self(), shell.ctx.stdout)
-      exit({:lsh_status, run_child(cmd, shell)})
+      # (an expansion's error, set -u's say: said, and the command fails)
+      status =
+        try do
+          run_child(cmd, shell)
+        rescue
+          e in ArgumentError ->
+            Lepton.IO.write(shell.ctx.stderr, "lsh: #{Exception.message(e)}\n")
+            1
+        end
+
+      exit({:lsh_status, status})
     end)
   end
 
   # Runs inside the child process; returns the exit status.
   defp run_child({:simple, assigns, words, redirs}, shell) do
     argv = Expand.words(words, shell)
-    env = Map.merge(shell.ctx.env, assign_map(assigns, shell))
-    shell = put_in(shell.ctx.env, env)
+    temp = assign_map(assigns, shell)
+    trace(shell, temp, argv)
 
-    with_redirects(redirs, shell, fn shell ->
-      case argv do
-        [] -> %{shell | status: 0}
-        [name | args] -> %{shell | status: exec(name, args, shell)}
-      end
-    end).status
+    case argv do
+      # (a function in a pipeline: run in this process)
+      [name | args] when is_map_key(shell.functions, name) ->
+        with_redirects(redirs, shell, &call_function(&1, name, args, temp)).status
+
+      _ ->
+        env = Map.merge(shell.ctx.env, temp)
+        shell = put_in(shell.ctx.env, env)
+
+        with_redirects(redirs, shell, fn shell ->
+          case argv do
+            [] -> %{shell | status: 0}
+            [name | args] -> %{shell | status: exec(name, args, shell)}
+          end
+        end).status
+    end
   end
 
+  # A subshell starts without its parent's traps (those ignoring a signal
+  # stay), and runs its own EXIT trap when it ends.
   defp run_child({:subshell, body, redirs}, shell) do
-    with_redirects(redirs, shell, &run(body, &1)).status
+    shell = %{shell | traps: Map.filter(shell.traps, fn {_, cmd} -> cmd == "" end)}
+    result = with_redirects(redirs, shell, &run(body, &1))
+    result = Shell.exit_trap(result)
+    result.exit || result.status
   end
 
   defp run_child(compound, shell) do
@@ -302,6 +454,10 @@ defmodule Lepton.Shell.Exec do
     if tty, do: safe_fg(tty, nil)
 
     case result do
+      # (C-c: the INT trap, if there is one)
+      {:done, 130} ->
+        run_trap(%{shell | status: 130, interrupted: true}, "INT")
+
       {:done, status} ->
         %{shell | status: status, interrupted: status == 130}
 
@@ -322,7 +478,10 @@ defmodule Lepton.Shell.Exec do
   defp wait_loop(job) do
     if map_size(job.statuses) == length(job.procs) do
       last = List.last(job.procs)
-      {:done, Map.fetch!(job.statuses, last.ref)}
+      statuses = Enum.map(job.procs, &Map.fetch!(job.statuses, &1.ref))
+      # (set -o pipefail: the last command to fail, if any did)
+      status = if Map.get(job, :pipefail), do: statuses |> Enum.reject(&(&1 == 0)) |> List.last() || 0, else: Map.fetch!(job.statuses, last.ref)
+      {:done, status}
     else
       receive do
         {:DOWN, ref, :process, _beam, reason} ->
@@ -334,6 +493,10 @@ defmodule Lepton.Shell.Exec do
               if proc.writes, do: Pipe.close_write(proc.writes)
               wait_loop(%{job | statuses: Map.put(job.statuses, ref, status_of(reason))})
           end
+
+        # (trap '' INT: C-c is ignored)
+        {:signal, :int} when job.ignore_int ->
+          wait_loop(job)
 
         {:signal, :int} ->
           for p <- job.procs, not Map.has_key?(job.statuses, p.ref), do: Process.exit(p.beam, :kill)
@@ -480,12 +643,18 @@ defmodule Lepton.Shell.Exec do
       modes =
         case kind do
           :in -> [:read, :binary]
-          k when k in [:out, :out_both] -> [:write, :binary]
+          k when k in [:out, :out_both, :clobber] -> [:write, :binary]
           k when k in [:append, :append_both] -> [:append, :binary]
         end
 
       full = Ctx.path(ctx, path)
       allowed = if kind == :in, do: Lepton.Users.check_read(ctx, full), else: Lepton.Users.check_write(ctx, full)
+
+      # set -C: > won't overwrite a file (>| will)
+      allowed =
+        if allowed == :ok and kind in [:out, :out_both] and shell.options["noclobber"] == true and File.regular?(full),
+          do: {:error, :noclobber},
+          else: allowed
 
       # A file made by `>` is the user's (Lepton writes it as root).
       open = fn -> File.open(full, modes) end
@@ -494,6 +663,9 @@ defmodule Lepton.Shell.Exec do
           ctx = put_fd(ctx, fd, dev)
           ctx = if kind in [:out_both, :append_both], do: put_fd(ctx, 2, dev), else: ctx
           {ctx, [dev | opened]}
+
+        {:error, :noclobber} ->
+          {{:error, "#{path}: cannot overwrite existing file"}, opened}
 
         {:error, reason} ->
           {{:error, "#{path}: #{:file.format_error(reason)}"}, opened}

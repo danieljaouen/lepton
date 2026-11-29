@@ -22,7 +22,7 @@ defmodule Lepton.Shell.Expand do
       # (quoted characters stand for themselves: `"*".txt` matches only *.txt)
       pattern = Enum.map_join(segs, fn {t, quoted} -> if quoted, do: Glob.escape(t), else: t end)
 
-      if Glob.pattern?(pattern) do
+      if shell.options["noglob"] != true and Glob.pattern?(pattern) do
         # (nothing matching: the word as it was, as in sh and bash)
         case Glob.expand(pattern, shell.ctx.cwd) do
           [] -> [text]
@@ -191,6 +191,7 @@ defmodule Lepton.Shell.Expand do
       "$" -> to_string(shell.ctx.pid || Lepton.Proc.current())
       "!" -> to_string(shell.last_bg || "")
       "#" -> to_string(length(shell.positional))
+      "-" -> Lepton.Shell.Options.flags(shell)
       "0" -> shell.name
       "@" -> joined(shell.positional, mode)
       "*" -> joined(shell.positional, mode)
@@ -199,7 +200,7 @@ defmodule Lepton.Shell.Expand do
       "PWD" -> shell.ctx.cwd
       n ->
         case Integer.parse(n) do
-          {i, ""} -> Enum.at(shell.positional, i - 1, "")
+          {i, ""} -> Enum.at(shell.positional, i - 1) || unbound(n, shell)
           _ -> modifier(n, shell)
         end
     end
@@ -223,8 +224,13 @@ defmodule Lepton.Shell.Expand do
         end
 
       nil ->
-        Map.get(shell.ctx.env, expr, "")
+        Map.get(shell.ctx.env, expr) || unbound(expr, shell)
     end
+  end
+
+  # set -u: an unset variable is an error (else it's empty)
+  defp unbound(name, shell) do
+    if shell.options["nounset"] == true, do: raise(ArgumentError, "#{name}: unbound variable"), else: ""
   end
 
   def command_sub(src, shell) do
