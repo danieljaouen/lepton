@@ -40,6 +40,51 @@ defmodule Lepton.Commands.Text do
   # -- grep ------------------------------------------------------------------------------
 
   defcmd "grep", "print lines that match patterns", usage: "grep [-ivnclrHhoqEFw] PATTERN [FILE...]" do
+    grep_cmd(args, ctx, "grep", &each_input/4)
+  end
+
+  defcmd "zgrep", "grep in gzip files (and plain ones): print lines that match patterns", usage: "zgrep [-ivnclrHhoqEFw] PATTERN [FILE...]" do
+    grep_cmd(args, ctx, "zgrep", &each_input_gz/4)
+  end
+
+  defcmd "zless", "page through gzip files (and plain ones), as less", usage: "zless FILE..." do
+    case args do
+      [] ->
+        IO.err(ctx, "usage: zless FILE...")
+        2
+
+      files ->
+        Lepton.Shell.run_string("zcat -f " <> Enum.map_join(files, " ", &Lepton.Shell.Options.quote_value/1) <> " | less",
+          cwd: ctx.cwd, env: ctx.env, stdin: ctx.stdin, stdout: ctx.stdout, stderr: ctx.stderr, tty: ctx.tty, user: ctx.user)
+    end
+  end
+
+  # Inputs decompressed when they're gzip (Lepton.Archive.Gzip.lines/1)
+  defp each_input_gz(ctx, name, files, fun) do
+    files = if files == [], do: ["-"], else: files
+
+    Enum.reduce(files, 0, fn f, status ->
+      case Core.open_input(ctx, f) do
+        {:ok, dev, close} ->
+          try do
+            fun.(f, Lepton.Archive.Gzip.lines(fn -> Lepton.IO.read_chars(dev, 256 * 1024) end))
+            status
+          rescue
+            e in ArgumentError ->
+              IO.err(ctx, "#{name}: #{f}: #{Exception.message(e)}")
+              2
+          after
+            close.()
+          end
+
+        {:error, msg} ->
+          IO.err(ctx, "#{name}: #{msg}")
+          2
+      end
+    end)
+  end
+
+  defp grep_cmd(args, ctx, me, each_input) do
     {opts, operands} = getopt(args, "ivnclrRHhoqEFwse:")
 
     {pattern, files} =
@@ -49,7 +94,7 @@ defmodule Lepton.Commands.Text do
       end
 
     if pattern == nil do
-      IO.err(ctx, "usage: grep [OPTION...] PATTERN [FILE...]")
+      IO.err(ctx, "usage: #{me} [OPTION...] PATTERN [FILE...]")
       2
     else
       re = grep_regex(pattern, opts)
@@ -59,7 +104,7 @@ defmodule Lepton.Commands.Text do
       matched = :counters.new(1, [])
 
       status =
-        each_input(ctx, "grep", files, fn f, lines ->
+        each_input.(ctx, me, files, fn f, lines ->
           count =
             lines
             |> Stream.with_index(1)
@@ -828,6 +873,293 @@ defmodule Lepton.Commands.Text do
       data = Enum.join(lines)
       for [s] <- Regex.scan(~r/[\x20-\x7e]{4,}/, data), do: IO.puts(ctx, s)
     end)
+  end
+
+  # -- gzip, gunzip, zcat (Lepton.Archive.Gzip) ------------------------------------------------
+
+  defcmd "gzip", "compress files (FILE becomes FILE.gz), or decompress them with -d, as GNU gzip",
+    usage: "gzip [-cdfklnNqrtv1-9] [-S SUF] [FILE...]" do
+    gzip_cmd(:compress, args, ctx, "gzip")
+  end
+
+  defcmd "gunzip", "decompress gzip files (FILE.gz becomes FILE), as GNU gunzip",
+    usage: "gunzip [-cfklNqrtv] [-S SUF] [FILE...]" do
+    gzip_cmd(:decompress, args, ctx, "gunzip")
+  end
+
+  defcmd "zcat", "decompress gzip files to standard output (gunzip -c)", usage: "zcat [-f] [FILE...]" do
+    gzip_cmd(:cat, args, ctx, "zcat")
+  end
+
+  defp gzip_cmd(mode, args, ctx, me) do
+    {o, files} = Lepton.Args.getopt(args, "cdfklnNqrtvS:123456789")
+    o = Map.new(o, fn {k, v} -> {Map.get(%{"stdout" => "c", "to-stdout" => "c", "decompress" => "d", "uncompress" => "d", "force" => "f", "keep" => "k", "list" => "l", "quiet" => "q", "recursive" => "r", "test" => "t", "verbose" => "v", "best" => "9", "fast" => "1", "suffix" => "S", "no-name" => "n", "name" => "N"}, k, k), v} end)
+    level = Enum.find_value(9..1//-1, fn n -> o[Integer.to_string(n)] && n end) || (o["#"] && String.to_integer(o["#"])) || 6
+    mode = cond do
+      mode == :compress and o["d"] -> :decompress
+      true -> mode
+    end
+    mode = if mode == :decompress and o["c"], do: :cat, else: mode
+    # (gzip -c FILE: compressed to standard output, FILE kept)
+    mode = if mode == :compress and o["c"], do: :compress_out, else: mode
+    suffix = o["S"] || ".gz"
+    opts = %{level: min(max(level, 1), 9), force: o["f"] == true, keep: o["k"] == true, verbose: o["v"] == true, quiet: o["q"] == true,
+             name: o["n"] != true, restore_name: o["N"] == true, suffix: suffix, me: me}
+
+    cond do
+      o["l"] -> gzip_list(files, ctx)
+      o["t"] -> gzip_each(files, ctx, opts, &gzip_test/3)
+      files in [[], ["-"]] -> gzip_stdio(mode, ctx, opts)
+      true -> files |> gzip_expand(o["r"] == true, ctx, opts) |> then(&gzip_each(&1, ctx, opts, fn f, ctx, opts -> gzip_one(mode, f, ctx, opts) end))
+    end
+  end
+
+  defp gzip_each(files, ctx, opts, fun) do
+    files |> Enum.map(&fun.(&1, ctx, opts)) |> Enum.max(fn -> 0 end) |> then(&if(&1 == 2 and opts.quiet, do: 2, else: &1))
+  end
+
+  # -r: the files in the folders named, and below
+  defp gzip_expand(files, recursive, ctx, opts) do
+    Enum.flat_map(files, fn f ->
+      path = Lepton.Ctx.path(ctx, f)
+
+      cond do
+        not File.dir?(path) -> [f]
+        # (named as under the folder given)
+        recursive -> Path.wildcard(Path.join(path, "**/*"), match_dot: true) |> Enum.reject(&File.dir?/1) |> Enum.map(&Path.join(f, Path.relative_to(&1, path)))
+        true -> IO.err(ctx, "#{opts.me}: #{f} is a directory -- ignored") && []
+      end
+    end)
+  end
+
+  # standard input to standard output
+  defp gzip_stdio(mode, ctx, opts) do
+    read = fn -> Lepton.IO.read_chars(ctx.stdin, 256 * 1024) end
+    write = fn d -> Lepton.IO.write(ctx.stdout, d) end
+
+    case mode do
+      :compress ->
+        Lepton.Archive.Gzip.compress(read, write, level: opts.level)
+        0
+
+      _ ->
+        gzip_result(Lepton.Archive.Gzip.decompress(read, write), "stdin", ctx, opts)
+    end
+  end
+
+  defp gzip_one(mode, f, ctx, opts) do
+    path = Lepton.Ctx.path(ctx, f)
+
+    case File.stat(path) do
+      {:error, why} ->
+        IO.err(ctx, "#{opts.me}: #{f}: #{:file.format_error(why)}")
+        1
+
+      {:ok, stat} ->
+        case mode do
+          :compress -> gzip_compress(f, path, stat, ctx, opts)
+          :decompress -> gzip_decompress(f, path, stat, ctx, opts)
+          :cat -> gzip_cat(f, path, ctx, opts)
+          :compress_out -> gzip_compress_out(path, stat, ctx, opts)
+        end
+    end
+  end
+
+  defp gzip_compress(f, path, stat, ctx, opts) do
+    out = path <> opts.suffix
+
+    cond do
+      String.ends_with?(path, opts.suffix) and not opts.force ->
+        unless opts.quiet, do: IO.err(ctx, "#{opts.me}: #{f} already has #{opts.suffix} suffix -- unchanged")
+        2
+
+      File.exists?(out) and not opts.force ->
+        IO.err(ctx, "#{opts.me}: #{f <> opts.suffix} already exists; not overwritten (-f overwrites)")
+        2
+
+      true ->
+        mtime = mtime_unix(stat)
+
+        result =
+          with_files(path, out, ctx, fn read, write ->
+            Lepton.Archive.Gzip.compress(read, write, level: opts.level, name: if(opts.name, do: Path.basename(path)), mtime: if(opts.name, do: mtime, else: 0))
+          end)
+
+        case result do
+          {:ok, {inb, outb}} ->
+            finish_file(path, out, stat, opts)
+            if opts.verbose, do: IO.err(ctx, "#{f}:\t#{ratio(inb, outb)} -- #{if opts.keep, do: "created", else: "replaced with"} #{f <> opts.suffix}")
+            0
+
+          {:error, msg} ->
+            IO.err(ctx, "#{opts.me}: #{f}: #{msg}")
+            1
+        end
+    end
+  end
+
+  defp gzip_decompress(f, path, stat, ctx, opts) do
+    case gunzip_name(path, opts.suffix) do
+      nil ->
+        unless opts.quiet, do: IO.err(ctx, "#{opts.me}: #{f}: unknown suffix -- ignored")
+        2
+
+      plain ->
+        plain = if opts.restore_name, do: header_name(path) || plain, else: plain
+
+        if File.exists?(plain) and not opts.force do
+          IO.err(ctx, "#{opts.me}: #{Path.relative_to(plain, ctx.cwd)} already exists; not overwritten (-f overwrites)")
+          2
+        else
+          case with_files(path, plain, ctx, fn read, write -> Lepton.Archive.Gzip.decompress(read, write) end) do
+            {:ok, {:ok, n}} ->
+              finish_file(path, plain, stat, opts)
+              if opts.verbose, do: IO.err(ctx, "#{f}:\t#{ratio(n, stat.size)} -- #{if opts.keep, do: "created", else: "replaced with"} #{Path.relative_to(plain, ctx.cwd)}")
+              0
+
+            {:ok, error} ->
+              File.rm(plain)
+              gzip_result(error, f, ctx, opts)
+
+            {:error, msg} ->
+              IO.err(ctx, "#{opts.me}: #{f}: #{msg}")
+              1
+          end
+        end
+    end
+  end
+
+  defp gzip_compress_out(path, stat, ctx, opts) do
+    {:ok, dev} = File.open(path, [:read, :binary])
+
+    try do
+      Lepton.Archive.Gzip.compress(Lepton.Archive.Gzip.reader(dev), &Lepton.IO.write(ctx.stdout, &1),
+        level: opts.level, name: if(opts.name, do: Path.basename(path)), mtime: if(opts.name, do: mtime_unix(stat), else: 0))
+
+      0
+    after
+      File.close(dev)
+    end
+  end
+
+  defp gzip_cat(f, path, ctx, opts) do
+    {:ok, dev} = File.open(path, [:read, :binary])
+
+    try do
+      if opts.force do
+        # (-f: a file that isn't gzip is copied as it is, as GNU zcat -f)
+        try do
+          Lepton.Archive.Gzip.reader(dev) |> Lepton.Archive.Gzip.chunks() |> Enum.each(&Lepton.IO.write(ctx.stdout, &1))
+          0
+        rescue
+          e in ArgumentError -> IO.err(ctx, "#{opts.me}: #{f}: #{Exception.message(e)}") && 1
+        end
+      else
+        gzip_result(Lepton.Archive.Gzip.decompress(Lepton.Archive.Gzip.reader(dev), &Lepton.IO.write(ctx.stdout, &1)), f, ctx, opts)
+      end
+    after
+      File.close(dev)
+    end
+  end
+
+  defp gzip_test(f, ctx, opts) do
+    {:ok, dev} = File.open(Lepton.Ctx.path(ctx, f), [:read, :binary])
+
+    try do
+      case gzip_result(Lepton.Archive.Gzip.decompress(Lepton.Archive.Gzip.reader(dev), fn _ -> :ok end), f, ctx, opts) do
+        0 -> if(opts.verbose, do: IO.err(ctx, "#{f}:\tOK")) && 0
+        s -> s
+      end
+    after
+      File.close(dev)
+    end
+  end
+
+  defp gzip_result({:ok, _}, _f, _ctx, _opts), do: 0
+  defp gzip_result({:error, :not_gzip}, f, ctx, opts), do: IO.err(ctx, "#{opts.me}: #{f}: not in gzip format") && 1
+  defp gzip_result({:error, :truncated}, f, ctx, opts), do: IO.err(ctx, "#{opts.me}: #{f}: unexpected end of file") && 1
+  defp gzip_result({:error, _}, f, ctx, opts), do: IO.err(ctx, "#{opts.me}: #{f}: invalid compressed data--format violated") && 1
+
+  # Read `from`, write `to` (made as the user's; a partial one is removed on failure).
+  defp with_files(from, to, ctx, fun) do
+    with :ok <- Lepton.Users.check_write(ctx, to),
+         {:ok, src} <- File.open(from, [:read, :binary]) do
+      result =
+        Lepton.Users.own_new(ctx, to, fn ->
+          {:ok, dst} = File.open(to, [:write, :binary])
+
+          try do
+            fun.(Lepton.Archive.Gzip.reader(src), &Elixir.IO.binwrite(dst, &1))
+          after
+            File.close(dst)
+          end
+        end)
+
+      File.close(src)
+      {:ok, result}
+    else
+      {:error, why} when is_atom(why) -> {:error, :file.format_error(why) |> to_string()}
+      {:error, why} -> {:error, to_string(why)}
+    end
+  end
+
+  # The new file gets the old one's mode and time; the old one goes (-k keeps it).
+  defp finish_file(from, to, stat, opts) do
+    File.chmod(to, Bitwise.band(stat.mode, 0o7777))
+    File.touch(to, stat.mtime)
+    unless opts.keep, do: File.rm(from)
+  end
+
+  defp gunzip_name(path, suffix) do
+    cond do
+      String.ends_with?(path, suffix) and path != suffix -> String.replace_suffix(path, suffix, "")
+      String.ends_with?(path, ".tgz") -> String.replace_suffix(path, ".tgz", ".tar")
+      String.ends_with?(path, [".gz", "-gz", ".z", "-z", "_z"]) -> Regex.replace(~r/(\.gz|-gz|\.z|-z|_z)$/, path, "")
+      true -> nil
+    end
+  end
+
+  defp header_name(path) do
+    case Lepton.Archive.Gzip.info(path) do
+      {:ok, %{name: name}} when is_binary(name) and name != "" -> Path.join(Path.dirname(path), Path.basename(name))
+      _ -> nil
+    end
+  end
+
+  defp mtime_unix(stat) do
+    case NaiveDateTime.from_erl(stat.mtime) do
+      {:ok, ndt} -> ndt |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_unix()
+      _ -> 0
+    end
+  end
+
+  defp ratio(_big, 0), do: "0.0%"
+  defp ratio(0, _small), do: "0.0%"
+  defp ratio(big, small), do: :io_lib.format("~.1f%", [100 * (1 - small / big)]) |> to_string()
+
+  # gzip -l
+  defp gzip_list(files, ctx) do
+    IO.puts(ctx, "  compressed  uncompressed  ratio uncompressed_name")
+
+    rows =
+      for f <- files do
+        case Lepton.Archive.Gzip.info(Lepton.Ctx.path(ctx, f)) do
+          {:ok, i} ->
+            IO.puts(ctx, "#{String.pad_leading(Integer.to_string(i.compressed), 12)}  #{String.pad_leading(Integer.to_string(i.uncompressed), 12)} #{String.pad_leading(ratio(i.uncompressed, i.compressed), 6)} #{gunzip_name(f, ".gz") || f}")
+            {i.compressed, i.uncompressed, 0}
+
+          {:error, _} ->
+            IO.err(ctx, "gzip: #{f}: not in gzip format")
+            {0, 0, 1}
+        end
+      end
+
+    if length(files) > 1 do
+      {c, u} = Enum.reduce(rows, {0, 0}, fn {c, u, _}, {a, b} -> {a + c, b + u} end)
+      IO.puts(ctx, "#{String.pad_leading(Integer.to_string(c), 12)}  #{String.pad_leading(Integer.to_string(u), 12)} #{String.pad_leading(ratio(u, c), 6)} (totals)")
+    end
+
+    rows |> Enum.map(&elem(&1, 2)) |> Enum.max(fn -> 0 end)
   end
 
   defcmd "hexdump", "display file contents in hexadecimal", usage: "hexdump [FILE]", aliases: ["xxd"] do

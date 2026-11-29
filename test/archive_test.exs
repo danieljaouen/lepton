@@ -188,4 +188,84 @@ defmodule Lepton.ArchiveTest do
   end
 
   defp a &&& b, do: Bitwise.band(a, b)
+
+  test "gzip, gunzip, zcat: replace, keep, -c, stdin, -l, -t, -r, levels, names and times, several members, errors" do
+    dir = tmp_dir("gzip")
+    text = Enum.map_join(1..20_000, "\n", &Integer.to_string/1) <> "\n"
+    File.write!(Path.join(dir, "nums.txt"), text)
+    File.chmod!(Path.join(dir, "nums.txt"), 0o640)
+    File.touch!(Path.join(dir, "nums.txt"), {{2024, 5, 6}, {7, 8, 9}})
+
+    # FILE -> FILE.gz, the mode and time kept, the name and time in the header
+    assert {"", 0} = sh("gzip nums.txt", cwd: dir)
+    refute File.exists?(Path.join(dir, "nums.txt"))
+    gz = Path.join(dir, "nums.txt.gz")
+    assert (File.stat!(gz).mode &&& 0o777) == 0o640 and File.stat!(gz).mtime == {{2024, 5, 6}, {7, 8, 9}}
+    assert :zlib.gunzip(File.read!(gz)) == text
+    assert {:ok, %{name: "nums.txt", uncompressed: u}} = Lepton.Archive.Gzip.info(gz)
+    assert u == byte_size(text)
+    assert {out, 0} = sh("gzip -l nums.txt.gz", cwd: dir)
+    assert out =~ ~r/uncompressed_name\n\s+\d+\s+#{byte_size(text)}\s+\d+\.\d% nums.txt\n/
+    assert {"", 0} = sh("gzip -t nums.txt.gz", cwd: dir)
+    assert {"19999\n20000\n", 0} = sh("zcat nums.txt.gz | tail -n 2", cwd: dir)
+    assert {"20000\n", 0} = sh("gunzip -c nums.txt.gz | wc -l | tr -d ' '", cwd: dir)
+    # -k keeps it; back the other way
+    assert {"", 0} = sh("gunzip -k nums.txt.gz", cwd: dir)
+    assert File.read!(Path.join(dir, "nums.txt")) == text and File.exists?(gz)
+    assert File.stat!(Path.join(dir, "nums.txt")).mtime == {{2024, 5, 6}, {7, 8, 9}}
+    # not overwritten without -f
+    assert {_, 2} = sh("gzip nums.txt", cwd: dir)
+    assert {"", 0} = sh("gzip -f -9 nums.txt", cwd: dir)
+    assert {"", 0} = sh("gzip -d nums.txt.gz", cwd: dir)
+    # -c and standard input
+    assert {"", 0} = sh("gzip -c nums.txt > copy.gz && gzip -1 < nums.txt > fast.gz", cwd: dir)
+    assert :zlib.gunzip(File.read!(Path.join(dir, "copy.gz"))) == text and :zlib.gunzip(File.read!(Path.join(dir, "fast.gz"))) == text
+    assert File.exists?(Path.join(dir, "nums.txt"))
+    assert {"hello\n", 0} = sh("echo hello | gzip | gunzip", cwd: dir)
+    # several members, as cat a.gz b.gz makes
+    File.write!(Path.join(dir, "two.gz"), :zlib.gzip("one\n") <> :zlib.gzip("two\n"))
+    assert {"one\ntwo\n", 0} = sh("zcat two.gz", cwd: dir)
+    # errors: not gzip, cut short, an unknown suffix, an existing .gz, a folder
+    File.write!(Path.join(dir, "plain.gz"), "not compressed")
+    assert {_, 1} = sh("gunzip plain.gz", cwd: dir)
+    assert File.exists?(Path.join(dir, "plain.gz")) and not File.exists?(Path.join(dir, "plain"))
+    File.write!(Path.join(dir, "cut.gz"), binary_part(File.read!(Path.join(dir, "copy.gz")), 0, 3000))
+    assert {_, 1} = sh("gzip -t cut.gz", cwd: dir)
+    assert {_, 2} = sh("gunzip nums.txt", cwd: dir)
+    assert {_, 2} = sh("gzip copy.gz", cwd: dir)
+    File.mkdir_p!(Path.join(dir, "tree/sub"))
+    File.write!(Path.join(dir, "tree/a.txt"), "a")
+    File.write!(Path.join(dir, "tree/sub/b.txt"), "b")
+    assert {_, 0} = sh("gzip tree", cwd: dir)
+    assert File.exists?(Path.join(dir, "tree/a.txt"))
+    assert {"", 0} = sh("gzip -r tree", cwd: dir)
+    assert File.exists?(Path.join(dir, "tree/a.txt.gz")) and File.exists?(Path.join(dir, "tree/sub/b.txt.gz"))
+    assert {"", 0} = sh("gunzip -r tree", cwd: dir)
+    assert File.read!(Path.join(dir, "tree/sub/b.txt")) == "b"
+    # .tgz -> .tar; tar reads what gzip makes
+    assert {out, 0} = sh("tar cf t.tar tree && gzip t.tar && mv t.tar.gz t.tgz && gunzip t.tgz && tar tf t.tar", cwd: dir)
+    assert out =~ "tree/sub/b.txt" and File.exists?(Path.join(dir, "t.tar"))
+  end
+
+  test "zgrep: grep's options in gzip files and plain ones, names when several, standard input; zcat -f, zless" do
+    dir = tmp_dir("zgrep")
+    File.write!(Path.join(dir, "app.log"), "ok 200\nmissing 404\nok 200\nerror 500\n")
+    File.write!(Path.join(dir, "old.log.gz"), :zlib.gzip("gone 404\nfine 200\n"))
+    File.write!(Path.join(dir, "two.gz"), :zlib.gzip("a 404\n") <> :zlib.gzip("b 404\n"))
+    assert {"gone 404\n", 0} = sh("zgrep 404 old.log.gz", cwd: dir)
+    assert {"app.log:missing 404\nold.log.gz:gone 404\n", 0} = sh("zgrep 404 app.log old.log.gz", cwd: dir)
+    assert {"app.log:1\nold.log.gz:1\n", 0} = sh("zgrep -c 404 app.log old.log.gz", cwd: dir)
+    assert {"old.log.gz\ntwo.gz\n", 0} = sh("zgrep -l 404 old.log.gz two.gz app.log | grep gz", cwd: dir)
+    assert {"2:fine 200\n", 0} = sh("zgrep -n -v 404 old.log.gz", cwd: dir)
+    assert {"a 404\nb 404\n", 0} = sh("zgrep -i -E '4[0-9]4' two.gz", cwd: dir)
+    assert {"gone 404\n", 0} = sh("cat old.log.gz | zgrep gone", cwd: dir)
+    assert {"", 1} = sh("zgrep nothing old.log.gz", cwd: dir)
+    File.write!(Path.join(dir, "cut.gz"), binary_part(:zlib.gzip(:crypto.strong_rand_bytes(20000)), 0, 5000))
+    assert {_, 2} = sh("zgrep x cut.gz", cwd: dir)
+    # zcat -f: plain files as they are
+    assert {"ok 200\nmissing 404\nok 200\nerror 500\ngone 404\nfine 200\n", 0} = sh("zcat -f app.log old.log.gz", cwd: dir)
+    assert {_, 1} = sh("zcat app.log", cwd: dir)
+    # zless, not on a terminal: the text
+    assert {"gone 404\nfine 200\n", 0} = sh("zless old.log.gz", cwd: dir)
+  end
 end

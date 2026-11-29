@@ -29,6 +29,27 @@ www https://trylepton.app/    # a text-mode web browser
 `dhclient` re-runs DHCP on an interface. `curl` (also `wget`) fetches
 over HTTP and HTTPS and can save to a file with `-o`.
 
+`ss` lists the sockets: what's listening, what's connected, and which
+process holds each. `netstat` is the same command.
+
+```sh
+ss -tulnp                # listening TCP and UDP sockets, numbers, processes
+ss -tnp                  # connected TCP sockets (the default: no listening ones)
+ss -ta state established # by state (listening, established, time-wait, ...)
+ss -tln sport = :22      # by port (dport for the remote end)
+ss -x                    # Unix sockets
+ss -s                    # a summary: how many of each
+```
+
+`-t` TCP, `-u` UDP, `-x` Unix, `-w` raw (none named: TCP, UDP and Unix);
+`-l` just listening sockets, `-a` all of them; `-n` ports as numbers
+(else names such as `ssh`); `-p` the process (as `ps` shows Lepton's,
+by their PIDs; a native program, by the Lepton process that started it);
+`-4`/`-6` one family; `-e` the owner's uid and the socket's inode; `-H`
+no header. Lepton's own services (sshd, httpd, ...) show as the Lepton
+process or service that owns the socket. Run it with `sudo` to see
+every process's sockets.
+
 On a network that only reaches the internet through a proxy, set it
 with `sudo proxy set http://proxy:3128`: see [proxies](proxy.html). `nc`
 connects to any TCP port (`nc -z host 22` checks it's open).
@@ -107,4 +128,4 @@ as soon as they're plugged in. See [USB, hubs and displays](usb.html).
 `wifi` reports when no adapter is present. Enterprise (802.1X) and
 WPA3-only networks aren't supported, and neither are hidden networks.
 
-<!-- commands: ip ifconfig dhclient ping nslookup curl www httpd wifi -->
+<!-- commands: ip ifconfig ss dhclient ping nslookup curl www httpd wifi -->

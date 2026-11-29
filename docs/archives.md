@@ -2,7 +2,7 @@
 title: Archives and big files
 order: 9
 section: shell
-summary: tar and unzip for .tar (gzip, bzip2, xz, zstd) and .zip files, and copying big files with cp and mv.
+summary: tar, gzip and unzip for .tar (gzip, bzip2, xz, zstd), .gz and .zip files, and copying big files with cp and mv.
 ---
 
 # Archives and big files
@@ -40,6 +40,36 @@ zstd are the `compressors` app (about 2 MB), which `tar` offers to
 install the first time it needs them; reading a `.tar.xz` works even
 without it.
 
+## gzip, gunzip, zcat and zgrep
+
+`gzip` compresses single files, as GNU gzip: `FILE` becomes `FILE.gz`
+(the original goes; `-k` keeps it), with the same permissions and time,
+and the file's name and time inside. `gunzip` (or `gzip -d`) does the
+opposite, and `zcat` decompresses to the screen:
+
+```sh
+gzip access.log                 # access.log -> access.log.gz
+gzip -k -9 dump.sql             # keep dump.sql; -9 smallest, -1 fastest (6 by default)
+gunzip access.log.gz            # back to access.log (.tgz becomes .tar)
+zcat access.log.gz | grep 404   # read it without unpacking it
+zgrep -n 404 access.log*.gz     # grep in gzip files (plain ones too)
+zless access.log.gz             # page through it
+gzip -c notes.txt > notes.txt.gz   # -c: to standard output, the file kept
+pg_dump db | gzip > db.sql.gz   # from standard input
+gzip -l *.gz                    # sizes and ratios
+gzip -t backup.gz               # check it's whole
+gzip -r logs/                   # every file in a folder, and below
+```
+
+Files are read and written in pieces, so a file of any size takes little
+memory. An existing file isn't overwritten without `-f`; a file already
+ending in `.gz` is left alone. `gunzip` reads files made of several
+gzip pieces one after another (`cat a.gz b.gz > c.gz`), and says so when
+a file isn't gzip, or was cut short. `-v` says how much each file
+shrank, `-N` restores the name stored inside. `zgrep` takes all of
+`grep`'s options, and `zcat -f` and `zgrep` pass files that aren't gzip
+through as they are.
+
 ## unzip
 
 `unzip` lists, tests and unpacks `.zip` files, as Info-ZIP's `unzip`:
@@ -71,4 +101,4 @@ Lepton: a copy there that would leave the machine less than 512 MiB of
 memory is refused with "No space left on device" rather than filling
 memory. Big files belong in your home folder, which is on the disk.
 
-<!-- commands: tar unzip cp mv -->
+<!-- commands: tar gzip gunzip zcat zgrep zless unzip cp mv -->

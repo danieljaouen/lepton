@@ -4,6 +4,12 @@ defmodule Lepton.Commands.Network do
   use Lepton.Command
   alias Lepton.Net
 
+  defcmd "ss", "list sockets: listening and connected TCP, UDP and Unix ones, and the processes holding them (ss -tulnp)",
+    usage: "ss [-tuxwlanpe46sH] [state STATE] [sport = :PORT] [dport = :PORT]",
+    aliases: ["netstat"] do
+    ss(args, ctx)
+  end
+
   defcmd "ip", "show / manipulate network interfaces, addresses and routes", usage: "ip [addr|link|route]" do
     case args do
       [obj | _] when obj in ["r", "route"] -> routes(ctx)
@@ -442,5 +448,164 @@ defmodule Lepton.Commands.Network do
 
   defcmd "ssh-keyscan", "print a host's SSH public keys (known_hosts lines)", usage: "ssh-keyscan [-p PORT] [-t TYPES] HOST..." do
     Lepton.SSH.CLI.keyscan(args, ctx)
+  end
+
+  # -- ss --------------------------------------------------------------------------------------------
+
+  @ss_long %{"tcp" => "t", "udp" => "u", "unix" => "x", "raw" => "w", "listening" => "l", "all" => "a", "numeric" => "n",
+             "processes" => "p", "extended" => "e", "ipv4" => "4", "ipv6" => "6", "summary" => "s", "no-header" => "H", "resolve" => "r"}
+
+  defp ss(args, ctx) do
+    {o, rest} = Lepton.Args.getopt(args, "tuxwlanpe46sHrO")
+    o = Map.new(o, fn {k, v} -> {Map.get(@ss_long, k, k), v} end)
+
+    case ss_filter(rest) do
+      {:error, msg} ->
+        IO.err(ctx, "ss: " <> msg)
+        1
+
+      filter ->
+        kinds = for {f, k} <- [{"t", :tcp}, {"u", :udp}, {"w", :raw}, {"x", :unix}], o[f], do: k
+        # (none named: TCP, UDP and Unix; -4 or -6 alone: TCP and UDP)
+        kinds = cond do
+          kinds != [] -> kinds
+          o["4"] || o["6"] -> [:tcp, :udp]
+          true -> [:tcp, :udp, :unix]
+        end
+
+        socks =
+          Lepton.Net.Sockets.list(kinds)
+          |> Enum.filter(fn s ->
+            cond do
+              o["4"] && !o["6"] && s.family == :inet6 -> false
+              o["6"] && !o["4"] && s.family == :inet -> false
+              true -> true
+            end
+          end)
+
+        if o["s"], do: ss_summary(socks, ctx), else: ss_table(socks, o, filter, ctx)
+    end
+  end
+
+  # state STATE, sport = :N, dport = :N (also sport :N, sport eq :N)
+  defp ss_filter(args), do: ss_filter(args, %{})
+  defp ss_filter([], acc), do: acc
+  defp ss_filter(["state", st | rest], acc), do: ss_filter(rest, Map.put(acc, :state, String.downcase(st)))
+  defp ss_filter(["exclude", st | rest], acc), do: ss_filter(rest, Map.put(acc, :exclude, String.downcase(st)))
+  defp ss_filter([k, op, v | rest], acc) when k in ["sport", "dport"] and op in ["=", "==", "eq"], do: ss_port(k, v, rest, acc)
+  defp ss_filter([k, v | rest], acc) when k in ["sport", "dport"], do: ss_port(k, v, rest, acc)
+  defp ss_filter([other | _], _acc), do: {:error, "can't read the filter at \"#{other}\" (state STATE, sport = :PORT, dport = :PORT)"}
+
+  defp ss_port(k, v, rest, acc) do
+    case Integer.parse(String.trim_leading(v, ":")) do
+      {n, ""} -> ss_filter(rest, Map.put(acc, String.to_atom(k), n))
+      _ -> {:error, "#{k}: #{v} isn't a port (:22)"}
+    end
+  end
+
+  @ss_states %{"established" => ["ESTAB"], "syn-sent" => ["SYN-SENT"], "syn-recv" => ["SYN-RECV"], "fin-wait-1" => ["FIN-WAIT-1"],
+               "fin-wait-2" => ["FIN-WAIT-2"], "time-wait" => ["TIME-WAIT"], "closed" => ["UNCONN"], "close-wait" => ["CLOSE-WAIT"],
+               "last-ack" => ["LAST-ACK"], "listening" => ["LISTEN", "UNCONN"], "listen" => ["LISTEN"], "closing" => ["CLOSING"],
+               "all" => :all, "connected" => :connected, "synchronized" => :synchronized}
+
+  defp ss_wanted?(s, o, filter) do
+    listening = s.state == "LISTEN" or (s.state == "UNCONN" and s.netid != "tcp")
+
+    by_flags =
+      cond do
+        o["a"] -> true
+        o["l"] -> listening
+        # (by default: connected ones, as ss)
+        true -> not listening and s.state != "UNCONN"
+      end
+
+    state_ok = fn st ->
+      case Map.get(@ss_states, st) do
+        :all -> true
+        :connected -> s.state not in ["LISTEN", "UNCONN"]
+        :synchronized -> s.state not in ["LISTEN", "UNCONN", "SYN-SENT"]
+        nil -> String.upcase(st) == s.state
+        list -> s.state in list
+      end
+    end
+
+    # (a state asked for decides, rather than -l/-a)
+    (if filter[:state], do: state_ok.(filter.state), else: by_flags) and
+      (filter[:exclude] == nil or not state_ok.(filter.exclude)) and
+      (filter[:sport] == nil or (s.family != :unix and s.local_port == filter.sport)) and
+      (filter[:dport] == nil or (s.family != :unix and s.peer_port == filter.dport))
+  end
+
+  defp ss_table(socks, o, filter, ctx) do
+    socks = Enum.filter(socks, &ss_wanted?(&1, o, filter))
+    owners = if o["p"], do: Lepton.Net.Sockets.owners(), else: %{}
+    numeric = o["n"] == true
+
+    rows =
+      for s <- socks do
+        {local, lport} = ss_endpoint(s.local, s.local_port, s, numeric)
+        {peer, pport} = if s.family == :unix, do: {"*", if(s.peer_port == 0, do: "0", else: to_string(s.peer_port))}, else: ss_endpoint(s.peer, s.peer_port, s, numeric, true)
+
+        process =
+          case Map.get(owners, s.inode, []) do
+            [] -> ""
+            users -> "users:(" <> Enum.map_join(Enum.uniq(users), ",", fn {name, pid, fd} -> "(\"#{name}\"" <> if(pid, do: ",pid=#{pid}", else: "") <> ",fd=#{fd})" end) <> ")"
+          end
+
+        extra = if o["e"], do: " uid:#{s.uid} ino:#{s.inode}", else: ""
+        [s.netid, s.state, to_string(s.recv_q), to_string(s.send_q), local, lport, peer, pport, process <> extra]
+      end
+
+    header = ["Netid", "State", "Recv-Q", "Send-Q", "Local Address", "Port", "Peer Address", "Port", if(o["p"], do: "Process", else: "")]
+    all = if o["H"], do: rows, else: [header | rows]
+    widths = for i <- 0..7, do: all |> Enum.map(&String.length(Enum.at(&1, i))) |> Enum.max(fn -> 0 end)
+
+    for row <- all do
+      [n, st, rq, sq, la, lp, pa, pp, pr] = row
+      w = fn i -> Enum.at(widths, i) end
+
+      line =
+        String.pad_trailing(n, w.(0)) <> " " <> String.pad_trailing(st, w.(1)) <> " " <> String.pad_leading(rq, w.(2)) <> " " <>
+          String.pad_leading(sq, w.(3)) <> " " <> String.pad_leading(la, w.(4)) <> ":" <> String.pad_trailing(lp, w.(5)) <> " " <>
+          String.pad_leading(pa, w.(6)) <> ":" <> String.pad_trailing(pp, w.(7)) <> " " <> pr
+
+      IO.puts(ctx, String.trim_trailing(line))
+    end
+
+    0
+  end
+
+  # An address as ss prints it ([::] for IPv6) and its port (a service name unless -n; * for no peer)
+  defp ss_endpoint(addr, port, s, numeric, peer? \\ false) do
+    addr = if s.family == :inet6, do: "[" <> addr <> "]", else: addr
+
+    port =
+      cond do
+        peer? and port == 0 -> "*"
+        numeric or s.family == :unix -> to_string(port)
+        true -> Lepton.Net.Sockets.service(port, if(s.netid == "udp", do: "udp", else: "tcp"))
+      end
+
+    {addr, port}
+  end
+
+  # ss -s
+  defp ss_summary(socks, ctx) do
+    count = fn pred -> Enum.count(socks, pred) end
+    tcp = &(&1.netid == "tcp")
+    IO.puts(ctx, "Total: #{length(socks)}")
+    IO.puts(ctx, "TCP:   #{count.(tcp)} (estab #{count.(&(tcp.(&1) and &1.state == "ESTAB"))}, closed #{count.(&(tcp.(&1) and &1.state in ["UNCONN", "CLOSE-WAIT", "LAST-ACK", "CLOSING"]))}, orphaned 0, timewait #{count.(&(tcp.(&1) and &1.state == "TIME-WAIT"))})")
+    IO.puts(ctx, "")
+    IO.puts(ctx, "Transport Total     IP        IPv6")
+
+    for {label, netid} <- [{"RAW", "raw"}, {"UDP", "udp"}, {"TCP", "tcp"}] do
+      v4 = count.(&(&1.netid == netid and &1.family == :inet))
+      v6 = count.(&(&1.netid == netid and &1.family == :inet6))
+      IO.puts(ctx, String.pad_trailing(label, 10) <> String.pad_trailing(to_string(v4 + v6), 10) <> String.pad_trailing(to_string(v4), 10) <> to_string(v6))
+    end
+
+    unix = count.(&(&1.family == :unix))
+    if unix > 0, do: IO.puts(ctx, String.pad_trailing("UNIX", 10) <> to_string(unix))
+    0
   end
 end
