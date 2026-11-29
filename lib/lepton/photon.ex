@@ -34,7 +34,7 @@ defmodule Lepton.Photon do
 
   require Logger
 
-  alias Lepton.Photon.{Output, Render, Screen, WM}
+  alias Lepton.Photon.{Notices, Output, Render, Screen, WM}
   alias Lepton.Wayland.{Conn, Keymap, Protocol, Wire}
   alias Lepton.Photon.Shot
 
@@ -145,11 +145,19 @@ defmodule Lepton.Photon do
     accent: nil,
     consumed: MapSet.new(),
     # screenshots: the function that saves one taken with the keys
-    # (`:screenshot`), the region being picked (%{to, start, rect}) and
-    # the notice shown at the top right ({layer, timer})
+    # (`:screenshot`), the region being picked (%{to, start, rect}),
+    # and the notifications (Lepton.Photon.Notices): those showing (newest
+    # first), their boxes ([{id, layer}]), timers, who to tell when one
+    # goes (%{id => pid}), the history (newest first), the last id
     shot_save: nil,
     selecting: nil,
-    notice: nil,
+    showing: [],
+    notice_layers: [],
+    notice_timers: %{},
+    notice_watchers: %{},
+    notice_history: [],
+    notice_id: 0,
+    notice_click: false,
     hide_cursor: false
   ]
 
@@ -206,8 +214,26 @@ defmodule Lepton.Photon do
   """
   def select(server), do: GenServer.call(server, :select, :infinity)
 
-  @doc "Show `text` at the top right of the desktop for a few seconds."
-  def notice(server, text), do: send(server, {:notice, text})
+  @doc "Show `text` at the top right of the desktop for a few seconds (a notification without a title)."
+  def notice(server, text), do: send(server, {:notify, text, [], nil})
+
+  @doc """
+  A desktop notification (`Lepton.Photon.Notices`): `summary` in bold;
+  `opts` `:body`, `:app`, `:urgency` (`:low`, `:normal`, `:critical`),
+  `:timeout` (ms; `-1` the default, `0` until clicked), `:replaces` (the
+  id of one to update), `:notify` (a pid told `{:notice_closed, id,
+  reason}` when it goes: 1 it expired, 2 clicked, 3 closed). Returns its id.
+  """
+  def notify(server, summary, opts \\ []), do: GenServer.call(server, {:notify, summary, opts})
+
+  @doc "Take notification `id` down."
+  def close_notice(server, id), do: send(server, {:close_notice, id, 3})
+
+  @doc "The notifications shown lately, newest first (at most 100)."
+  def notifications(server), do: GenServer.call(server, :notifications)
+
+  @doc "Forget the notifications shown (the history)."
+  def clear_notifications(server), do: GenServer.call(server, :clear_notifications)
 
   @doc "The displays: `%{mode, displays: [%{path, driver, width, height, x, y}]}`."
   def displays(server), do: GenServer.call(server, :displays)
@@ -332,6 +358,14 @@ defmodule Lepton.Photon do
 
   def handle_call(:displays, _from, st), do: {:reply, displays_info(st.output), st}
 
+  def handle_call({:notify, summary, opts}, _from, st) do
+    {st, id} = add_notice(st, summary, opts)
+    {:reply, id, st}
+  end
+
+  def handle_call(:notifications, _from, st), do: {:reply, st.notice_history, st}
+  def handle_call(:clear_notifications, _from, st), do: {:reply, :ok, %{st | notice_history: []}}
+
   def handle_call({:display_mode, mode}, _from, st) do
     st = set_screen(st, Screen.relayout(st.output, mode)) |> repaint()
     {:reply, displays_info(st.output), st}
@@ -365,13 +399,13 @@ defmodule Lepton.Photon do
   def handle_info(:repaint, st), do: {:noreply, repaint(%{st | repaint: nil})}
 
   def handle_info({:notice, text}, st), do: {:noreply, show_notice(st, text)}
+  def handle_info({:notify, summary, opts, _}, st), do: {:noreply, add_notice(st, summary, opts) |> elem(0)}
 
-  def handle_info({:notice_off, timer}, st) do
-    case st.notice do
-      {layer, ^timer} -> {:noreply, %{st | notice: nil} |> damage(rect_of(layer)) |> schedule()}
-      _ -> {:noreply, st}
-    end
+  def handle_info({:notice_off, id, timer}, st) do
+    if match?({_, ^timer}, Map.get(st.notice_timers, id)), do: {:noreply, remove_notice(st, id, 1)}, else: {:noreply, st}
   end
+
+  def handle_info({:close_notice, id, reason}, st), do: {:noreply, remove_notice(st, id, reason)}
   def handle_info(:quit, st), do: {:stop, :normal, st}
 
   # The window manager's clock.
@@ -1740,14 +1774,27 @@ defmodule Lepton.Photon do
   # Picking a region: the pointer is the screenshot's, not the windows'.
   defp handle_input({:button, code, pressed?}, %{selecting: %{}} = st), do: select_button(st, code, pressed?)
 
-  defp handle_input({:button, code, pressed?}, st) do
+  # A click on a notification dismisses it: the window under it gets
+  # neither the press nor its release.
+  defp handle_input({:button, 0x110, true} = ev, %{notice_layers: [_ | _]} = st) do
+    case Notices.at_point(st.notice_layers, st.pointer) do
+      nil -> button(ev, st)
+      id -> %{st | notice_click: true} |> remove_notice(id, 2)
+    end
+  end
+
+  defp handle_input({:button, 0x110, false}, %{notice_click: true} = st), do: %{st | notice_click: false}
+  defp handle_input({:button, _, _} = ev, st), do: button(ev, st)
+
+  defp handle_input({:key, code, pressed?}, st), do: key(st, code, pressed?)
+  defp handle_input(_event, st), do: st
+
+  defp button({:button, code, pressed?}, st) do
     st = %{st | buttons: if(pressed?, do: MapSet.put(st.buttons, code), else: MapSet.delete(st.buttons, code))}
     # A click (moving the cursor, say) finishes what is being composed.
     if pressed?, do: st |> flush_compose() |> press(code), else: release(st, code)
   end
 
-  defp handle_input({:key, code, pressed?}, st), do: key(st, code, pressed?)
-  defp handle_input(_event, st), do: st
 
   defp natural(st, steps), do: if(Map.get(st.kb, :scroll, :natural) == :natural, do: -steps, else: steps)
 
@@ -2680,8 +2727,7 @@ defmodule Lepton.Photon do
   # screenshot: they go before one is read back.
   defp shot_layers(st) do
     outline = with(%{rect: r} when r != nil <- st.selecting, do: Shot.outline(r), else: (_ -> []))
-    notice = with({layer, _} <- st.notice, do: [layer], else: (_ -> []))
-    outline ++ notice
+    outline ++ Enum.map(Enum.reverse(st.notice_layers), &elem(&1, 1))
   end
 
   defp rect_of(l), do: {l.x, l.y, l.w, l.h}
@@ -2690,8 +2736,10 @@ defmodule Lepton.Photon do
   # comes back with the next frame.
   defp capture_shot(st, target) do
     st = damage_overlays(st) |> damage_cursor()
-    st = %{st | notice: nil, hide_cursor: true} |> repaint()
-    st = %{st | hide_cursor: false} |> damage_cursor() |> schedule()
+    # (the notifications come back after it)
+    layers = st.notice_layers
+    st = %{st | notice_layers: [], hide_cursor: true} |> repaint()
+    st = %{st | hide_cursor: false, notice_layers: layers} |> damage_overlays() |> damage_cursor() |> schedule()
 
     case shot_rect(st, target) do
       {:ok, {x, y, w, h} = r} -> {{:ok, Output.png(Screen.read(st.output, x, y, w, h), w, h), r}, st}
@@ -2701,7 +2749,6 @@ defmodule Lepton.Photon do
 
   defp damage_overlays(st) do
     rects = for l <- shot_layers(st), do: rect_of(l)
-    rects = with({l, _} <- st.notice, do: [rect_of(l) | rects], else: (_ -> rects))
     Enum.reduce(rects, st, &damage(&2, &1))
   end
 
@@ -2752,19 +2799,63 @@ defmodule Lepton.Photon do
   defp shot_message({:ok, where}), do: "Screenshot saved: " <> where
   defp shot_message({:error, msg}), do: "Screenshot not saved: " <> msg
 
-  defp show_notice(st, text) do
+  defp show_notice(st, text), do: st |> add_notice(text, []) |> elem(0)
+
+  # A notification up (or one updated: `:replaces`), newest on top; the
+  # oldest beyond five go (they're in the history).
+  defp add_notice(st, summary, opts) do
+    replaces = opts[:replaces]
+    existing = replaces not in [nil, 0] && Enum.any?(st.showing, &(&1.id == replaces))
+    {id, st} = if existing, do: {replaces, st}, else: {st.notice_id + 1, %{st | notice_id: st.notice_id + 1}}
+    n = Notices.new(id, summary, opts)
+
+    showing = if existing, do: Enum.map(st.showing, &if(&1.id == id, do: n, else: &1)), else: [n | st.showing]
+    {showing, gone} = Enum.split(showing, Notices.max_showing())
+    history = Enum.take([n | Enum.reject(st.notice_history, &(&1.id == id))], Notices.history_size())
+    watchers = if opts[:notify], do: Map.put(st.notice_watchers, id, opts[:notify]), else: st.notice_watchers
+
+    if t = st.notice_timers[id], do: Process.cancel_timer(elem(t, 0))
+
+    timers =
+      case Notices.duration(n) do
+        :infinity ->
+          Map.delete(st.notice_timers, id)
+
+        ms ->
+          ref = make_ref()
+          Map.put(st.notice_timers, id, {Process.send_after(self(), {:notice_off, id, ref}, ms), ref})
+      end
+
+    st = %{st | showing: showing, notice_history: history, notice_watchers: watchers, notice_timers: timers}
+    st = Enum.reduce(gone, st, &forget_notice(&2, &1.id, 1))
+    {relayout_notices(st), id}
+  end
+
+  # Take one down: the ones below move up.
+  defp remove_notice(st, id, reason) do
+    if Enum.any?(st.showing, &(&1.id == id)) do
+      %{st | showing: Enum.reject(st.showing, &(&1.id == id))} |> forget_notice(id, reason) |> relayout_notices()
+    else
+      st
+    end
+  end
+
+  defp forget_notice(st, id, reason) do
+    if t = st.notice_timers[id], do: Process.cancel_timer(elem(t, 0))
+    if pid = st.notice_watchers[id], do: send(pid, {:notice_closed, id, reason})
+    %{st | notice_timers: Map.delete(st.notice_timers, id), notice_watchers: Map.delete(st.notice_watchers, id)}
+  end
+
+  defp relayout_notices(st) do
     st = damage_overlays(st)
-    timer = make_ref()
-    Process.send_after(self(), {:notice_off, timer}, Shot.notice_ms())
-    layer = Shot.notice(text, st.output.width)
-    %{st | notice: {layer, timer}} |> damage(rect_of(layer)) |> schedule()
+    %{st | notice_layers: Notices.layout(st.showing, st.output.width)} |> damage_overlays() |> schedule()
   end
 
   # Picking a region: `to` is a caller of select/1 or :key (then the
   # screenshot is taken and saved as with Print).
   defp start_selecting(st, to) do
     st = damage_overlays(st)
-    %{st | selecting: %{to: to, start: nil, rect: nil}, notice: nil} |> show_notice("Drag to pick a region, or click a window (Esc: cancel)")
+    %{st | selecting: %{to: to, start: nil, rect: nil}} |> show_notice("Drag to pick a region, or click a window (Esc: cancel)")
   end
 
   defp select_motion(%{selecting: %{start: nil}} = st), do: st
@@ -2780,7 +2871,7 @@ defmodule Lepton.Photon do
   defp select_button(st, @btn_left, true) do
     sel = st.selecting
     st = damage_overlays(st)
-    %{st | selecting: %{sel | start: st.pointer, rect: Shot.rect(st.pointer, st.pointer)}, notice: nil} |> schedule()
+    %{st | selecting: %{sel | start: st.pointer, rect: Shot.rect(st.pointer, st.pointer)}} |> schedule()
   end
 
   defp select_button(%{selecting: %{start: start}} = st, @btn_left, false) when start != nil do

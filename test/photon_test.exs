@@ -1490,4 +1490,104 @@ defmodule Lepton.PhotonTest do
     assert eventually(fn -> Photon.info(ph).windows == [] end)
     assert eventually(fn -> fds.() -- before == [] end), "left open: #{inspect(fds.() -- before)}"
   end
+
+  describe "notifications" do
+    alias Lepton.Photon.{Notices, NotifyBus}
+
+    test "the pure part: wrapping (at most three lines, then …), how long they stay, the history's lines" do
+      assert Notices.wrap("short", 200, 3) == ["short"]
+      lines = Notices.wrap(String.duplicate("word ", 60), 120, 3)
+      assert length(lines) == 3 and String.ends_with?(List.last(lines), "…")
+      assert Enum.all?(lines, &(Lepton.Photon.Canvas.text_width(&1) <= 120))
+      assert Notices.wrap("one\ntwo", 200, 3) == ["one", "two"]
+      assert Notices.wrap(String.duplicate("x", 100), 80, 2) |> hd() |> then(&(Lepton.Photon.Canvas.text_width(&1) <= 80))
+      assert Notices.duration(Notices.new(1, "Hi")) == 5000
+      assert Notices.duration(Notices.new(1, "Hi", body: String.duplicate("a", 400))) == 12_000
+      assert Notices.duration(Notices.new(1, "Hi", timeout: 1500)) == 1500
+      assert Notices.duration(Notices.new(1, "Hi", timeout: 0)) == :infinity
+      assert Notices.duration(Notices.new(1, "Hi", urgency: :critical)) == :infinity
+      at = ~U[2026-11-28 14:05:00Z]
+      assert Notices.history_line(Notices.new(1, "Backup", body: "done\nall", app: "cron", at: at), fn dt -> dt end) == "14:05  cron  Backup: done all"
+    end
+
+    test "stacked newest first at the top right, expire, a click dismisses one, critical ones stay, updates, at most five" do
+      {ph, out, _env} = start_photon()
+      bg = Render.rgb("#202830")
+      id1 = Photon.notify(ph, "First", body: "one", timeout: 400, notify: self())
+      id2 = Photon.notify(ph, "Second", body: String.duplicate("a long line of text ", 10), app: "Tests")
+      Photon.sync(ph)
+      st = :sys.get_state(ph)
+      assert Enum.map(st.showing, & &1.id) == [id2, id1]
+      [{^id2, top}, {^id1, below}] = st.notice_layers
+      assert top.y == 8 and below.y == top.y + top.h + 8 and top.x + top.w == 632
+      # (a wrapped body: taller than one line)
+      assert top.h > 60
+      assert pixel_at(out, top.x + 5, top.y + 5) == bg and pixel_at(out, below.x + 5, below.y + 5) == bg
+      # the first expires; the other moves up
+      assert_receive {:notice_closed, ^id1, 1}, 2000
+      Photon.sync(ph)
+      assert [{^id2, %{y: 8}}] = :sys.get_state(ph).notice_layers
+      # a click dismisses it, and the click goes no further
+      Photon.input(ph, {:abs_px, top.x + 20, top.y + 10, 0})
+      Photon.input(ph, {:button, 0x110, true})
+      Photon.input(ph, {:button, 0x110, false})
+      Photon.sync(ph)
+      assert :sys.get_state(ph).showing == []
+      refute pixel_at(out, top.x + 5, top.y + 5) == bg
+      # critical: until clicked or closed
+      id3 = Photon.notify(ph, "Battery", urgency: :critical, notify: self())
+      Process.sleep(200)
+      assert [%{id: ^id3}] = :sys.get_state(ph).showing
+      Photon.close_notice(ph, id3)
+      assert_receive {:notice_closed, ^id3, 3}
+      # an update (replaces) keeps its place and id
+      id4 = Photon.notify(ph, "Downloading", body: "10%")
+      assert Photon.notify(ph, "Downloading", body: "90%", replaces: id4) == id4
+      assert [%{id: ^id4, body: "90%"}] = :sys.get_state(ph).showing
+      for i <- 1..6, do: Photon.notify(ph, "n#{i}")
+      assert length(:sys.get_state(ph).showing) == 5
+      # the history: newest first, an update counted once
+      history = Photon.notifications(ph)
+      assert hd(history).summary == "n6" and Enum.count(history, &(&1.id == id4)) == 1 and length(history) == 10
+      # a notice (title only), as Lepton's own say things
+      Photon.notice(ph, "Ejected")
+      Photon.sync(ph)
+      assert hd(:sys.get_state(ph).showing).summary == "Ejected"
+    end
+
+    test "notify-send and notifications; without a desktop they say so" do
+      assert {out, 1} = sh("notify-send Hello 2>&1")
+      assert out =~ "no desktop is running"
+      {ph, _out, _env} = start_photon(name: Lepton.Photon)
+      assert {id, 0} = sh("notify-send -p -a Backup 'Backup done' '3 files'")
+      id = String.to_integer(String.trim(id))
+      assert [%{id: ^id, app: "Backup", summary: "Backup done", body: "3 files"}] = :sys.get_state(ph).showing
+      assert {"", 0} = sh("notify-send -u critical -t 0 Alert")
+      assert hd(:sys.get_state(ph).showing).urgency == :critical
+      assert {_, 2} = sh("notify-send -u loud x")
+      assert {_, 2} = sh("notify-send")
+      assert {out, 0} = sh("notifications")
+      assert out =~ ~r/^\d\d:\d\d  Backup  Backup done: 3 files\n\d\d:\d\d  Alert\n$/
+      assert {out, 0} = sh("notifications -n 1")
+      assert out =~ "Alert" and not (out =~ "Backup")
+      assert {"", 0} = sh("notifications clear")
+      assert {"No notifications yet.\n", 0} = sh("notifications")
+      # -w: until it goes
+      task = Task.async(fn -> sh("notify-send -w -t 200 Soon") end)
+      assert {"expired\n", 0} = Task.await(task, 5000)
+    end
+
+    test "org.freedesktop.Notifications: Notify (markup taken out, urgency hint), CloseNotification, capabilities" do
+      {ph, _out, _env} = start_photon(name: Lepton.Photon)
+      me = self()
+      assert {:reply, "u", [id]} = NotifyBus.handle("Notify", ["Firefox", 0, "", "Download finished", "<b>film.mp4</b> &amp; more", [], %{"urgency" => 2}, -1], me)
+      assert [%{id: ^id, app: "Firefox", body: "film.mp4 & more", urgency: :critical}] = :sys.get_state(ph).showing
+      assert {:reply, "u", [^id]} = NotifyBus.handle("Notify", ["Firefox", id, "", "Download finished", "again", [], %{}, 3000], me)
+      assert {:reply, "", []} = NotifyBus.handle("CloseNotification", [id], me)
+      assert_receive {:notice_closed, ^id, 3}
+      assert {:reply, "as", [["body"]]} = NotifyBus.handle("GetCapabilities", [], me)
+      assert {:reply, "ssss", ["Photon", "Lepton", _, "1.2"]} = NotifyBus.handle("GetServerInformation", [], me)
+      assert {:error, _, _} = NotifyBus.handle("Nope", [], me)
+    end
+  end
 end

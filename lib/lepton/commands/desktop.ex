@@ -42,6 +42,16 @@ defmodule Lepton.Commands.Desktop do
     keyboard(args, ctx)
   end
 
+  defcmd "notify-send", "show a notification on the desktop (a title, and text under it)",
+    usage: "notify-send [-u low|normal|critical] [-t MS] [-a APP] [-r ID] [-p] [-w] TITLE [TEXT]" do
+    notify_send(args, ctx)
+  end
+
+  defcmd "notifications", "the desktop notifications shown lately (clear: forget them)",
+    usage: "notifications [-n N] | clear" do
+    notifications(args, ctx)
+  end
+
   defcmd "mouse", "the mouse on the desktop: natural or traditional scrolling",
     usage: "mouse [scroll [natural | traditional]]" do
     case args do
@@ -1072,5 +1082,79 @@ defmodule Lepton.Commands.Desktop do
   defp keyboard_result({:error, msg}, ctx) do
     IO.err(ctx, "keyboard: " <> msg)
     1
+  end
+
+  # -- notifications ----------------------------------------------------------------------------------
+
+  @notify_switches [urgency: :string, expire_time: :integer, app_name: :string, replace_id: :integer, print_id: :boolean, wait: :boolean, icon: :string, category: :string]
+  @notify_aliases [u: :urgency, t: :expire_time, a: :app_name, r: :replace_id, p: :print_id, w: :wait, i: :icon, c: :category]
+
+  defp notify_send(args, ctx) do
+    {opts, rest, bad} = OptionParser.parse(args, strict: @notify_switches, aliases: @notify_aliases)
+    urgency = opts[:urgency] && Map.get(%{"low" => :low, "normal" => :normal, "critical" => :critical}, opts[:urgency], :bad)
+
+    cond do
+      bad != [] or rest == [] or length(rest) > 2 ->
+        IO.err(ctx, "usage: notify-send [-u low|normal|critical] [-t MS] [-a APP] [-r ID] [-p] [-w] TITLE [TEXT]")
+        2
+
+      urgency == :bad ->
+        IO.err(ctx, "notify-send: the urgency is low, normal or critical")
+        2
+
+      Process.whereis(Lepton.Photon) == nil ->
+        IO.err(ctx, "notify-send: no desktop is running (photon or classic starts one)")
+        1
+
+      true ->
+        [title | text] = rest
+
+        id =
+          Lepton.Photon.notify(Lepton.Photon, title,
+            body: List.first(text) || "",
+            app: opts[:app_name] || "",
+            urgency: urgency || :normal,
+            timeout: opts[:expire_time] || -1,
+            replaces: opts[:replace_id],
+            notify: if(opts[:wait], do: self())
+          )
+
+        if opts[:print_id], do: IO.puts(ctx, Integer.to_string(id))
+
+        if opts[:wait] do
+          # (until it's clicked away or expires; C-c stops waiting)
+          receive do
+            {:notice_closed, ^id, reason} -> IO.puts(ctx, %{1 => "expired", 2 => "dismissed", 3 => "closed"}[reason] || "closed")
+          end
+        end
+
+        0
+    end
+  end
+
+  defp notifications(args, ctx) do
+    {opts, rest, _} = OptionParser.parse(args, strict: [number: :integer], aliases: [n: :number])
+
+    cond do
+      Process.whereis(Lepton.Photon) == nil ->
+        IO.err(ctx, "notifications: no desktop is running")
+        1
+
+      rest == ["clear"] ->
+        Lepton.Photon.clear_notifications(Lepton.Photon)
+        0
+
+      rest != [] ->
+        IO.err(ctx, "usage: notifications [-n N] | clear")
+        2
+
+      true ->
+        case Lepton.Photon.notifications(Lepton.Photon) |> Enum.take(opts[:number] || 100) |> Enum.reverse() do
+          [] -> IO.puts(ctx, "No notifications yet.")
+          list -> Enum.each(list, &IO.puts(ctx, Lepton.Photon.Notices.history_line(&1)))
+        end
+
+        0
+    end
   end
 end

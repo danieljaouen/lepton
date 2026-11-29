@@ -154,9 +154,36 @@ screenshot -D 2             # the second display
 ```
 
 Screenshots are PNG files, and are yours (not root's), like any file
-you make. The pointer and the screenshot notice are left out.
+you make. The pointer and the notifications are left out.
 
 <!-- commands: screenshot -->
+
+## Notifications
+
+Notifications come up at the top right: a title in bold, text under it
+(up to three lines), and the app they're from. They stack, newest on
+top, five at most, and each goes after a few seconds (longer for more
+text). **Click one** to dismiss it. A critical one (a red edge on its
+left) stays until clicked.
+
+They come from Lepton (a USB drive mounted, repaired or not mountable, a
+screenshot saved, a torrent added), from apps (Firefox's download and
+website notifications: Lepton serves the desktop notification service,
+`org.freedesktop.Notifications`, on each app's D-Bus session bus), and
+from you, with `notify-send`:
+
+```sh
+notify-send "Backup done" "3 files copied"     # a title and text
+long-job && notify-send "Done" || notify-send -u critical "Failed"
+notify-send -t 0 "Stays until clicked"
+id=$(notify-send -p "Copying" "10%"); notify-send -r $id "Copying" "90%"   # update it
+notifications                                  # the ones shown lately
+```
+
+`notifications` lists the last 100, with when they came; `notifications
+clear` forgets them.
+
+<!-- commands: notify-send notifications -->
 
 ## The classic desktop
 

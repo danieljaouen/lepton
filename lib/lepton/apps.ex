@@ -757,6 +757,8 @@ defmodule Lepton.Apps do
         {:ok, out} = File.open(log, [:write, :binary])
         own(log, user)
         daemon = if bus && bus.start, do: start_bus(bus, user, home)
+        # Its notifications show on the desktop (Lepton.Photon.NotifyBus).
+        if bus, do: Lepton.Photon.NotifyBus.ensure(bus.path)
         port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: home, env: charlists(env)])
         status = relay(port, out)
         if daemon, do: stop_bus(daemon, bus)

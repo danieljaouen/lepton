@@ -1,7 +1,7 @@
 defmodule Lepton.Photon.Shot do
   @moduledoc """
   Screenshots on the desktop: what Photon draws while you pick a region
-  (an outline), the notice that says where a screenshot went, and the
+  (an outline) and the
   names screenshots are saved under.
 
   The keys (Photon): Print, or Super+Shift+3, the whole desktop;
@@ -11,16 +11,9 @@ defmodule Lepton.Photon.Shot do
   shell.
   """
 
-  alias Lepton.Photon.{Canvas, Render}
+  alias Lepton.Photon.Render
 
   @outline Render.rgb("#3d8ef0")
-  @notice_bg "#202830"
-  @notice_fg "#ffffff"
-  @notice_ms 4000
-
-  @doc "How long a notice stays up (ms)."
-  def notice_ms, do: @notice_ms
-
   @doc "The file name for a screenshot taken at `time` (local): `Screenshot-2026-11-23-153005.png`."
   def filename(t) do
     pad = &String.pad_leading(Integer.to_string(&1), 2, "0")
@@ -56,14 +49,4 @@ defmodule Lepton.Photon.Shot do
     [line.(x - 2, y - 2, w + 4, 2), line.(x - 2, y + h, w + 4, 2), line.(x - 2, y, 2, h), line.(x + w, y, 2, h)]
   end
 
-  @doc "A notice at the top right of a desktop `width` wide: `text`, in a dark box."
-  def notice(text, width) do
-    tw = Canvas.text_width(text)
-    w = min(tw + 24, width - 16)
-    h = 28
-    bg = Render.rgb(@notice_bg)
-    c = Canvas.new(w, h, bg) |> Canvas.text(12, 6, text, Render.rgb(@notice_fg), bg, max_w: w - 24)
-    rows = Canvas.rows(c) |> List.to_tuple()
-    %{x: width - w - 8, y: 8, w: w, h: h, row: &elem(rows, &1)}
-  end
 end

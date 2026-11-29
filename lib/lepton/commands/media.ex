@@ -247,7 +247,7 @@ defmodule Lepton.Commands.Media do
     IO.puts(ctx, text)
 
     if pid = Process.whereis(Lepton.Photon) do
-      Lepton.Photon.notice(pid, text)
+      send(pid, {:notify, String.replace_prefix(text, "Torrents: ", ""), [app: "Torrents"], nil})
       torrents_window(pid, ctx)
     end
 

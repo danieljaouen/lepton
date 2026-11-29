@@ -161,7 +161,10 @@ defmodule Lepton.Media do
         _ -> nil
       end
 
-    if note, do: notice("#{label || name}: #{note}" <> if(match?({:failed, _}, result), do: " (see /var/log/messages)", else: ""))
+    if note do
+      body = if match?({:failed, _}, result), do: "What the repair said is in /var/log/messages.", else: "Mounting it now."
+      notice("#{label || name}: #{note}", body)
+    end
     {:noreply, st |> mount_now(name, type, label, note) |> publish()}
   end
 
@@ -286,7 +289,7 @@ defmodule Lepton.Media do
         # first, in the background, then mounted (handle_info/2).
         if Repair.dirty?(type, path) == true and Repair.available?(type) do
           me = self()
-          notice("#{label || dev.name} wasn't ejected safely: checking and repairing it before it's mounted")
+          notice("#{label || dev.name} wasn't ejected safely", "Checking and repairing it before it's mounted.")
           {pid, _} = spawn_monitor(fn -> send(me, {:repaired, dev.name, type, label, Repair.repair(type, path)}) end)
           %{st | repairing: Map.put(st.repairing, dev.name, pid)}
         else
@@ -334,8 +337,9 @@ defmodule Lepton.Media do
     end
   end
 
-  defp notice(text) do
-    if pid = Process.whereis(Lepton.Photon), do: Lepton.Photon.notice(pid, text)
+  # A desktop notification from "Drives" (sent, not called: Photon may be busy).
+  defp notice(title, body \\ "") do
+    if pid = Process.whereis(Lepton.Photon), do: send(pid, {:notify, title, [app: "Drives", body: body], nil})
   end
 
   # Why a drive isn't mounted, said once when it appears: in the log, and
@@ -343,7 +347,7 @@ defmodule Lepton.Media do
   defp not_mounted(name, type) do
     text = not_mounted_message(name, type)
     Logger.warning("media: " <> text)
-    if pid = Process.whereis(Lepton.Photon), do: Lepton.Photon.notice(pid, text)
+    notice(text)
   end
 
   @doc false
