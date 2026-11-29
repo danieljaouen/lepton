@@ -65,6 +65,10 @@ eject sdb             # by device: every partition of the drive
 first. A drive pulled out without ejecting is unmounted anyway, and its
 folder disappears.
 
+`poweroff` and `reboot` unmount the drives (and sshfs mounts) themselves,
+after writing everything out, so you can switch off with a drive still
+plugged in. One a program still has open is made read-only instead.
+
 A drive you unmount by hand (`sudo umount /media/BACKUP`) also stays
 unmounted until it's plugged in again. To mount one somewhere else, use
 `sudo mount /dev/sdb1 /mnt/backup`.

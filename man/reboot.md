@@ -1,8 +1,8 @@
 ## DESCRIPTION
 
 Restart the machine. Like poweroff(1), it first stops the apps that
-are open (Firefox opens its tabs again next time), stops
-the services and writes everything to disk. Only root may reboot: use
+are open (Firefox opens its tabs again next time), unmounts USB drives
+and sshfs mounts, stops the services and writes everything to disk. Only root may reboot: use
 `sudo reboot`.
 
 ## SEE ALSO

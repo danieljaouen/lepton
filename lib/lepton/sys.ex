@@ -60,6 +60,8 @@ defmodule Lepton.Sys do
   end
 
   @doc "Runs a busybox applet: returns {output, exit_status}."
+  require Logger
+
   def shim(applet, args) do
     if File.exists?(@busybox) do
       port =
@@ -296,11 +298,24 @@ defmodule Lepton.Sys do
 
   # -- power -------------------------------------------------------------------
 
-  def sync, do: sysrq("s")
+  @doc """
+  Write out everything waiting for the disks, and wait until it's
+  written (sync(2), through the shim). SysRq's emergency sync, the
+  fallback, only starts it.
+  """
+  def sync do
+    case shim("sync", []) do
+      {_, 0} -> :ok
+      _ -> sysrq("s")
+    end
+  end
 
   def poweroff do
     # Apps first, so none is cut off by the read-only remount (Firefox's tabs come back).
     Lepton.Apps.quit_all()
+    # Then USB drives and sshfs, while the network is still up (an sshfs
+    # mount writes its last changes to the server as it goes).
+    unmount_drives()
     Lepton.Services.stop_all()
     Lepton.Postgres.await_stopped()
     Lepton.Persist.shutdown()
@@ -311,11 +326,62 @@ defmodule Lepton.Sys do
   def reboot do
     # Apps first, so none is cut off by the read-only remount (Firefox's tabs come back).
     Lepton.Apps.quit_all()
+    unmount_drives()
     Lepton.Services.stop_all()
     Lepton.Postgres.await_stopped()
     Lepton.Persist.shutdown()
     sync()
     sysrq("b")
+  end
+
+  @doc """
+  Before powering off: unmount the drives (USB drives, other disks) and
+  sshfs mounts, deepest first, so what was written to them is all there.
+  One still in use is made read-only instead (its writes flushed), and a
+  mount that doesn't answer in `timeout` ms (an sshfs server gone) is
+  let go. The data partition isn't one of them: `Lepton.Persist.shutdown/0`
+  makes it read-only. `[{dir, :ok | :read_only | :failed | :let_go}]`.
+  """
+  def unmount_drives(mounts \\ mounts(), timeout \\ 10_000) do
+    # (written out first: one that can't be unmounted or made read-only still has it all)
+    if to_unmount(mounts) != [], do: sync()
+
+    for m <- to_unmount(mounts) do
+      task =
+        Task.async(fn ->
+          case umount(m.dir) do
+            :ok -> :ok
+            {:error, _} -> if elem(shim("mount", ["-o", "remount,ro", m.dir]), 1) == 0, do: :read_only, else: :failed
+          end
+        end)
+
+      result =
+        case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
+          {:ok, r} -> r
+          nil ->
+            umount(m.dir, lazy: true)
+            :let_go
+        end
+
+      said = %{ok: "unmounted", read_only: "in use: made read-only", failed: "in use: left mounted", let_go: "not answering: let go"}
+      Logger.info("shutdown: #{m.dir} (#{m.device}) #{said[result]}")
+      {m.dir, result}
+    end
+  end
+
+  @doc """
+  The mounts `unmount_drives/2` takes down: disks' (a device under /dev)
+  other than the data partition's, and FUSE ones (sshfs), the deepest
+  first.
+  """
+  def to_unmount(mounts) do
+    persist = Enum.find_value(mounts, &(&1.dir == "/persist" && &1.device))
+
+    mounts
+    |> Enum.filter(fn m ->
+      (String.starts_with?(m.device, "/dev/") and m.device != persist and m.dir != "/") or String.starts_with?(m.type, "fuse")
+    end)
+    |> Enum.sort_by(&(-length(Path.split(&1.dir))))
   end
 
   defp sysrq(key) do

@@ -121,4 +121,43 @@ defmodule Lepton.MediaTest do
     refute Enum.any?(Lepton.Sys.mounts(), &(&1.dir == "/media/LEPTONSTICK"))
     refute File.exists?("/media/LEPTONSTICK")
   end
+
+  test "powering off unmounts the drives and sshfs, not the data partition, deepest first" do
+    m = fn dev, dir, type -> %{device: dev, dir: dir, type: type, options: "rw"} end
+
+    mounts = [
+      m.("rootfs", "/", "rootfs"),
+      m.("devpts", "/dev/pts", "devpts"),
+      m.("tmpfs", "/run", "tmpfs"),
+      m.("/dev/vda2", "/persist", "ext2"),
+      m.("/dev/vda2", "/home", "ext2"),
+      m.("/dev/sdb1", "/media/sdb1", "exfat"),
+      m.("/dev/sdc2", "/media/sdb1/inner", "vfat"),
+      m.("me@host:", "/home/me/remote", "fuse.sshfs")
+    ]
+
+    assert Enum.map(Lepton.Sys.to_unmount(mounts), & &1.dir) == ["/media/sdb1/inner", "/home/me/remote", "/media/sdb1"]
+  end
+
+  # (a tmpfs standing in for a drive: unmounted when free, made read-only while a file is open in it;
+  # a file open for writing keeps it writable, but what was written is synced first)
+  @tag :native
+  test "powering off: a drive is unmounted, or made read-only while in use" do
+    free = tmp_dir("drive-free")
+    busy = tmp_dir("drive-busy")
+    for d <- [free, busy], do: assert({_, 0} = Lepton.Sys.shim("mount", ["-t", "tmpfs", "tmpfs", d]))
+    File.write!(Path.join(free, "a.txt"), "a")
+    File.write!(Path.join(busy, "b.txt"), "b")
+    {:ok, f} = File.open(Path.join(busy, "b.txt"), [:read])
+    as_drive = fn d -> %{device: "/dev/test", dir: d, type: "tmpfs", options: "rw"} end
+
+    try do
+      assert Lepton.Sys.unmount_drives([as_drive.(free), as_drive.(busy)], 5000) |> Enum.sort() == Enum.sort([{free, :ok}, {busy, :read_only}])
+      refute Enum.any?(Lepton.Sys.mounts(), &(&1.dir == free))
+      assert Enum.find(Lepton.Sys.mounts(), &(&1.dir == busy)).options =~ ~r/^ro\b/
+    after
+      File.close(f)
+      Lepton.Sys.umount(busy, lazy: true)
+    end
+  end
 end

@@ -228,7 +228,8 @@ your disk attached, for `lepton-install`.
 Type `sudo poweroff` (just `poweroff` on the live ISO, where you are
 root), or use UTM's power button → **Request power down**.
 Lepton hears the virtual power button, warns the consoles, stops running
-services, flushes the data partition and remounts it read-only, so the
+services, unmounts USB drives and sshfs mounts, flushes the data
+partition and remounts it read-only, so the
 next start is a clean boot through GRUB. "Force shut down" and closing the
 VM window pull the plug and can't be intercepted.
 
