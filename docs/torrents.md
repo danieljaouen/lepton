@@ -29,7 +29,8 @@ the one chosen, `d` removes it (`D`: and deletes its files, after a
 `y`), `q` quits. Click a torrent to choose it (a double click shows its
 folder) and scroll with the wheel. `/` finds one by typing parts of its
 name, and in `a`'s prompt C-t picks a `.torrent` file from your home
-folder the same way (see [fzf](fzf.html)).
+folder the same way (see [fzf](fzf.html)). What a key did shows on the
+bottom line for a few seconds, then the keys come back.
 
 Downloads run in Lepton itself, not in the command: they go on after
 `torrent` ends, and after you log out. One that was running when Lepton

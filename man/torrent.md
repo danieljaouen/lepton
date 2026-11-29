@@ -49,6 +49,9 @@ has it. Every piece is checked (SHA-1) before it's kept.
 - `o`: its folder.
 - `q`: quit (the downloads go on).
 
+What a key did ("Stopped ...", a torrent's folder) shows on the bottom
+line for a few seconds, then the keys come back.
+
 ## EXAMPLES
 
     torrent add 'magnet:?xt=urn:btih:...'

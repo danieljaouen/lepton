@@ -186,18 +186,8 @@ defmodule Lepton.Radio do
 
   # A message (added, removed, found, an error) shows for a few seconds,
   # then the keys come back. (`shown`: the message on screen and since when.)
-  @message_ms 4000
-
   @doc false
-  def expire(%{message: nil} = st, _now), do: Map.put(st, :shown, nil)
-
-  def expire(%{message: m} = st, now) do
-    case Map.get(st, :shown) do
-      {^m, t} when now - t >= @message_ms -> %{st | message: nil} |> Map.put(:shown, nil)
-      {^m, _} -> st
-      _ -> Map.put(st, :shown, {m, now})
-    end
-  end
+  defdelegate expire(st, now), to: Lepton.StatusMessage
 
   defp list(st), do: if(st.view == :mine, do: Enum.map(st.mine, fn {n, u} -> %{name: n, url: u, country: "", codec: "", bitrate: 0, tags: ""} end), else: st.found)
 

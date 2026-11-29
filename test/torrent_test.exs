@@ -198,6 +198,12 @@ defmodule Lepton.TorrentTest do
     assert CLI.key(ctx, st, ts, {:mouse, :press, :left, 5, 2, []}, size).sel == 0
     assert {:find, _} = CLI.key(ctx, st, ts, "/", size)
     assert {:pick, _} = CLI.key(ctx, %{st | input: ""}, ts, "C-t", size)
+    # a message gives way to the keys after a few seconds
+    st = CLI.key(ctx, st, ts, "o", size) |> Lepton.StatusMessage.expire(0)
+    assert List.last(CLI.screen(st, ts, size)) =~ "In /d/6"
+    assert Lepton.StatusMessage.expire(st, 3000).message == "In /d/6"
+    st = Lepton.StatusMessage.expire(st, 4000)
+    assert st.message == nil and List.last(CLI.screen(st, ts, size)) =~ "a: add"
   end
 
   test "the full-screen list on a terminal: empty, adding a torrent, its line, quitting (the download goes on)" do

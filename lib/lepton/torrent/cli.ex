@@ -4,7 +4,8 @@ defmodule Lepton.Torrent.CLI do
   progress, speeds and peers, updated each second. `a` adds one (a
   magnet link, a `.torrent` file or its address), Space stops or starts
   the one selected, `d` removes it (`D`: its files too, after asking),
-  `o` shows its folder's path, `q` quits (the downloads go on).
+  `o` shows its folder's path, `q` quits (the downloads go on). A
+  message gives way to the keys again after a few seconds.
 
   The mouse: a click selects a torrent, a double click shows its folder,
   the wheel scrolls. `/` finds one by typing parts of its name
@@ -29,6 +30,7 @@ defmodule Lepton.Torrent.CLI do
 
   defp loop(ctx, tty, st) do
     list = Torrent.list(ctx)
+    st = Lepton.StatusMessage.expire(st)
     size = TTY.size(tty)
     sel = st.sel |> min(length(list) - 1) |> max(0)
     st = %{st | sel: sel, top: ListMouse.top(sel, st.top, height(size))}
