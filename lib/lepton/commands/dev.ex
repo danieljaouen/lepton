@@ -61,11 +61,17 @@ defmodule Lepton.Commands.Dev do
 
   # -- Elixir ---------------------------------------------------------------------------------
 
+  # (anyone but root: in a VM of their own, as themselves: Lepton.UserVM)
   defcmd "iex", "interactive Elixir (loads ~/.iex.exs)", usage: "iex" do
-    Lepton.IEx.run(ctx)
+    if Lepton.UserVM.separate?(ctx), do: Lepton.UserVM.run(:iex, args, ctx), else: Lepton.IEx.run(ctx)
   end
 
   defcmd "elixir", "run Elixir code", usage: "elixir [-e CODE] [FILE.exs] [ARGS...]" do
+    if Lepton.UserVM.separate?(ctx) and args not in [[], ["-v"]], do: Lepton.UserVM.run(:elixir, args, ctx), else: elixir_here(args, ctx)
+  end
+
+  # Root's elixir: in the OS's VM, with Lepton's modules (and ctx) at hand.
+  defp elixir_here(args, ctx) do
     case args do
       ["-e", code | rest] -> eval(ctx, code, rest, "nofile")
       ["-v" | _] -> IO.puts(ctx, "Erlang/OTP #{System.otp_release()} [erts-#{:erlang.system_info(:version)}]\n\nElixir #{System.version()}"); 0

@@ -24,8 +24,9 @@ Mix runs as you, so the files it writes are yours. Lines typed in the
 terminal go to it, for Mix's questions. `C-c` stops it, as does stopping
 the service it runs in (`svc stop`).
 
-`iex -S mix` isn't available: `iex` and `elixir` evaluate code in
-Lepton's own VM.
+`iex -S mix` (and `iex -S mix phx.server`) works for users other than
+root: their `iex` is Elixir's, in a VM of its own, as they are. Root's
+`iex` is Lepton's own.
 
 ## EXAMPLES
 

@@ -26,7 +26,7 @@ defmodule Lepton.Apps.Terminal do
   def batch(argv, ctx, user, env) do
     {input, tmp} =
       if ctx.stdin != nil and not TTY.tty?(ctx.stdin) do
-        tmp = Path.join(System.tmp_dir!(), "lepton-in-#{System.unique_integer([:positive])}")
+        tmp = Path.join(System.tmp_dir!(), "lepton-in-#{System.pid()}-#{Base.url_encode64(:crypto.strong_rand_bytes(6), padding: false)}")
         File.write!(tmp, Lepton.IO.read_all(ctx.stdin))
         File.chmod(tmp, 0o644)
         {tmp, tmp}

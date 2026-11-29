@@ -87,13 +87,24 @@ at every boot.
 ## How far this goes
 
 Accounts and sudo are enforced by Lepton's own commands, not by the
-kernel. Lepton's whole userland is one Erlang VM running as root, so code
-you run with `iex` or `elixir` can still do anything. (`mix` runs as
-you, in a VM of its own.) Think of
-accounts as protection against mistakes and a clear line between your
-files and the system, not as a wall between untrusted users. Don't share
-a Lepton machine with people you don't trust, or let them log in through
-`ssh`: see [Limitations](limitations.html).
+kernel. Lepton's whole userland is one Erlang VM running as root, and
+its commands check what you may do.
+
+What runs as you, with the kernel saying what you may do, is everything
+that isn't a Lepton command: native programs (Firefox, apps and
+packages, Claude Code, `chroot`'s programs run as root by design), `mix`,
+and Elixir you run yourself: `elixir`, `iex` and `.exs` scripts start an
+Erlang VM of their own, as you, so they can't write the system's files
+or read other people's. (Root's `elixir` and `iex` run inside Lepton, to
+administer it.)
+
+Think of accounts as protection against mistakes and a clear line
+between your files and the system, not yet as a wall between untrusted
+users: a flaw in one of Lepton's commands, or in a service that talks
+to the network, runs as root. Running each login in a VM of its own, as
+its user, is planned. Don't share a Lepton machine with people you
+don't trust, or let them log in through `ssh`: see
+[Limitations](limitations.html).
 
 The files your commands create are yours, even though Lepton writes them
 as root. That covers redirects (`>`, `>>`), `touch`, `mkdir`, `cp`,

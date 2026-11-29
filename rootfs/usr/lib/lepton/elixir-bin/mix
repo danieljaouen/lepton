@@ -1,0 +1,4 @@
+#!/usr/bin/env elixir
+# Mix, as Elixir code: what `iex -S mix` (and `elixir -S mix`) load, in the
+# VM Lepton starts for you (Lepton.UserVM). At the prompt, `mix` is Lepton's.
+Mix.CLI.main()

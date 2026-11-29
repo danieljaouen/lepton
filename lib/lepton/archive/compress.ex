@@ -93,10 +93,18 @@ defmodule Lepton.Archive.Compress do
     end
   end
 
+  # A temporary file's name of its own: the OS pid and random bytes (a
+  # counter alone starts again with each VM, and met folders left by
+  # others called lepton-tar-N).
+  defp temp_name(ext) do
+    rand = :crypto.strong_rand_bytes(6) |> Base.url_encode64(padding: false)
+    Path.join(System.tmp_dir!(), "lepton-tar-#{System.pid()}-#{rand}#{ext}")
+  end
+
   defp on_file(_data, path, fun) when is_binary(path), do: fun.(path)
 
   defp on_file(data, nil, fun) do
-    tmp = Path.join(System.tmp_dir!(), "lepton-tar-#{System.unique_integer([:positive])}")
+    tmp = temp_name("")
 
     try do
       File.write!(tmp, data)
@@ -108,7 +116,7 @@ defmodule Lepton.Archive.Compress do
   end
 
   defp run(exe, args, kind) do
-    err = Path.join(System.tmp_dir!(), "lepton-tar-#{System.unique_integer([:positive])}.err")
+    err = temp_name(".err")
     sh = if File.exists?("/bin/sh"), do: "/bin/sh", else: System.find_executable("sh")
     env = if String.starts_with?(exe, prefix()), do: [{"LD_LIBRARY_PATH", Path.join(prefix(), "usr/lib")}], else: []
 

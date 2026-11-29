@@ -144,6 +144,11 @@ mix test                       # host-side test run
   `root: true` commands, file-write checks and `sudo` (password, 5-minute
   timestamp per terminal) apply to it. This is enforced by Lepton's
   commands, not the kernel: the userland is one Erlang VM running as root.
+  What runs as the user, kernel-enforced, is everything else: native
+  programs (`Lepton.RunAs`), `mix` (`Lepton.MixVM`) and, for anyone but
+  root, `elixir`, `iex` and `.exs` scripts, in an Erlang VM of their own
+  (`Lepton.UserVM`). The plan for running each login in a VM of its own
+  is `design/privilege-separation.md`.
 - **Processes** (`Lepton.Proc`): every program is a BEAM process with a
   Unix-style PID, parent, tty and state. `C-c` kills the foreground job,
   `C-z` suspends it (`:erlang.suspend_process`), and `fg`/`bg`/`jobs` work.
@@ -234,9 +239,9 @@ virtual machine of its own. With nested virtualization (`mix lepton.qemu
 --nested` on an M3 or later Mac) the guest has KVM and the suite takes
 about as long as on the Mac; see docs/virtual-machines.md.
 
-Current results: 551 tests, 0 failures inside the VM (run from the live
+Current results: 553 tests, 0 failures inside the VM (run from the live
 ISO; the 21 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 538 passing plus 32 excluded (native/network) on the host.
+host-only), and 539 passing plus 33 excluded (native/network) on the host.
 
 ## Version updates
 

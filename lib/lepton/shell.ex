@@ -277,6 +277,10 @@ defmodule Lepton.Shell do
     src = File.read!(path)
 
     cond do
+      # (anyone but root: in a VM of their own, as themselves: Lepton.UserVM)
+      (String.ends_with?(path, ".exs") or String.starts_with?(src, "#!/usr/bin/env elixir")) and Lepton.UserVM.separate?(shell.ctx) ->
+        Lepton.UserVM.run(:elixir, [path | args], shell.ctx)
+
       String.ends_with?(path, ".exs") or String.starts_with?(src, "#!/usr/bin/env elixir") ->
         System.argv(args)
         Code.eval_string(src, [args: args, ctx: shell.ctx], file: path)

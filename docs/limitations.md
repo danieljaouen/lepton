@@ -10,15 +10,15 @@ summary: What Lepton doesn't do yet.
 > **Don't use Lepton where several people share one machine, or where
 > anyone you don't trust can log in.** Lepton's userland is one Erlang VM
 > running as root. Accounts and `sudo` are enforced by Lepton's commands,
-> not by the kernel: anyone with a shell (at the console, through `ssh`,
-> or a native program through `lepton`) can run `iex` or `elixir` and do
-> anything root can, including reading every user's files and password
-> hashes. Use separate accounts to keep your own files tidy, not to keep
-> people apart. See [Users and sudo](users.html).
+> not by the kernel: Elixir you run (`elixir`, `iex`, scripts) and native
+> programs run as you, but a flaw in one of Lepton's commands, or in a
+> service that talks to the network, runs as root. Use separate accounts
+> to keep your own files tidy, not to keep people apart. See
+> [Users and sudo](users.html).
 
 - The live ISO keeps everything in RAM. An installed system persists
-  `/root` and `/var/lib/lepton` only; changes elsewhere (for example
-  `/etc`) reset at boot.
+  `/home`, `/root`, `/var/lib/lepton`, `/var/log` and your changes to
+  `/etc`; changes elsewhere reset at boot.
 - Bluetooth needs a USB adapter (a Mac's built-in Bluetooth stays with
   macOS); no headset microphones, file transfer or phones (see
   [Bluetooth](bluetooth.html)).
@@ -34,9 +34,9 @@ summary: What Lepton doesn't do yet.
   hardware (pass a USB adapter through). WPA2 and WPA2/WPA3 networks
   work; WPA3-only and enterprise (802.1X) networks don't.
 - [Users and sudo](users.html) are enforced by Lepton's commands, not the
-  kernel: everything runs in one Erlang VM as root, so `iex` and
-  `elixir` can bypass them (see the warning above). Services all run as
-  root.
+  kernel: Lepton's commands and services run in one Erlang VM as root
+  (see the warning above). `elixir`, `iex`, `.exs` scripts, `mix` and
+  native programs run as you.
 - Services are simple ones only: no dependencies (`After=`,
   `Requires=`), timers, socket activation or resource limits.
 - git: no three-way merge (pulls fast-forward only) and no rebase.

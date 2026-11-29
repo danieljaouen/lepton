@@ -70,7 +70,7 @@ defmodule Lepton.ImageMagick do
     if installed?() or Apps.offer_install(ctx, @app, "#{tool} is ImageMagick's") == :installed do
       user = Lepton.Users.get(ctx.user || "root") || Lepton.Users.get("root")
       args = if tool == "magick", do: args, else: [tool | args]
-      err = Path.join(System.tmp_dir!(), "lepton-magick-#{System.unique_integer([:positive])}.err")
+      err = Path.join(System.tmp_dir!(), "lepton-magick-#{System.pid()}-#{Base.url_encode64(:crypto.strong_rand_bytes(6), padding: false)}.err")
       File.write!(err, "")
       if user.uid != 0, do: Lepton.Users.lchown(err, user.uid, user.gid)
 

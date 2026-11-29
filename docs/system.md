@@ -187,14 +187,19 @@ land in the Mac clipboard over a serial console or SSH too.
 
 ## Elixir and Erlang
 
-- `iex` is interactive Elixir. It loads `~/.iex.exs`, so your helpers
-  work: `sh "ls"` and `~x(ls -la)` run commands in `lsh`.
-- `elixir -e CODE`, or `elixir FILE.exs`; executable `*.exs` files on
-  the path run as Elixir scripts.
+- `iex` is interactive Elixir, and `elixir -e CODE` or `elixir
+  FILE.exs` runs Elixir code; executable `*.exs` files on the path run
+  as Elixir scripts. For you they run as on any other system: in an
+  Erlang VM of their own, as you, so they can do what you can and no
+  more (they can't write the system's files or read other people's).
+  `~/.iex.exs` is loaded, `iex -S mix` works, and the packages `lpm`
+  installed (Jason, say) are there. Run by root (`sudo iex`), they run
+  inside Lepton's own VM, where Lepton's modules can be called
+  (`Lepton.Proc.list()`) and `sh "ls"` and `~x(ls -la)` from `~/.iex.exs`
+  run commands in `lsh`.
 - `mix` runs in the project in the current directory, in an Erlang VM
   of its own (not Lepton's), as you: Hex, archives and
-  [Phoenix](phoenix.html) work as elsewhere. `iex -S mix` doesn't, as
-  `iex` is Lepton's.
+  [Phoenix](phoenix.html) work as elsewhere, and so does `iex -S mix`.
 - Commands can be added at runtime with `Lepton.Commands.register/2`, or
   by [packages](packages.html#packages-that-add-commands).
 

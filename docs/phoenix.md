@@ -84,9 +84,9 @@ the VM's ports are reached through port forwarding.
 
 ### What's different on Lepton
 
-- **`iex -S mix` isn't available.** `iex` and `elixir` run in Lepton's
-  own VM, and `mix` runs in a VM of its own. Use `mix run`, `mix test` and
-  `mix phx.server`.
+- **`iex -S mix` works as you,** not as root: `iex -S mix phx.server`
+  runs the server with IEx at hand. (Root's `iex` is Lepton's own, inside
+  the OS.)
 - **No C compiler.** Dependencies that compile C code (NIFs with a
   Makefile) can't be built. For `mix phx.gen.auth`, choose PBKDF2:
   `mix phx.gen.auth Accounts User users --hashing-lib pbkdf2`. The

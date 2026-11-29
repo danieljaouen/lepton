@@ -1,8 +1,13 @@
 ## DESCRIPTION
 
 Run Elixir code: the expression CODE given with `-e`, or the script
-FILE.exs. ARGS are available as `System.argv()`, and as the variable
-`args`. The code runs inside Lepton, with the full standard library.
+FILE.exs. ARGS are available as `System.argv()`.
+
+For users other than root, it runs as on any other system: in an Erlang
+VM of its own, started as you, so it can do what you can and nothing
+more (writing `/etc`, say, is refused). Run by root, it runs inside
+Lepton's own VM, with Lepton's modules at hand (and the variables `args`
+and `ctx`): that's administering the system.
 
 An executable `*.exs` file can also be run by name, like any command.
 
@@ -13,7 +18,8 @@ An executable `*.exs` file can also be run by name, like any command.
 
 ## EXIT STATUS
 
-0 on success, 1 if the code raised an error (which is printed).
+0 on success, 1 if the code raised an error (which is printed); as you,
+the status `System.halt/1` gives.
 
 ## EXAMPLES
 
