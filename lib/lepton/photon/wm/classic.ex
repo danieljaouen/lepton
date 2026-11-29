@@ -43,6 +43,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Media Player", :media, [command: "play", title: "Media Player"]},
     {"Radio", :radio, [command: "radio", title: "Radio"]},
     {"Torrents", :torrent, [command: "torrent", title: "Torrents"]},
+    {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
     {"Printers", :printer, [command: "printers; read -p 'Press Enter to close. ' x", title: "Printers"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]},
@@ -60,6 +61,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Media Player", :media, [command: "play", title: "Media Player"]},
     {"Radio", :radio, [command: "radio", title: "Radio"]},
     {"Torrents", :torrent, [command: "torrent", title: "Torrents"]},
+    {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]}
   ]
@@ -1061,6 +1063,22 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.fill(x + 13 * s, y + 7 * s, 1 * s, 1 * s, Render.rgb("#d02020"))
     |> Canvas.fill(x + 11 * s, y + 7 * s, 1 * s, 1 * s, Render.rgb("#20a040"))
     |> Canvas.fill(x + 12 * s, y + 8 * s, 1 * s, 1 * s, Render.rgb("#e0c020"))
+  end
+
+  # Two speech bubbles (IRC).
+  defp icon(c, x, y, :irc, size) do
+    s = div(size, 16)
+    dark = Render.rgb(@dark)
+
+    c
+    |> Canvas.fill(x, y + 1 * s, 10 * s, 7 * s, dark)
+    |> Canvas.fill(x + 1 * s, y + 2 * s, 8 * s, 5 * s, Render.rgb(@white))
+    |> Canvas.fill(x + 2 * s, y + 8 * s, 2 * s, 2 * s, dark)
+    |> Canvas.fill(x + 6 * s, y + 6 * s, 10 * s, 7 * s, dark)
+    |> Canvas.fill(x + 7 * s, y + 7 * s, 8 * s, 5 * s, Render.rgb("#2a7fd4"))
+    |> Canvas.fill(x + 12 * s, y + 13 * s, 2 * s, 2 * s, dark)
+    |> Canvas.fill(x + 9 * s, y + 9 * s, 4 * s, s, Render.rgb(@white))
+    |> Canvas.fill(x + 2 * s, y + 4 * s, 4 * s, s, Render.rgb("#555555"))
   end
 
   # An arrow down to a tray (downloads, torrents).

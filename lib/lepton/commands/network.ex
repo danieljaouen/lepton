@@ -10,6 +10,18 @@ defmodule Lepton.Commands.Network do
     ss(args, ctx)
   end
 
+  defcmd "irc", "chat on IRC, as irssi does: networks, channels and private messages in windows (TLS by default)",
+    usage: "irc [-n NICK] [--plain] [NETWORK | HOST[:PORT]]..." do
+    {opts, targets} = getopt(args, "n:")
+
+    if is_pid(ctx.tty) and Lepton.TTY.tty?(ctx.stdin) and Lepton.TTY.tty?(ctx.stdout) do
+      Lepton.IRC.UI.run(ctx, targets, nick: opts["n"], plain: opts["plain"] == true)
+    else
+      IO.err(ctx, "irc: needs a terminal (it's full-screen)")
+      1
+    end
+  end
+
   defcmd "ip", "show / manipulate network interfaces, addresses and routes", usage: "ip [addr|link|route]" do
     case args do
       [obj | _] when obj in ["r", "route"] -> routes(ctx)

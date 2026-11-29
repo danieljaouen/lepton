@@ -920,7 +920,7 @@ defmodule Lepton.PhotonTest do
              match?([%{maximized: true, x: 0, y: 0} | _], Photon.info(ph).windows)
 
     # The Start menu: Firefox first, then Terminal; Ctrl+Esc opens it too.
-    menu_top = 400 - 28 - 326 + 2
+    menu_top = 400 - 28 - 350 + 2
     click.(20, 390)
     Photon.sync(ph)
     assert pixel_at(out, 100, 400 - 28 - 20) == Render.rgb("#c0c0c0")
@@ -937,17 +937,21 @@ defmodule Lepton.PhotonTest do
     click.(20, 390)
     click.(80, menu_top + 3 + 5 * 24 + 10)
     assert_receive {:spawned, [command: "play", title: "Media Player"]}, 1000
-    # SNES, the ninth: the game chooser in a terminal window
+    # IRC, the ninth: irc in a terminal window
     click.(20, 390)
     click.(80, menu_top + 3 + 8 * 24 + 10)
-    assert_receive {:spawned, [command: "snes", title: "SNES"]}, 1000
-    # Printers, the tenth: the chooser in a terminal window
+    assert_receive {:spawned, [command: "irc", title: "IRC"]}, 1000
+    # SNES, the tenth: the game chooser in a terminal window
     click.(20, 390)
     click.(80, menu_top + 3 + 9 * 24 + 10)
-    assert_receive {:spawned, [command: "printers" <> _, title: "Printers"]}, 1000
-    # Passwords, the eleventh: the password manager's window
+    assert_receive {:spawned, [command: "snes", title: "SNES"]}, 1000
+    # Printers, the eleventh: the chooser in a terminal window
     click.(20, 390)
     click.(80, menu_top + 3 + 10 * 24 + 10)
+    assert_receive {:spawned, [command: "printers" <> _, title: "Printers"]}, 1000
+    # Passwords, the twelfth: the password manager's window
+    click.(20, 390)
+    click.(80, menu_top + 3 + 11 * 24 + 10)
     assert_receive {:spawned, [vault: true, title: "Passwords"]}, 1000
     for {k, down} <- [{29, true}, {1, true}, {1, false}, {29, false}], do: Photon.input(ph, {:key, k, down})
     Photon.sync(ph)
@@ -973,12 +977,15 @@ defmodule Lepton.PhotonTest do
     click.(500, 300)
     assert double.(60, 12 + 2 * 76 + 20)
     assert_receive {:spawned, [command: "le", title: "Text Editor"]}, 1000
-    # ... the SNES icon (the ninth: at the top of the third column, each
-    # holding four above this screen's taskbar), and Passwords below it.
+    # ... the IRC icon (the ninth: at the top of the third column, each
+    # holding four above this screen's taskbar), SNES and Passwords below it.
     assert Classic.icon_rect(8, 400) == {252, 12, 112, 56}
     assert double.(300, 12 + 20)
-    assert_receive {:spawned, [command: "snes", title: "SNES"]}, 1000
+    assert_receive {:spawned, [command: "irc", title: "IRC"]}, 1000
     assert double.(300, 12 + 76 + 20)
+    assert_receive {:spawned, [command: "snes", title: "SNES"]}, 1000
+    # (its left edge: a test window covers the rest)
+    assert double.(258, 12 + 2 * 76 + 20)
     assert_receive {:spawned, [vault: true, title: "Passwords"]}, 1000
 
     # Exit Desktop... quits.

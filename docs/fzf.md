@@ -2,7 +2,7 @@
 title: Fuzzy finding (fzf)
 order: 3
 section: shell
-summary: fzf, and its keys in the shell (C-r, C-t, M-c), the Media Player, SNES and Torrents.
+summary: fzf, and its keys in the shell (C-r, C-t, M-c), the Media Player, SNES, Torrents and IRC.
 ---
 
 # Fuzzy finding: fzf
@@ -46,7 +46,7 @@ lsh has fzf's key bindings (the ones `~/.fzf.zsh` gives zsh):
   the accent keys are on (`keyboard accents`), so press Esc, then `c`:
   Esc before a key is Alt with it, as in zsh.
 
-## In the Media Player, SNES and Torrents
+## In the Media Player, SNES, Torrents and IRC
 
 In the Media Player's and SNES's file lists, `/` opens fzf over the
 media (or the games) in every folder below. Type parts of a name, and
@@ -55,5 +55,8 @@ folder, or Tab marks several to play just those.
 
 In [Torrents](torrents.html), `/` finds a torrent by its name, and C-t
 in the prompt `a` opens picks a `.torrent` file from your home folder.
+
+In [IRC](irc.html), C-x b picks a window by its name, C-r a line you
+typed before, and C-s finds a line in the window and scrolls back to it.
 
 <!-- commands: fzf -->

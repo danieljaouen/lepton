@@ -1,0 +1,366 @@
+defmodule Lepton.IRCTest do
+  use ExUnit.Case
+  import Lepton.TestHelpers
+
+  alias Lepton.IRC.{Commands, Config, Input, Message, Session, UI}
+
+  defp eventually(fun, tries) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(100); eventually(fun, tries - 1)
+    end
+  end
+
+  test "messages: tags, prefix, params, the trailing one; lines to send" do
+    m = Message.parse("@time=2026-11-29T10:00:00.000Z;account=bob :bob!b@host PRIVMSG #elixir :hello there :)\r\n")
+    assert %Message{nick: "bob", prefix: "bob!b@host", command: "PRIVMSG", params: ["#elixir", "hello there :)"]} = m
+    assert m.tags["account"] == "bob" and Message.time(m) == ~U[2026-11-29 10:00:00.000Z]
+    assert %Message{prefix: nil, command: "PING", params: ["irc.example"]} = Message.parse("PING :irc.example")
+    assert Message.parse(":srv 353 me = #c :@op +voice plain").params == ["me", "=", "#c", "@op +voice plain"]
+    assert Message.parse(":srv 005 me  PREFIX=(ov)@+  :are supported").params == ["me", "PREFIX=(ov)@+", "are supported"]
+    assert Message.build("PRIVMSG", ["#c", "hi there"]) == "PRIVMSG #c :hi there"
+    assert Message.build("JOIN", ["#c"]) == "JOIN #c"
+    assert Message.build("PRIVMSG", ["#c", ":)"]) == "PRIVMSG #c ::)"
+    # (no smuggling a second command in)
+    assert Message.build("PRIVMSG", ["#c", "a\r\nQUIT :x"]) == "PRIVMSG #c :a  QUIT :x"
+    assert Message.ctcp("\x01ACTION waves\x01") == {"ACTION", "waves"}
+    assert Message.ctcp("plain") == nil
+    assert Message.strip("\x02bold\x02 \x0304,01red\x03 x\x0f") == "bold red x"
+    assert Message.format("\x02b\x02", true) =~ "\e[1m"
+    assert Message.format("\x0304red", false) == "red"
+  end
+
+  test "settings: networks (TLS unless plain), autojoin, SASL, highlights; the defaults" do
+    c = Config.parse("""
+    # mine
+    nick dan
+    realname Dan J
+    network libera irc.libera.chat
+    network home 10.0.0.5 6667 plain
+    network lab lab.example 7000 insecure
+    autoconnect libera
+    autojoin libera #elixir
+    autojoin libera #lepton
+    sasl libera dan s3cret
+    highlight lepton beam
+    """)
+
+    assert c.nick == "dan" and c.realname == "Dan J" and c.autoconnect == ["libera"]
+    assert [%{name: "libera", port: 6697, tls: true}, %{name: "home", port: 6667, tls: false}, %{name: "lab", port: 7000, tls: true, insecure: true}] = c.networks
+    assert c.autojoin == %{"libera" => ["#elixir", "#lepton"]} and c.sasl["libera"] == {"dan", "s3cret"} and c.highlight == ["lepton", "beam"]
+    assert Enum.map(Config.parse("").networks, & &1.name) == ["libera", "oftc"]
+    assert %{host: "irc.example", port: 6697, tls: true} = Config.target(c, "irc.example")
+    assert %{host: "irc.example", port: 6667, tls: false} = Config.target(c, "irc.example:6667")
+    assert %{name: "home"} = Config.target(c, "HOME")
+    assert Config.client_opts(c, Config.network(c, "libera"))[:sasl] == {"dan", "s3cret"}
+  end
+
+  defp session do
+    c = %{Config.parse("highlight beam\nautojoin net #auto") | nick: "me", user: "me", realname: "me"}
+    st = Session.new(c, "1.0") |> Session.connecting(%{name: "net", host: "h", port: 1, tls: false, insecure: false}, self())
+    {st, effects} = ev(st, ":srv 001 me :Welcome, me")
+    assert effects == [{:send, "net", "JOIN #auto"}]
+    {st, _} = ev(st, ":srv 005 me PREFIX=(qov)~@+ CHANTYPES=# :are supported")
+    st
+  end
+
+  defp ev(st, line), do: Session.event(st, "net", Message.parse(line))
+  defp texts(w), do: w.lines |> Enum.reverse() |> Enum.map(& &1.text)
+
+  test "server messages: joining, names, modes, talk, highlights, nick changes, leaving" do
+    st = session()
+    {st, effects} = ev(st, ":me!u@h JOIN #elixir")
+    # (its window is made, and shown; its modes are asked for)
+    assert effects == [{:send, "net", "MODE #elixir"}]
+    assert Session.current(st).name == "#elixir" and st.current == 1
+    {st, _} = ev(st, ":srv 332 me #elixir :Elixir talk")
+    {st, _} = ev(st, ":srv 353 me = #elixir :~founder @op +voice me")
+    {st, _} = ev(st, ":srv 353 me = #elixir :plain")
+    {st, _} = ev(st, ":srv 366 me #elixir :End of /NAMES list.")
+    {st, _} = ev(st, ":srv 324 me #elixir +tn")
+    w = Session.current(st)
+    assert w.topic == "Elixir talk" and w.modes == "nt"
+    assert Session.sorted_names(w, Session.net(st, "net")) == ["~founder", "@op", "+voice", "me", "plain"]
+    assert List.last(texts(w)) =~ "Total of 5 nicks [2 ops, 1 voices, 2 normal]"
+
+    # talk: a highlight (the nick, or a highlight word) notifies
+    {st, []} = ev(st, ":op!o@h PRIVMSG #elixir :hello all")
+    {st, [{:notify, "op in #elixir", "hey me, look"}]} = ev(st, ":op!o@h PRIVMSG #elixir :hey me, look")
+    {st, [{:notify, _, _}]} = ev(st, ":plain!p@h PRIVMSG #elixir :the BEAM is nice")
+    {st, []} = ev(st, ":plain!p@h PRIVMSG #elixir :meme")
+    [last, beam, hey, hello | _] = Session.current(st).lines
+    assert {hello.hl, hey.hl, beam.hl, last.hl} == {false, true, true, false} and hello.prefix == "@" and hello.kind == :msg
+    {st, _} = ev(st, ":plain!p@h PRIVMSG #elixir :\x01ACTION waves\x01")
+    assert hd(Session.current(st).lines).kind == :action
+
+    # +o and -v change the nick list's prefixes
+    {st, _} = ev(st, ":op!o@h MODE #elixir +o-v plain voice")
+    assert Session.sorted_names(Session.current(st), Session.net(st, "net")) |> Enum.take(3) == ["~founder", "@op", "@plain"]
+
+    # a private message: its own window, with activity 3, and a notice on the desktop
+    {st, [{:notify, "friend", "psst"}]} = ev(st, ":friend!f@h PRIVMSG me :psst")
+    q = Session.find(st, "net", "friend")
+    assert Enum.at(st.windows, q).kind == :query and Enum.at(st.windows, q).activity == 3
+    assert Session.next_active(st) == q
+    # nick changes follow into the query; quits show where they were
+    {st, _} = ev(st, ":friend!f@h NICK pal")
+    assert Enum.at(st.windows, q).name == "pal"
+    {st, _} = ev(st, ":plain!p@h QUIT :bye")
+    refute Map.has_key?(Session.current(st).names, "plain")
+    assert hd(Session.current(st).lines).text =~ "plain [p@h] has quit [bye]"
+    # CTCP VERSION: answered
+    {_, [{:send, "net", reply}]} = ev(st, ":op!o@h PRIVMSG me :\x01VERSION\x01")
+    assert reply =~ "NOTICE op :\x01VERSION Lepton IRC 1.0"
+    # leaving: the window goes
+    {st, _} = ev(st, ":me!u@h PART #elixir :done")
+    assert Session.find(st, "net", "#elixir") == nil and hd(Enum.at(st.windows, 0).lines).text =~ "You left #elixir [done]"
+    # the connection lost: said everywhere, channels marked to rejoin
+    st = Session.closed(st, "net", "timeout")
+    assert hd(Enum.at(st.windows, 0).lines).text =~ "Disconnected from net: timeout"
+  end
+
+  test "windows: switching sees the activity and leaves a trackbar; /go; closing renumbers" do
+    st = session()
+    {st, _} = ev(st, ":me!u@h JOIN #a")
+    {st, _} = ev(st, ":me!u@h JOIN #b")
+    assert st.current == 2
+    {st, _} = ev(st, ":x!x@h PRIVMSG #a :one")
+    assert Enum.at(st.windows, 1).activity == 2
+    st = Session.switch(st, 1)
+    assert Enum.at(st.windows, 1).activity == 0 and st.last == 2 and Enum.at(st.windows, 2).mark == Enum.at(st.windows, 2).count
+    assert Session.go(st, "b") == 2 and Session.go(st, "stat") == 0 and Session.go(st, "zz") == nil
+    st = Session.close(st, 1)
+    assert Enum.map(st.windows, & &1.name) == ["(status)", "#b"] and st.current == 1
+  end
+
+  test "commands: text to the window, /join, /me, /msg, /query, /close, long text in pieces" do
+    st = session()
+    assert {_, [{:message, m}]} = Commands.run(st, "hello")
+    assert m =~ "status window"
+    assert {_, [{:send, "net", "JOIN #lepton"}]} = Commands.run(st, "/join lepton")
+    assert {_, [{:send, "net", "JOIN #k secret"}]} = Commands.run(st, "/j #k secret")
+    {st, _} = ev(st, ":me!u@h JOIN #lepton")
+    {st, [{:send, "net", "PRIVMSG #lepton :hi all"}]} = Commands.run(st, "hi all")
+    assert %{own: true, nick: "me", text: "hi all"} = hd(Session.current(st).lines)
+    assert {_, [{:send, "net", "PRIVMSG #lepton /slash"}]} = Commands.run(st, "//slash")
+    assert {_, [{:send, "net", "PRIVMSG #lepton :\x01ACTION waves\x01"}]} = Commands.run(st, "/me waves")
+    assert {_, [{:send, "net", "PRIVMSG bob :yo there"}]} = Commands.run(st, "/msg bob yo there")
+    assert {_, [{:send, "net", "TOPIC #lepton :New topic"}]} = Commands.run(st, "/topic New topic")
+    assert {_, [{:send, "net", "MODE #lepton +oo a b"}]} = Commands.run(st, "/op a b")
+    assert {_, [{:send, "net", "PART #lepton Leaving"}]} = Commands.run(st, "/part")
+    {st2, []} = Commands.run(st, "/query bob")
+    assert Session.current(st2).name == "bob" and Session.current(st2).kind == :query
+    {st3, [{:send, "net", "PART #lepton Leaving"}]} = Commands.run(st, "/close")
+    assert Session.find(st3, "net", "#lepton") == nil
+    {_, sends} = Commands.run(st, String.duplicate("word ", 200))
+    assert length(sends) == 3 and Enum.all?(sends, fn {:send, _, l} -> byte_size(l) < 512 end)
+    assert {_, [:quit | _]} = Commands.run(st, "/quit") |> then(fn {s, [{:quit, m}]} -> {s, [:quit, m]} end)
+    assert {_, [{:message, "Unknown command /frob" <> _}]} = Commands.run(st, "/frob")
+    assert {_, [{:connect, %{host: "irc.example", port: 6697, tls: true}}]} = Commands.run(st, "/connect irc.example")
+    assert {_, [{:connect, %{port: 6667, tls: false}}]} = Commands.run(st, "/connect irc.example -plain")
+    {st4, _} = Commands.run(st, "/help")
+    assert Enum.any?(Session.current(st4).lines, &(&1.text =~ "/join"))
+  end
+
+  test "commands that change the settings: /network and /channel edit the file" do
+    home = tmp_dir("irchome")
+    ctx = %Lepton.Ctx{env: %{"HOME" => home}, user: nil}
+    st = session()
+    {_, [{:config, f1}, _]} = Commands.run(st, "/network add lab lab.example 7000")
+    Config.edit(ctx, f1)
+    {_, [{:config, f2}, _]} = Commands.run(st, "/channel add #elixir lab")
+    Config.edit(ctx, f2)
+    c = Config.load(ctx)
+    assert [%{name: "lab", port: 7000}] = c.networks
+    assert c.autojoin == %{"lab" => ["#elixir"]}
+    {_, [{:config, f3}, _]} = Commands.run(st, "/network remove lab")
+    Config.edit(ctx, f3)
+    assert Config.load(ctx).autojoin == %{}
+  end
+
+  test "the input line: the shell's keys, history, Tab completion" do
+    s = Enum.reduce(String.graphemes("hello world"), %Input{}, fn k, s -> elem(Input.key(s, k), 1) end)
+    {:edit, s} = Input.key(s, "C-w")
+    assert s.buf == "hello " and s.kill == "world"
+    {:edit, s} = Input.key(s, "C-a")
+    {:edit, s} = Input.key(s, "C-y")
+    assert s.buf == "worldhello " and s.pos == 5
+    {:edit, s} = Input.key(s, "C-k")
+    assert s.buf == "world"
+    {:edit, s} = Input.key(s, "M-b")
+    assert s.pos == 0
+    {line, s} = Input.take(s)
+    assert line == "world" and s.buf == "" and s.hist == ["world"]
+    {:edit, s} = Input.key(s, "C-p")
+    assert s.buf == "world"
+    {:edit, s} = Input.key(s, "C-n")
+    assert s.buf == ""
+    # Tab: a nick at the start gets ": "; again, the next match
+    s = Input.set(s, "jo")
+    {:edit, s} = Input.key(s, "TAB", fn -> ["joe", "john", "amy"] end)
+    assert s.buf == "joe: "
+    {:edit, s} = Input.key(s, "TAB", fn -> ["joe", "john", "amy"] end)
+    assert s.buf == "john: "
+    s = Input.set(s, "hi am")
+    {:edit, s} = Input.key(s, "TAB", fn -> ["joe", "amy"] end)
+    assert s.buf == "hi amy "
+    assert Input.key(s, "<f5>") == :unbound
+  end
+
+  test "wrapping: escapes take no room, the rest of a line is indented" do
+    assert UI.wrap("abcdefghijklmno", 10, 2) == ["abcdefghij", "  klmno"]
+    # (at a space, when there's one)
+    assert UI.wrap("12:00 <bob> one two three four", 20, 12) == ["12:00 <bob> one two", "            three", "            four"]
+    [a, b] = UI.wrap("\e[1mabcdefghij\e[0mxyz", 10, 0)
+    assert Lepton.Style.strip(a) == "abcdefghij" and Lepton.Style.strip(b) == "xyz"
+    # (a style still on carries over to the next row)
+    assert [_, "\e[1mk"] = UI.wrap("\e[1mabcdefghijk", 10, 0)
+  end
+
+  # A server on this machine, enough of one: registration, JOIN, what's said.
+  defp fake_server(test) do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, packet: :line, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(l)
+
+    spawn_link(fn ->
+      {:ok, s} = :gen_tcp.accept(l)
+      serve(s, test, nil)
+    end)
+
+    port
+  end
+
+  defp serve(s, test, nick) do
+    case :gen_tcp.recv(s, 0, 10_000) do
+      {:ok, line} ->
+        m = Message.parse(line)
+        send(test, {:server_got, String.trim(line)})
+        put = fn l -> :gen_tcp.send(s, l <> "\r\n") end
+
+        nick =
+          case m do
+            %{command: "CAP", params: ["LS" | _]} -> put.(":srv CAP * LS :multi-prefix"); nick
+            %{command: "CAP", params: ["REQ", caps]} -> put.(":srv CAP * ACK :" <> caps); nick
+            # the first nick is taken: the client tries another
+            %{command: "NICK", params: [n]} when nick == nil -> put.(":srv 433 * #{n} :Nickname is already in use"); :taken
+            %{command: "NICK", params: [n]} -> put.(":srv 001 #{n} :Welcome to the test network #{n}"); put.(":srv 005 #{n} PREFIX=(ov)@+ :are supported"); n
+            %{command: "JOIN", params: [c | _]} ->
+              put.(":#{nick}!u@h JOIN #{c}")
+              put.(":srv 332 #{nick} #{c} :A test channel")
+              put.(":srv 353 #{nick} = #{c} :@alice #{nick}")
+              put.(":srv 366 #{nick} #{c} :End")
+              put.(":alice!a@h PRIVMSG #{c} :welcome #{nick}!")
+              nick
+
+            %{command: "PING", params: [t]} -> put.(":srv PONG srv :" <> t); nick
+            _ -> nick
+          end
+
+        serve(s, test, nick)
+
+      _ ->
+        :ok
+    end
+  end
+
+  test "irc on a terminal: connects, joins, shows what's said, sends what you type, quits" do
+    port = fake_server(self())
+    home = tmp_dir("ircui")
+    {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+    ctx = %Lepton.Ctx{cwd: home, env: %{"HOME" => home, "TERM" => "xterm", "NO_COLOR" => "1"}, user: nil, tty: tty, stdin: tty, stdout: tty, stderr: tty}
+    task = Task.async(fn -> UI.run(ctx, ["127.0.0.1:#{port}"], nick: "tester", plain: true) end)
+
+    shown = fn ->
+      {_, agent} = :sys.get_state(tty).backend
+      Lepton.Screen.new(24, 80) |> Lepton.Screen.feed(Lepton.TTY.Capture.output(agent)) |> Lepton.Screen.text()
+    end
+
+    type = fn text -> for k <- String.graphemes(text), do: Lepton.TTY.input(tty, k) end
+
+    assert_receive {:server_got, "NICK tester"}, 5000
+    assert_receive {:server_got, "NICK tester_"}, 5000
+    assert eventually(fn -> shown.() =~ "Welcome to the test network tester_" end, 50)
+    type.("/join lepton")
+    Lepton.TTY.input(tty, "\r")
+    assert_receive {:server_got, "JOIN #lepton"}, 5000
+    eventually(fn -> shown.() =~ "<@alice> welcome tester_!" end, 50) || IO.puts(shown.())
+    assert shown.() =~ "<@alice> welcome tester_!"
+    screen = shown.()
+    assert screen =~ "A test channel" and screen =~ "[2:#lepton]" and screen =~ "[#lepton]"
+    type.("hello there")
+    Lepton.TTY.input(tty, "\r")
+    assert_receive {:server_got, "PRIVMSG #lepton :hello there"}, 5000
+    assert eventually(fn -> shown.() =~ "<tester_> hello there" end, 50)
+    # M-1: the status window
+    Lepton.TTY.input(tty, "\e1")
+    assert eventually(fn -> shown.() =~ "[1:(status)]" end, 50)
+    type.("/quit see you")
+    Lepton.TTY.input(tty, "\r")
+    assert_receive {:server_got, "QUIT :see you"}, 5000
+    assert Task.await(task, 5000) == 0
+  end
+end
+
+defmodule Lepton.IRCTLSTest do
+  use ExUnit.Case
+
+  alias Lepton.Certs
+  alias Lepton.IRC.Client
+
+  # A TLS server with a certificate for "localhost": from an authority, or self-signed.
+  defp tls_server(issuer) do
+    key = Certs.generate_key()
+    der = Certs.certificate(key, "localhost", ["localhost"], issuer)
+    opts = [:binary, packet: :line, active: false, reuseaddr: true, cert: der, key: {:ECPrivateKey, :public_key.der_encode(:ECPrivateKey, key)}]
+    {:ok, l} = :ssl.listen(0, opts)
+    {:ok, {_, port}} = :ssl.sockname(l)
+    test = self()
+
+    spawn_link(fn ->
+      {:ok, s} = :ssl.transport_accept(l)
+
+      case :ssl.handshake(s, 5000) do
+        {:ok, s} ->
+          for _ <- 1..3 do
+            case :ssl.recv(s, 0, 5000) do
+              {:ok, line} -> if String.starts_with?(line, "USER"), do: :ssl.send(s, ":srv 001 tls :Welcome over TLS\r\n")
+              _ -> :ok
+            end
+          end
+
+          Process.sleep(500)
+
+        _ ->
+          send(test, :handshake_failed)
+      end
+    end)
+
+    port
+  end
+
+  test "TLS: the certificate is checked (an authority trusted; a self-signed one isn't, unless insecure)" do
+    ca_key = Certs.generate_key()
+    ca = {Certs.certificate(ca_key, "Test CA", [], nil, ca: true), ca_key}
+    port = tls_server(ca)
+    {:ok, c} = Client.start(self(), host: "localhost", port: port, tls: true, nick: "tls", cacerts: [elem(ca, 0)])
+    assert_receive {:irc, ^c, {:registered, "tls"}}, 10_000
+    assert_receive {:irc, ^c, {:message, %{command: "001", params: ["tls", "Welcome over TLS"]}}}, 5000
+
+    port = tls_server(nil)
+    {:ok, c} = Client.start(self(), host: "localhost", port: port, tls: true, nick: "tls")
+    assert_receive {:irc, ^c, {:closed, why}}, 10_000
+    assert why =~ "TLS: the server's certificate"
+
+    port = tls_server(nil)
+    {:ok, c} = Client.start(self(), host: "localhost", port: port, tls: true, insecure: true, nick: "tls")
+    assert_receive {:irc, ^c, {:registered, "tls"}}, 10_000
+  end
+
+  @tag :network
+  test "TLS to a real network: Libera.Chat" do
+    {:ok, c} = Client.start(self(), host: "irc.libera.chat", port: 6697, tls: true, nick: "lepton#{:rand.uniform(99999)}")
+    assert_receive {:irc, ^c, {:registered, _}}, 30_000
+    Client.quit(c, "test")
+  end
+end
