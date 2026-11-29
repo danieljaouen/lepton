@@ -218,7 +218,11 @@ defmodule Lepton.Apps do
       :missing
     end
   end
-  def get(name), do: Map.get(@apps, name)
+  # (Lepton's own apps, then a package installed as one: Lepton.Apps.Packages)
+  def get(name), do: Map.get(@apps, name) || Lepton.Apps.Packages.definition(name)
+
+  @doc "One of Lepton's own apps (Firefox, PostgreSQL, ...), not a package installed as one."
+  def get_builtin(name), do: Map.get(@apps, name)
 
   def root, do: Path.join(Lepton.Persist.state_dir(), "apps")
   def dir(name), do: Path.join(root(), name)
@@ -245,6 +249,7 @@ defmodule Lepton.Apps do
       File.rm_rf(dir(name))
       File.rm_rf(staged_dir(name))
       File.rm(checked_file(name))
+      Lepton.Apps.Packages.forget(name)
       :ok
     else
       {:error, "#{name} is not installed"}
@@ -298,7 +303,7 @@ defmodule Lepton.Apps do
   def stage(name, say \\ fn _ -> :ok end, opts \\ []) do
     with %{} = app <- get(name) || {:error, "no app called #{name} (apps: #{Enum.join(names(), ", ")})"},
          _ = say.("Reading the Alpine #{Alpine.branch()} package index..."),
-         {:ok, index} <- if(opts[:index], do: {:ok, opts[:index]}, else: Alpine.index()),
+         {:ok, index} <- if(opts[:index], do: {:ok, opts[:index]}, else: Alpine.index(Alpine.branch(), cache: Path.join(root(), ".index"))),
          {:ok, index} <- if(opts[:index], do: {:ok, index}, else: Alpine.pin(index, Map.get(app, :pins, %{}))),
          {:ok, pkgs} <- Alpine.resolve(index, app.packages, app.exclude) do
       File.mkdir_p!(root())

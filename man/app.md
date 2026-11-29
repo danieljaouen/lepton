@@ -3,15 +3,26 @@
 Install, update and remove native Linux apps, built from Alpine Linux's
 packages: `firefox`, `typst`, `ffmpeg` (for `play` and `radio`), `snes` (for `snes`),
 `imagemagick` (for `magick`), `compressors` (xz and zstd, for `tar`),
-`bluetooth`, `postgresql`, `qemu` and others (`app` lists them). Apps live on the data partition of
-an installed system. Listing is for everyone; the other commands take
-`sudo`.
+`bluetooth`, `postgresql`, `qemu` and others (`app` lists them); and
+any of Alpine's packages (about 28,000), found with `app search`, whose
+commands then work at the prompt. Apps live on the data partition of
+an installed system. Listing, searching and `info` are for everyone;
+installing, updating and removing take `sudo`.
 
 ## COMMANDS
 
 - `app`, `app list`: the apps, with whether and which version is
   installed.
-- `install NAME`: download and install an app.
+- `search [-a] [-n N] WORDS`: Alpine's packages whose name or
+  description has every word, the closest first (25; `-n N` more);
+  documentation, headers and other subpackages only with `-a`.
+- `info NAME`: a package's description, home page, license, commands,
+  and what it needs (how many packages, how big).
+- `install NAME`: download and install an app: one of Lepton's, or any
+  Alpine package and what it depends on. A package's commands become
+  Lepton commands (not over Lepton's own of the same name).
+- `run NAME COMMAND [ARGS]`: run a package's command, also one named
+  like a Lepton command.
 - `update [NAME]`: update an app (all installed apps with no NAME) to
   the latest packages.
 - `update-all`: update every installed app, one after another, then say
@@ -20,11 +31,20 @@ an installed system. Listing is for everyone; the other commands take
 - `reinstall NAME`: download and set up all of an app's packages again,
   for an app that is broken or won't start. Close the app first. Your
   settings (Firefox's profile, in your home) are kept.
-- `remove NAME`: remove an app.
+- `remove NAME`: remove an app (a package, its commands too).
+
+A package's programs run as you, with its libraries: on a terminal
+under util-linux's `script` (full-screen programs work), in a pipe as a
+plain process. Its install scripts don't run (users it would create,
+files in `/etc`, services): command-line programs mostly just work, a
+daemon has to be started by hand. The package index is kept for a day.
 
 ## EXAMPLES
 
     app
+    app search json processor
+    app info htop
+    sudo app install htop
     sudo app install firefox
     sudo app update
     sudo app update-all

@@ -194,6 +194,11 @@ defmodule Lepton.Commands do
       cache ->
         Map.fetch(cache, name)
     end
+    # (else a command of an Alpine package installed as an app)
+    |> then(fn
+      :error -> Lepton.Apps.Packages.command(name)
+      found -> found
+    end)
   end
 
   def register(name, fun, summary \\ "user command") when is_function(fun, 2) do

@@ -27,8 +27,8 @@ defmodule Lepton.Commands.Desktop do
     end
   end
 
-  defcmd "app", "native Linux apps (from Alpine's packages): list, install, update, remove",
-    usage: "app [list] | install NAME | reinstall NAME | update [NAME] | update-all | remove NAME" do
+  defcmd "app", "native Linux apps (from Alpine's packages): search, install any package, list, update, remove",
+    usage: "app [list] | search WORDS | info NAME | install NAME | reinstall NAME | update [NAME] | update-all | remove NAME | run NAME COMMAND [ARGS]" do
     app(args, ctx)
   end
 
@@ -517,14 +517,124 @@ defmodule Lepton.Commands.Desktop do
       IO.puts(ctx, "#{String.pad_trailing(name, 12)} #{String.pad_trailing(app.summary, 28)} #{status}")
     end
 
+    # Alpine packages installed as apps (app install PACKAGE)
+    case Lepton.Apps.Packages.names() do
+      [] ->
+        IO.puts(ctx, "\nAny Alpine package installs as an app too: app search WORDS, then app install PACKAGE.")
+
+      names ->
+        IO.puts(ctx, "\nPackages installed as apps:")
+
+        for name <- names do
+          d = Lepton.Apps.Packages.definition(name)
+          cmds = if d.commands == [], do: "", else: " - commands: " <> Enum.join(Enum.take(d.commands, 8), " ") <> if(length(d.commands) > 8, do: " ...", else: "")
+          IO.puts(ctx, "#{String.pad_trailing(name, 12)} #{Apps.version(name)}#{cmds}")
+        end
+    end
+
     0
+  end
+
+  # app search WORDS: Alpine's packages whose name or description has them all
+  defp app(["search" | words], ctx) do
+    {o, words} = Lepton.Args.getopt(words, "an:")
+
+    if words == [] do
+      IO.err(ctx, "usage: app search [-a] [-n N] WORDS")
+      2
+    else
+      case Lepton.Apps.Packages.index() do
+        {:ok, index} ->
+          found = Lepton.Alpine.search(index, words, all: o["a"] == true)
+          limit = (o["n"] && String.to_integer(o["n"])) || 25
+
+          if found == [] do
+            IO.puts(ctx, "No package matches #{Enum.join(words, " ")}.")
+            1
+          else
+            width = found |> Enum.take(limit) |> Enum.map(&String.length(&1.name)) |> Enum.max()
+
+            for p <- Enum.take(found, limit) do
+              mark = if Apps.installed?(p.name), do: " [installed]", else: if(Apps.get_builtin(p.name), do: " [a Lepton app]", else: "")
+              IO.puts(ctx, "#{String.pad_trailing(p.name, width)}  #{String.pad_trailing(p.version, 14)} #{p.description}#{mark}")
+            end
+
+            if length(found) > limit, do: IO.puts(ctx, "... #{length(found) - limit} more (app search -n #{length(found)} #{Enum.join(words, " ")})")
+            IO.puts(ctx, "\napp info PACKAGE says more; sudo app install PACKAGE installs one.")
+            0
+          end
+
+        {:error, reason} ->
+          IO.err(ctx, "app: can't read Alpine's package index: #{inspect(reason)}")
+          1
+      end
+    end
+  end
+
+  # app info NAME: what a package is, what it needs, what it gives
+  defp app(["info", name], ctx) do
+    case Lepton.Apps.Packages.index() do
+      {:ok, index} ->
+        case index.packages[name] do
+          nil ->
+            IO.err(ctx, "app: no package called #{name} (app search #{name})")
+            1
+
+          p ->
+            {deps, total, installed} =
+              case Lepton.Alpine.resolve(index, [name], ~r/^(busybox.*|alpine-baselayout.*|apk-tools.*|openrc.*|.*-openrc)$/) do
+                {:ok, pkgs} -> {length(pkgs) - 1, Enum.sum(Enum.map(pkgs, & &1.size)), Enum.sum(Enum.map(pkgs, & &1.installed_size))}
+                _ -> {0, p.size, p.installed_size}
+              end
+
+            cmds = Lepton.Alpine.commands(p)
+            builtin = for c <- cmds, Map.has_key?(Lepton.Commands.builtins(), c), do: c
+            IO.puts(ctx, "#{p.name} #{p.version} (Alpine #{Lepton.Alpine.branch()}, #{p.repo})")
+            IO.puts(ctx, "  #{p.description}")
+            if p.url, do: IO.puts(ctx, "  #{p.url}")
+            if p.license, do: IO.puts(ctx, "  License: #{p.license}")
+            IO.puts(ctx, "  Commands: #{if cmds == [], do: "(none)", else: Enum.join(cmds, " ")}")
+            if builtin != [], do: IO.puts(ctx, "  (#{Enum.join(builtin, ", ")}: Lepton has commands of those names; app run #{name} NAME runs the package's)")
+            IO.puts(ctx, "  Needs #{deps} other packages: #{div(total, 1_000_000)} MB to download, #{div(installed, 1_000_000)} MB installed")
+
+            status =
+              cond do
+                Apps.get_builtin(name) -> "A Lepton app: app install #{name}"
+                Apps.installed?(name) -> "Installed (#{Apps.version(name)})"
+                true -> "Not installed: sudo app install #{name}"
+              end
+
+            IO.puts(ctx, "  " <> status)
+            0
+        end
+
+      {:error, reason} ->
+        IO.err(ctx, "app: can't read Alpine's package index: #{inspect(reason)}")
+        1
+    end
+  end
+
+  # app run PACKAGE COMMAND [ARGS]: a package's command, also one named like a Lepton command
+  defp app(["run", name, cmd | args], ctx) do
+    cond do
+      not Apps.installed?(name) ->
+        IO.err(ctx, "app: #{name} isn't installed")
+        1
+
+      Lepton.Apps.Packages.program(name, cmd) == nil ->
+        IO.err(ctx, "app: #{name} has no command #{cmd}")
+        127
+
+      true ->
+        Lepton.Apps.Packages.run(name, cmd, args, ctx)
+    end
   end
 
   defp app([cmd | _], ctx) when cmd in ~w(install reinstall update update-all remove) and ctx.user != "root", do: Users.denied(ctx, "app #{cmd}")
 
   # Every installed app, one after another, and what became of each.
   defp app(["update-all"], ctx) do
-    case Apps.names() |> Enum.filter(&Apps.installed?/1) do
+    case (Apps.names() ++ Lepton.Apps.Packages.names()) |> Enum.filter(&Apps.installed?/1) do
       [] ->
         IO.puts(ctx, "No apps installed (app shows those there are).")
         0
@@ -550,7 +660,7 @@ defmodule Lepton.Commands.Desktop do
   end
 
   defp app(["update"], ctx) do
-    Apps.names() |> Enum.filter(&Apps.installed?/1) |> Enum.map(&app(["update", &1], ctx)) |> Enum.max(fn -> 0 end)
+    (Apps.names() ++ Lepton.Apps.Packages.names()) |> Enum.filter(&Apps.installed?/1) |> Enum.map(&app(["update", &1], ctx)) |> Enum.max(fn -> 0 end)
   end
 
   defp app(["update", name], ctx) do
@@ -597,9 +707,24 @@ defmodule Lepton.Commands.Desktop do
       IO.puts(ctx, "#{name} is already installed.")
       0
     else
-      case Apps.install(name, &IO.puts(ctx, &1)) do
+      # (one of Lepton's own apps, else any Alpine package)
+      result = if Apps.get_builtin(name), do: Apps.install(name, &IO.puts(ctx, &1)), else: Lepton.Apps.Packages.install(name, &IO.puts(ctx, &1))
+
+      case result do
         :ok ->
           IO.puts(ctx, "Installed #{name}.")
+
+          case Lepton.Apps.Packages.definition(name) do
+            %{commands: [_ | _] = cmds} ->
+              usable = Enum.reject(cmds, &Map.has_key?(Lepton.Commands.builtins(), &1))
+              taken = cmds -- usable
+              if usable != [], do: IO.puts(ctx, "Commands: " <> Enum.join(usable, " "))
+              if taken != [], do: IO.puts(ctx, "(#{Enum.join(taken, ", ")}: Lepton's own commands keep those names; app run #{name} COMMAND runs the package's)")
+
+            _ ->
+              :ok
+          end
+
           0
 
         {:error, reason} ->

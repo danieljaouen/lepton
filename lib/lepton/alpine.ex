@@ -26,7 +26,7 @@ defmodule Lepton.Alpine do
 
   defmodule Pkg do
     @moduledoc false
-    defstruct [:name, :version, :repo, :branch, :size, :installed_size, deps: [], provides: []]
+    defstruct [:name, :version, :repo, :branch, :size, :installed_size, :description, :url, :license, :origin, deps: [], provides: []]
   end
 
   def branch, do: @branch
@@ -35,9 +35,9 @@ defmodule Lepton.Alpine do
   Download and parse the package index of `branch`:
   `%{packages: %{name => Pkg}, provides: %{token => name}}`.
   """
-  def index(branch \\ @branch) do
+  def index(branch \\ @branch, opts \\ []) do
     Enum.reduce_while(@repos, {:ok, %{packages: %{}, provides: %{}}}, fn repo, {:ok, acc} ->
-      with {:ok, tgz} <- get("#{@mirror}/#{branch}/#{repo}/#{@arch}/APKINDEX.tar.gz"),
+      with {:ok, tgz} <- fetch_index(branch, repo, opts[:cache]),
            {:ok, text} <- tar_member(:zlib.gunzip(tgz), "APKINDEX") do
         {:cont, {:ok, merge(acc, parse_index(text, repo, branch))}}
       else
@@ -45,6 +45,75 @@ defmodule Lepton.Alpine do
       end
     end)
   end
+
+  @index_max_age 24 * 60 * 60
+
+  # With a cache folder: a copy younger than a day is used as it is (an
+  # older one when the mirror can't be reached), else it's fetched again.
+  defp fetch_index(branch, repo, nil), do: get("#{@mirror}/#{branch}/#{repo}/#{@arch}/APKINDEX.tar.gz")
+
+  defp fetch_index(branch, repo, cache) do
+    file = Path.join(cache, "APKINDEX-#{branch}-#{repo}.tar.gz")
+
+    fresh? =
+      case File.stat(file, time: :posix) do
+        {:ok, %{mtime: t}} -> System.os_time(:second) - t < @index_max_age
+        _ -> false
+      end
+
+    if fresh? do
+      File.read(file)
+    else
+      case fetch_index(branch, repo, nil) do
+        {:ok, tgz} ->
+          File.mkdir_p(cache)
+          File.write(file, tgz)
+          {:ok, tgz}
+
+        error ->
+          if File.exists?(file), do: File.read(file), else: error
+      end
+    end
+  end
+
+  @doc """
+  Search the index for packages whose name or description has every one
+  of `words` (any case): the best first (the name itself, then names
+  starting with a word, then names holding one, then descriptions).
+  Subpackages (`-doc`, `-dev`, `-lang`, `-openrc`, completions, ...) are
+  left out unless `all: true`.
+  """
+  def search(index, words, opts \\ []) do
+    words = Enum.map(words, &String.downcase/1)
+
+    index.packages
+    |> Map.values()
+    |> Enum.filter(fn p ->
+      text = String.downcase(p.name <> " " <> (p.description || ""))
+      Enum.all?(words, &String.contains?(text, &1)) and (opts[:all] || not subpackage?(p.name))
+    end)
+    |> Enum.sort_by(fn p ->
+      name = String.downcase(p.name)
+
+      rank =
+        cond do
+          name in words -> 0
+          Enum.any?(words, &String.starts_with?(name, &1)) -> 1
+          Enum.any?(words, &String.contains?(name, &1)) -> 2
+          true -> 3
+        end
+
+      {rank, String.length(name), name}
+    end)
+  end
+
+  @subpackages ~w(-doc -dev -dbg -lang -openrc -static -pyc -libs-static -bash-completion -zsh-completion -fish-completion -tests -examples -vim -emacs -nftables)
+
+  @doc "Is `name` a subpackage most people don't install on its own (docs, headers, completions)?"
+  def subpackage?(name), do: Enum.any?(@subpackages, &String.ends_with?(name, &1))
+
+  @doc "The commands a package puts on PATH (its index entry's `cmd:` provides)."
+  def commands(%Pkg{provides: provides}), do: for("cmd:" <> c <- provides, do: c) |> Enum.uniq() |> Enum.sort()
 
   defp merge(acc, pkgs) do
     Enum.reduce(pkgs, acc, fn pkg, acc ->
@@ -85,6 +154,10 @@ defmodule Lepton.Alpine do
         branch: branch,
         size: String.to_integer(fields["S"] || "0"),
         installed_size: String.to_integer(fields["I"] || "0"),
+        description: fields["T"],
+        url: fields["U"],
+        license: fields["L"],
+        origin: fields["o"],
         deps: String.split(fields["D"] || ""),
         provides: (fields["p"] || "") |> String.split() |> Enum.map(&(&1 |> String.split("=") |> hd()))
       }

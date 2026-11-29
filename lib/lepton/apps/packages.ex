@@ -1,0 +1,174 @@
+defmodule Lepton.Apps.Packages do
+  @moduledoc """
+  Any Alpine package as an app: `app search`, `app info`, `app install
+  PACKAGE` for the ~28,000 packages of Alpine's `main` and `community`,
+  beside the apps Lepton defines itself (Firefox, PostgreSQL, ...).
+
+  A package installed this way is an app like the others
+  (`Lepton.Apps`): it and what it depends on, unpacked in
+  `/var/lib/lepton/apps/NAME`, updated with `app update`, removed with
+  `app remove`. Its definition is made from the package index and kept
+  in `/var/lib/lepton/apps/.packages/NAME` (outside the app's folder,
+  which an update replaces): the package, util-linux's `script` (for a
+  terminal), and the commands it provides (the index's `cmd:` entries).
+
+  **Its commands** are Lepton commands from then on: typed at the
+  prompt, they run the program (`Lepton.Apps.Terminal`: under `script`
+  on a terminal, a plain process in a pipe), as the user, with the app's
+  libraries. One with the name of a Lepton command doesn't replace it
+  (`app run PACKAGE COMMAND` runs it anyway).
+
+  What doesn't come along: what the package's install scripts would do
+  (users and groups it makes, files it writes in `/etc`), and services
+  (OpenRC): a daemon has to be started by hand. Lepton's own apps
+  (Firefox, PostgreSQL) have definitions that do those things.
+  """
+
+  alias Lepton.{Alpine, Apps}
+
+  # Not into: busybox (Lepton has its own), the base layout and apk, OpenRC.
+  @exclude ~r/^(busybox.*|alpine-baselayout.*|alpine-keys|alpine-release|apk-tools.*|openrc.*|.*-openrc|ifupdown-ng.*|mdev-conf)$/
+
+  defp defs_dir, do: Path.join(Apps.root(), ".packages")
+  defp def_file(name), do: Path.join(defs_dir(), name)
+
+  @doc "The package index, cached for a day in the apps' folder."
+  def index, do: Alpine.index(Alpine.branch(), cache: Path.join(Apps.root(), ".index"))
+
+  @doc "Is `name` a package installed as an app (not one of Lepton's own apps)?"
+  def generic?(name), do: Apps.get_builtin(name) == nil and File.exists?(def_file(name))
+
+  @doc "The app definition of an installed package, or nil."
+  def definition(name) do
+    with {:ok, bin} <- File.read(def_file(name)),
+         %{} = d <- safe_term(bin) do
+      %{
+        title: name,
+        summary: d.description || name,
+        packages: [name, "util-linux-misc"],
+        exclude: @exclude,
+        main: name,
+        exe: nil,
+        gtk: false,
+        generic: true,
+        commands: d.commands
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  defp safe_term(bin) do
+    :erlang.binary_to_term(bin, [:safe])
+  rescue
+    _ -> nil
+  end
+
+  @doc "The packages installed this way."
+  def names do
+    case File.ls(defs_dir()) do
+      {:ok, names} -> names |> Enum.filter(&Apps.installed?/1) |> Enum.sort()
+      _ -> []
+    end
+  end
+
+  @doc """
+  Install package `name` (and what it needs) as an app. `say` reports
+  progress. `:ok` or `{:error, message}`; `index:` supplies the index
+  (tests).
+  """
+  def install(name, say \\ fn _ -> :ok end, opts \\ []) do
+    # (Apps.install says it reads the index; this one comes from the cache)
+    with {:ok, index} <- if(opts[:index], do: {:ok, opts[:index]}, else: index()),
+         %Alpine.Pkg{} = pkg <- index.packages[name] || {:error, not_found(index, name)} do
+      File.mkdir_p!(defs_dir())
+      File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: Alpine.commands(pkg), url: pkg.url}))
+      forget_commands()
+
+      case Apps.install(name, say) do
+        :ok ->
+          forget_commands()
+          :ok
+
+        error ->
+          File.rm(def_file(name))
+          forget_commands()
+          error
+      end
+    end
+  end
+
+  defp not_found(index, name) do
+    case Alpine.search(index, [name]) |> Enum.take(5) do
+      [] -> "no package called #{name} (app search WORDS looks for one)"
+      close -> "no package called #{name}; did you mean: #{Enum.map_join(close, ", ", & &1.name)}? (app search #{name})"
+    end
+  end
+
+  @doc "Forget package `name`'s definition (after `app remove`)."
+  def forget(name) do
+    File.rm(def_file(name))
+    forget_commands()
+  end
+
+  # -- commands ----------------------------------------------------------------------------------------
+
+  @doc """
+  The Lepton command `cmd` would be, if an installed package provides it
+  and no Lepton command has its name: `{:ok, command}` or `:error`.
+  """
+  def command(cmd) do
+    case Map.get(commands(), cmd) do
+      nil ->
+        :error
+
+      pkg ->
+        {:ok, %{name: cmd, summary: "#{cmd}, from the #{pkg} package (app info #{pkg})", usage: nil, aliases: [], package: pkg,
+                fun: fn args, ctx -> run(pkg, cmd, args, ctx) end}}
+    end
+  end
+
+  @doc "`%{command => package}` for the installed packages (read once, until one is installed or removed)."
+  def commands do
+    case :persistent_term.get({__MODULE__, :commands}, nil) do
+      nil ->
+        map = for name <- names(), d = definition(name), cmd <- d.commands, into: %{}, do: {cmd, name}
+        :persistent_term.put({__MODULE__, :commands}, map)
+        map
+
+      map ->
+        map
+    end
+  end
+
+  defp forget_commands do
+    :persistent_term.erase({__MODULE__, :commands})
+    :persistent_term.erase({Lepton.Commands, :cache})
+  end
+
+  @bin_dirs ~w(usr/bin bin usr/sbin sbin usr/local/bin usr/libexec)
+
+  @doc "Where package `pkg`'s command `cmd` is in its folder, or nil."
+  def program(pkg, cmd) do
+    prefix = Apps.dir(pkg)
+    Enum.find_value(@bin_dirs, fn d -> (p = Path.join([prefix, d, cmd])) && File.exists?(p) && p end)
+  end
+
+  @doc "Run package `pkg`'s command `cmd` with `args` for `ctx`; the exit status."
+  def run(pkg, cmd, args, ctx) do
+    prefix = Apps.dir(pkg)
+
+    case program(pkg, cmd) do
+      nil ->
+        Lepton.IO.err(ctx, "#{cmd}: not found in the #{pkg} app (app reinstall #{pkg})")
+        127
+
+      exe ->
+        if Lepton.Sys.native?(), do: Apps.musl_path(prefix)
+        user = Lepton.Users.get(ctx.user) || Lepton.Users.get("root")
+        bins = Enum.map_join(@bin_dirs, ":", &Path.join(prefix, &1))
+        env = ctx.env |> Map.put("HOME", ctx.env["HOME"] || user.home) |> then(&Apps.env(prefix, &1)) |> Map.update("PATH", bins, &(bins <> ":" <> &1))
+        Lepton.Apps.Terminal.run(Path.join(prefix, "usr/bin/script"), [exe | args], ctx, user, env)
+    end
+  end
+end

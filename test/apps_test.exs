@@ -268,4 +268,88 @@ defmodule Lepton.AppsTest do
     assert StringIO.flush(err) =~ "no app called nothing"
     assert {"", 2} = sh("app frobnicate")
   end
+
+  describe "any Alpine package as an app" do
+    @search_index """
+    P:jq
+    V:1.8.2-r0
+    S:200000
+    I:900000
+    T:A lightweight and flexible command-line JSON processor
+    U:https://jqlang.github.io/jq/
+    L:MIT
+    D:so:libonig.so.5
+    p:cmd:jq=1.8.2-r0
+
+    P:jq-doc
+    V:1.8.2-r0
+    S:10
+    I:20
+    T:A lightweight and flexible command-line JSON processor (documentation)
+
+    P:py3-pyld
+    V:3.0.0-r0
+    S:10
+    I:20
+    T:JSON-LD processor written in Python
+
+    P:gojq
+    V:0.12-r0
+    S:10
+    I:20
+    T:Pure Go implementation of jq
+    p:cmd:gojq=0.12-r0
+    """
+
+    test "the index's descriptions, URLs, licenses; search (name first, subpackages left out); commands" do
+      [jq | _] = Alpine.parse_index(@search_index, "main")
+      assert %{description: "A lightweight and flexible command-line JSON processor", url: "https://jqlang.github.io/jq/", license: "MIT"} = jq
+      idx = %{packages: Map.new(Alpine.parse_index(@search_index, "main"), &{&1.name, &1}), provides: %{}}
+      assert Alpine.search(idx, ["jq"]) |> Enum.map(& &1.name) == ["jq", "gojq"]
+      assert Alpine.search(idx, ["JSON", "processor"]) |> Enum.map(& &1.name) == ["jq", "py3-pyld"]
+      assert Alpine.search(idx, ["json"], all: true) |> Enum.map(& &1.name) |> Enum.sort() == ["jq", "jq-doc", "py3-pyld"]
+      assert Alpine.search(idx, ["nothing-like-this"]) == []
+      assert Alpine.commands(jq) == ["jq"]
+      assert Alpine.subpackage?("htop-doc") and Alpine.subpackage?("git-bash-completion") and not Alpine.subpackage?("docker")
+    end
+
+    test "an installed package's commands are Lepton commands (not over Lepton's own); app list, app run; removed with it" do
+      state = tmp_dir("pkgstate")
+      prev = System.get_env("LEPTON_STATE_DIR")
+      System.put_env("LEPTON_STATE_DIR", state)
+      :persistent_term.erase({Lepton.Apps.Packages, :commands})
+      :persistent_term.erase({Lepton.Commands, :cache})
+
+      try do
+        # as `app install hello` leaves it (without downloading): its definition, folder and programs
+        app = Path.join(state, "apps/hello")
+        File.mkdir_p!(Path.join(app, "usr/bin"))
+        File.write!(Path.join(app, ".lepton-app"), Base.encode64(:erlang.term_to_binary(%{packages: [{"hello", "2.12-r0"}], size: 1, branch: "v3.24"})))
+        File.write!(Path.join(app, "usr/bin/hello"), "#!/bin/sh\necho \"hello, ${1:-world}\"\n")
+        File.write!(Path.join(app, "usr/bin/ls"), "#!/bin/sh\necho not-the-real-ls\n")
+        for f <- ["hello", "ls"], do: File.chmod!(Path.join(app, "usr/bin/" <> f), 0o755)
+        File.mkdir_p!(Path.join(state, "apps/.packages"))
+        File.write!(Path.join(state, "apps/.packages/hello"), :erlang.term_to_binary(%{description: "Says hello", commands: ["hello", "ls"], url: nil}))
+
+        assert Lepton.Apps.Packages.names() == ["hello"]
+        assert %{generic: true, packages: ["hello", "util-linux-misc"], summary: "Says hello"} = Apps.get("hello")
+        assert {"hello, Lepton\n", 0} = sh("hello Lepton")
+        assert {"hello, world\n", 0} = sh("echo x | hello")
+        # Lepton's ls stays ls; app run reaches the package's
+        refute elem(sh("ls /"), 0) =~ "not-the-real-ls"
+        assert {"not-the-real-ls\n", 0} = sh("app run hello ls")
+        assert {out, 0} = sh("app list")
+        assert out =~ ~r/Packages installed as apps:\nhello\s+2\.12-r0 - commands: hello ls/
+        assert {out, 0} = sh("type hello")
+        assert out =~ "hello"
+        assert :ok = Apps.remove("hello")
+        assert {_, 127} = sh("hello")
+        refute File.exists?(Path.join(state, "apps/.packages/hello"))
+      after
+        if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
+        :persistent_term.erase({Lepton.Apps.Packages, :commands})
+        :persistent_term.erase({Lepton.Commands, :cache})
+      end
+    end
+  end
 end

@@ -2,7 +2,7 @@
 title: Firefox and other apps
 order: 17
 section: desktop
-summary: Firefox, installed on demand from Alpine Linux's packages and run on the desktop.
+summary: Firefox, installed on demand from Alpine Linux's packages and run on the desktop; and any Alpine package, found with app search.
 ---
 
 # Firefox and other apps
@@ -119,6 +119,42 @@ If Firefox is broken or won't start, `sudo app reinstall firefox`, with
 Firefox closed, downloads and sets up all of its packages again. Your
 profile (bookmarks, history, logins) is in your home and stays as it
 is.
+
+## Any Alpine package
+
+Beside the apps above, any of Alpine's packages (about 28,000, from its
+`main` and `community` repositories) installs as an app, and its
+commands become Lepton commands:
+
+```sh
+app search json processor        # packages whose name or description has the words
+app search -n 50 editor          # more results (-a: docs, headers and other subpackages too)
+app info htop                    # what it is, its commands, what it needs, its size
+sudo app install htop            # it, and what it depends on
+htop                             # its commands work at the prompt
+echo '{"a": 1}' | jq .a          # in pipes too
+sudo app update htop             # newer packages, as for any app
+sudo app remove htop
+```
+
+`app list` shows the packages installed this way and their commands. A
+package installs into its own folder (`/var/lib/lepton/apps/NAME`) with
+everything it needs, including a terminal helper (util-linux's `script`,
+about 1 MB), so nothing else changes and `app remove` takes it all
+away. Programs run as you, with the package's libraries; on a terminal
+they get one of their own (full-screen programs such as `htop`, `vim` or
+`mc` work), in a pipe they read and write like other commands.
+
+A command with the name of one of Lepton's own (`ls`, `grep`, `ssh`...)
+doesn't replace it: `app run PACKAGE COMMAND` runs the package's.
+
+What doesn't come along is what a package's install scripts would do on
+Alpine: users and groups it creates, files it writes in `/etc`, and its
+service (OpenRC). Command-line programs (`htop`, `jq`, `nmap`,
+`ripgrep`, `python3`, `nodejs`, `vim`...) mostly just work; a daemon has
+to be started by hand, and graphical programs vary (GTK ones are the
+likeliest to run on the desktop). The index is downloaded once a day and
+kept, so searching is quick and works offline from the last copy.
 
 ## What's different from Firefox elsewhere
 

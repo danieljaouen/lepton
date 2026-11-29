@@ -33,7 +33,8 @@ defmodule Lepton.ClaudeCode do
   native program can't reach.
   """
 
-  alias Lepton.{Alpine, Apps, IO, Keys, TTY}
+  alias Lepton.{Alpine, Apps, IO, TTY}
+  alias Lepton.Apps.Terminal
 
   @app "claude-code"
   @base "https://downloads.claude.ai/claude-code-releases"
@@ -228,139 +229,18 @@ defmodule Lepton.ClaudeCode do
     end
   end
 
-  # On a pipe (`claude -p`, `echo ... | claude -p`): input from a file
-  # (a port can't close its program's input on its own), output to ctx.
-  defp batch(args, ctx, user, env) do
-    {input, tmp} =
-      if ctx.stdin != nil and not TTY.tty?(ctx.stdin) do
-        tmp = Path.join(System.tmp_dir!(), "claude-#{System.unique_integer([:positive])}.in")
-        File.write!(tmp, IO.read_all(ctx.stdin))
-        File.chmod(tmp, 0o644)
-        {tmp, tmp}
-      else
-        {"/dev/null", nil}
-      end
+  # On a pipe (`claude -p`, `echo ... | claude -p`), and on a terminal
+  # (under util-linux's `script`): Lepton.Apps.Terminal.
+  defp batch(args, ctx, user, env), do: Terminal.batch([binary() | args], ctx, user, env)
 
-    try do
-      cmd = "exec #{Enum.map_join([binary() | args], " ", &sh_quote/1)} < #{sh_quote(input)}"
-      port = open(user, "/bin/sh", ["-c", cmd], ctx, env)
-      drain(port, ctx)
-    after
-      if tmp, do: File.rm(tmp)
-    end
-  end
-
-  defp drain(port, ctx) do
-    receive do
-      {^port, {:data, d}} -> IO.write(ctx, d); drain(port, ctx)
-      {^port, {:exit_status, s}} -> s
-    end
-  end
-
-  defp open(user, exe, argv, ctx, env) do
-    {exe, argv} = Lepton.RunAs.command(user, exe, argv)
-    port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: ctx.cwd, env: charlists(env)])
-    {:os_pid, os_pid} = Port.info(port, :os_pid)
-    Lepton.MixVM.guard(os_pid, self())
-    port
-  end
+  defp interactive(args, ctx, user, env), do: Terminal.interactive(Path.join(Apps.dir(@app), "usr/bin/script"), [binary() | args], ctx, user, env)
 
   @doc "The `script` command line that runs Claude Code on a terminal of `rows` by `cols`."
-  def script_argv(args, {rows, cols}) do
-    cmd = "/bin/busybox stty rows #{rows} cols #{cols} 2>/dev/null; exec #{Enum.map_join([binary() | args], " ", &sh_quote/1)}"
-    ["--quiet", "--return", "--flush", "--command", cmd, "/dev/null"]
-  end
-
-  defp interactive(args, ctx, user, env) do
-    tty = ctx.tty
-    size = TTY.size(tty)
-    env = Map.merge(env, %{"TERM" => TTY.term(tty) || "xterm-256color", "COLORTERM" => "truecolor"})
-    script = Path.join(Apps.dir(@app), "usr/bin/script")
-    TTY.set_mode(tty, :raw)
-    me = self()
-    reader = spawn_link(fn -> read_keys(tty, me) end)
-
-    try do
-      port = open(user, script, script_argv(args, size), ctx, env)
-      {:os_pid, os_pid} = Port.info(port, :os_pid)
-      relay(port, tty, os_pid)
-    after
-      send(reader, :stop)
-      # Whatever state it left the terminal in: cursor shown, no bracketed paste, no mouse.
-      TTY.write(tty, "\e[?25h\e[?2004l\e[?1000l\e[?1006l\e[0m")
-      TTY.set_mode(tty, :cooked)
-    end
-  end
-
-  defp read_keys(tty, owner) do
-    receive do
-      :stop -> :ok
-    after
-      0 ->
-        case TTY.read_key(tty, 200) do
-          :timeout -> :ok
-          key -> send(owner, {:claude_key, key})
-        end
-
-        read_keys(tty, owner)
-    end
-  end
-
-  defp relay(port, tty, os_pid) do
-    receive do
-      {^port, {:data, d}} ->
-        TTY.write(tty, d)
-        relay(port, tty, os_pid)
-
-      {^port, {:exit_status, s}} ->
-        s
-
-      {:claude_key, {:resize, rows, cols}} ->
-        resize(os_pid, rows, cols)
-        relay(port, tty, os_pid)
-
-      {:claude_key, {:cpr, _, _}} ->
-        relay(port, tty, os_pid)
-
-      {:claude_key, key} when is_binary(key) ->
-        Port.command(port, Keys.encode(key))
-        relay(port, tty, os_pid)
-
-      {:claude_key, _} ->
-        relay(port, tty, os_pid)
-    end
-  end
-
-  # The program under `script` (RunAs's runas execs script, script starts
-  # the shell that execs claude): set its terminal's size, then SIGWINCH.
-  defp resize(script_pid, rows, cols) do
-    with [child | _] <- children(script_pid) do
-      Lepton.Sys.shim("stty", ["-F", "/proc/#{child}/fd/0", "rows", to_string(rows), "cols", to_string(cols)])
-      Lepton.Sys.shim("kill", ["-WINCH", to_string(child)])
-    end
-  end
+  def script_argv(args, size), do: Terminal.script_argv([binary() | args], size)
 
   @doc "The processes whose parent is `pid`."
-  def children(pid, proc \\ "/proc") do
-    for entry <- File.ls!(proc), entry =~ ~r/^\d+$/, ppid(Path.join([proc, entry, "stat"])) == pid, do: String.to_integer(entry)
-  rescue
-    _ -> []
-  end
-
-  defp ppid(stat_file) do
-    # "PID (NAME) STATE PPID ...": the name may hold ") ", so the last one ends it.
-    with {:ok, stat} <- File.read(stat_file),
-         [_ | _] = parts <- :binary.matches(stat, ") "),
-         {at, _} = List.last(parts),
-         [_state, ppid | _] <- String.split(binary_part(stat, at + 2, byte_size(stat) - at - 2), " ") do
-      String.to_integer(ppid)
-    else
-      _ -> nil
-    end
-  end
+  def children(pid, proc \\ "/proc"), do: Terminal.children(pid, proc)
 
   @doc "Quote `s` for /bin/sh."
-  def sh_quote(s), do: "'" <> String.replace(s, "'", "'\\''") <> "'"
-
-  defp charlists(env), do: Enum.map(env, fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
+  def sh_quote(s), do: Terminal.sh_quote(s)
 end
