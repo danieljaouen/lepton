@@ -1025,4 +1025,144 @@ defmodule Lepton.EditorTest do
       assert Editor.buf(st).path == Path.join(dir, "medium.txt")
     end
   end
+
+  test "g?: ROT13 over a motion, the line (g?? g?g?), the selection, a block; . repeats it, u undoes it" do
+    {st, _} = editor("Hello, World! 123\nsecond line\n")
+    st = keys(st, "g ? w")
+    assert text(st) == "Uryyb, World! 123\nsecond line\n"
+    # twice: back as it was; . repeats
+    st = keys(st, ".")
+    assert text(st) == "Hello, World! 123\nsecond line\n"
+    st = keys(st, "g ? ?")
+    assert text(st) == "Uryyb, Jbeyq! 123\nsecond line\n"
+    st = keys(st, "u")
+    assert text(st) == "Hello, World! 123\nsecond line\n"
+    st = keys(st, "2 g ? g ?")
+    assert text(st) == "Uryyb, Jbeyq! 123\nfrpbaq yvar\n"
+    st = keys(st, "g g g ? G")
+    assert text(st) == "Hello, World! 123\nsecond line\n"
+    # g?$ from the middle; accents and digits stay
+    {st, _} = editor("café Zebra 42\n")
+    st = keys(st, "w g ? $")
+    assert text(st) == "café Mroen 42\n"
+    # visual: v, V and a block
+    {st, _} = editor("abc def\nghi jkl\n")
+    st = keys(st, "v e g ?")
+    assert text(st) == "nop def\nghi jkl\n" and st.mode == :normal
+    st = keys(st, "V j g ?")
+    assert text(st) == "abc qrs\ntuv wxy\n"
+    st = keys(st, "g g C-v j l g ?")
+    assert text(st) == "noc qrs\nghv wxy\n"
+  end
+
+  describe "the other g commands" do
+    test "motions: gj gk (characterwise) g^ gm gM go; gI, gp and gP" do
+      {st, _} = editor("  indented line here\nab\nlast line\n")
+      st = keys(st, "$ g j")
+      assert cursor(st) == {1, 1}
+      st = keys(st, "g k g ^")
+      assert cursor(st) == {0, 2}
+      st = keys(st, "g M")
+      assert cursor(st) == {0, 10}
+      # go: byte 24 is the second line's "b" (lines end in one newline)
+      st = keys(st, "2 4 g o")
+      assert cursor(st) == {1, 1}
+      # d with gj is characterwise: from the cursor to the same column below
+      {st, _} = editor("abcdef\nghijkl\n")
+      st = keys(st, "l l d g j")
+      assert text(st) == "abijkl\n"
+      # gI: column 0, not the first non-blank
+      {st, _} = editor("    code\n")
+      st = keys(st, "g I # SPC ESC")
+      assert text(st) == "#     code\n"
+      # gp: after the pasted text
+      {st, _} = editor("one\ntwo\n")
+      st = keys(st, "y y g p")
+      assert text(st) == "one\none\ntwo\n" and cursor(st) == {2, 0}
+      {st, _} = editor("ab\n")
+      st = keys(st, "y l g P")
+      assert text(st) == "aab\n" and cursor(st) == {0, 1}
+    end
+
+    test "gq and gw fill to fill-column (comments keep their leader); gqq, gqap" do
+      {st, _} = editor(String.duplicate("word ", 30) <> "\n\n# " <> String.duplicate("comment ", 20) <> "\n")
+      st = keys(st, "g q a p")
+      [first, second | _] = String.split(text(st), "\n")
+      assert String.length(first) <= 79 and String.length(first) > 70 and String.starts_with?(second, "word")
+      # a comment: # on every line
+      st = keys(st, "G g q q")
+      assert Enum.all?(String.split(text(st), "\n"), &(String.length(&1) <= 79))
+      comment_lines = text(st) |> String.split("\n") |> Enum.filter(&String.contains?(&1, "comment"))
+      assert length(comment_lines) == 3 and Enum.all?(comment_lines, &String.starts_with?(&1, "# comment"))
+      assert Lepton.Editor.format_lines(["  a b", "  c", "", "d"], 4) == ["  a", "  b", "  c", "", "d"]
+      # gw: the cursor stays
+      {st, _} = editor("one two three four five six\n")
+      st = %{st | vars: Map.put(st.vars, "fill-column", 10)}
+      st = keys(st, "w g w w")
+      assert cursor(st) == {0, 4}
+      st = keys(st, "g w g w")
+      assert text(st) == "one two\nthree four\nfive six\n"
+    end
+
+    test "ga, g8, g C-g, g<; g* g#; gn and cgn with ."  do
+      {st, _} = editor("aé€ x\n")
+      assert keys(st, "g a").message == "<a> 97, Hex 61, Oct 141"
+      assert keys(st, "l g 8").message == "c3 a9"
+      assert keys(st, "l l g a").message == "<€> 8364, Hex 20ac, Oct 20254"
+      assert keys(st, "g C-g").message == "Col 1 of 5; Line 1 of 1; Word 1 of 2; Byte 1 of 9"
+      st = keys(st, "g a l")
+      assert keys(st, "g <").message =~ "<a> 97"
+      # g*: as part of words too (* only whole words)
+      {st, _} = editor("cat concat cat\n")
+      st = keys(st, "g *")
+      assert cursor(st) == {0, 7}
+      st = keys(st, "0 *")
+      assert cursor(st) == {0, 11}
+      # gn selects the next match; cgn changes it, . the next
+      {st, _} = editor("foo bar foo baz foo\n")
+      st = keys(st, "/ f o o RET 0")
+      st = keys(st, "g n")
+      assert st.mode == :visual and cursor(st) == {0, 2}
+      st = keys(st, "ESC 0 c g n X ESC")
+      assert text(st) == "X bar foo baz foo\n"
+      st = keys(st, ".")
+      assert text(st) == "X bar X baz foo\n"
+      st = keys(st, "d g n")
+      assert text(st) == "X bar X baz \n"
+    end
+
+    test "g; and g, through the changes; g& repeats :s everywhere; g- g+; gf and gF open the file under the cursor" do
+      {st, path} = editor("one\ntwo\nthree\nfour\n")
+      st = keys(st, "x j j x G")
+      st = keys(st, "g ;")
+      assert elem(cursor(st), 0) == 2
+      st = keys(st, "g ;")
+      assert elem(cursor(st), 0) == 0
+      assert keys(st, "g ;").message =~ "At start of changelist"
+      st = keys(st, "g ,")
+      assert elem(cursor(st), 0) == 2
+      # g&
+      {st, _} = editor("a a\na a\n")
+      st = keys(st, ":") |> then(&Enum.reduce(String.graphemes("s/a/b/"), &1, fn k, s -> Editor.handle_key(s, k) end)) |> keys("RET")
+      assert text(st) == "b a\na a\n"
+      # (its flags too: without g, the first on each line)
+      st = keys(st, "g &")
+      assert text(st) == "b b\nb a\n"
+      st = keys(st, "g -")
+      assert text(st) == "b a\na a\n"
+      st = keys(st, "g +")
+      assert text(st) == "b b\nb a\n"
+      # gf / gF
+      dir = Path.dirname(Editor.buf(st).path)
+      _ = path
+      File.write!(Path.join(dir, "other.txt"), "1\n2\n3\n")
+      st = keys(st, "o see SPC other.txt:3 SPC here ESC 0 w g F")
+      assert Path.basename(Editor.buf(st).path) == "other.txt" and cursor(st) == {2, 0}
+      st = keys(st, "C-o")
+      st = keys(st, "g f")
+      # (where it was left)
+      assert Path.basename(Editor.buf(st).path) == "other.txt"
+      assert keys(st, "i nowhere.txt ESC b g f").message =~ "Can't find file"
+    end
+  end
 end

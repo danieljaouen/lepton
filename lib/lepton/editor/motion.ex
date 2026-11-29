@@ -16,7 +16,15 @@ defmodule Lepton.Editor.Motion do
   @doc "Classify a key sequence: {:motion, m} | {:object, o} | :more | :invalid."
   def parse([k]) when k in @simple, do: {:motion, k}
   def parse(["g"]), do: :more
-  def parse(["g", k]) when k in ["g", "e", "_", "0", "$", "E"], do: {:motion, "g" <> k}
+  def parse(["g", k]) when k in ["g", "e", "_", "0", "$", "E", "j", "k", "^", "m", "M", "o"], do: {:motion, "g" <> k}
+  def parse(["g", "<down>"]), do: {:motion, "gj"}
+  def parse(["g", "<up>"]), do: {:motion, "gk"}
+  def parse(["g", "<home>"]), do: {:motion, "g0"}
+  def parse(["g", "<end>"]), do: {:motion, "g$"}
+  # gn / gN: the next (previous) match of the last search, as an object (cgn, dgn)
+  def parse(["g", "n"]), do: {:object, {:gn, 1}}
+  def parse(["g", "N"]), do: {:object, {:gn, -1}}
+
   def parse([k]) when k in ["f", "F", "t", "T"], do: :more
   # A mark: ' to its line (first non-blank), ` to the very place.
   def parse([k]) when k in ["'", "`"], do: :more
@@ -56,6 +64,14 @@ defmodule Lepton.Editor.Motion do
       "G" -> line_target(buf, if(count, do: count - 1, else: last))
       "gg" -> line_target(buf, if(count, do: count - 1, else: 0))
       "g_" -> {{l, max(String.length(String.trim_trailing(Buffer.line(buf, l))) - 1, 0)}, :inclusive}
+      # (lines don't wrap in le: a screen line is the line; but characterwise, as in Vim)
+      "gj" -> {{min(l + n, last), c}, :exclusive}
+      "gk" -> {{max(l - n, 0), c}, :exclusive}
+      "g^" -> {{l, first_non_blank(buf, l)}, :exclusive}
+      # gm: half the window's width along; gM: half the line (a count: that percent)
+      "gm" -> {{l, min(div(Map.get(ctx, :width, 80), 2), max_col(buf, l))}, :exclusive}
+      "gM" -> {{l, min(div(Buffer.line_length(buf, l) * (count || 50), 100), max_col(buf, l))}, :exclusive}
+      "go" -> byte_target(buf, (count || 1) - 1)
       "w" -> repeat(n, {l, c}, &word_forward(buf, &1, :word)) |> excl()
       "W" -> repeat(n, {l, c}, &word_forward(buf, &1, :WORD)) |> excl()
       "b" -> repeat(n, {l, c}, &word_backward(buf, &1, :word)) |> excl()
@@ -77,6 +93,25 @@ defmodule Lepton.Editor.Motion do
       "N" -> search(buf, {l, c}, ctx[:search], n, true)
       _ -> {{l, c}, :exclusive}
     end
+  end
+
+  # go: the Nth byte of the file (from 0), lines ending in one newline each
+  defp byte_target(buf, n) do
+    last = Buffer.line_count(buf) - 1
+
+    Enum.reduce_while(0..last, n, fn l, left ->
+      line = Buffer.line(buf, l)
+      size = byte_size(line) + 1
+
+      cond do
+        left < size or l == last ->
+          prefix = binary_part(line, 0, min(left, byte_size(line))) |> String.chunk(:valid) |> hd()
+          {:halt, {{l, min(String.length(prefix), max_col(buf, l))}, :exclusive}}
+
+        true ->
+          {:cont, left - size}
+      end
+    end)
   end
 
   defp excl(pos), do: {pos, :exclusive}
@@ -387,6 +422,41 @@ defmodule Lepton.Editor.Motion do
   # -- text objects --------------------------------------------------------------------
 
   @doc "Resolve a text object to {:range, from, to_exclusive, kind} or :none."
+  # gn / gN: the match of the last search under the cursor, else the next
+  # (previous) one: {:range, from, to, :exclusive}, to just after it.
+  def object(buf, pos, {:gn, dir}, ctx) do
+    case ctx[:search] do
+      {re, _} -> match_range(buf, pos, re, dir)
+      _ -> :none
+    end
+  end
+
+  def object(buf, pos, obj, _ctx), do: object(buf, pos, obj)
+
+  defp match_range(buf, {l, c}, re, dir) do
+    last = Buffer.line_count(buf) - 1
+    order = if dir > 0, do: Enum.to_list(l..last) ++ Enum.to_list(0..(l - 1)//1), else: Enum.to_list(l..0//-1) ++ Enum.to_list(last..(l + 1)//-1)
+
+    Enum.find_value(order, :none, fn i ->
+      line = Buffer.line(buf, i)
+
+      ms =
+        for [{s, len}] <- Regex.scan(re, line, return: :index), len > 0 do
+          {String.length(binary_part(line, 0, s)), String.length(binary_part(line, s, len))}
+        end
+
+      hit =
+        cond do
+          i == l and dir > 0 -> Enum.find(ms, fn {s, len} -> s + len > c end)
+          i == l -> ms |> Enum.reverse() |> Enum.find(fn {s, _} -> s <= c end)
+          dir > 0 -> List.first(ms)
+          true -> List.last(ms)
+        end
+
+      if hit, do: {:range, {i, elem(hit, 0)}, {i, elem(hit, 0) + elem(hit, 1)}, :exclusive}
+    end)
+  end
+
   def object(buf, {l, c}, {ia, o}) do
     line = Buffer.line(buf, l)
 

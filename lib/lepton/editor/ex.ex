@@ -129,7 +129,17 @@ defmodule Lepton.Editor.Ex do
     st |> Editor.api(:put_buf, buf) |> Editor.api(:set_cursor, {a, 0})
   end
 
+  @doc "g&: the last :s again, on every line, with its flags."
+  def repeat_substitute(st) do
+    case st.last_substitute do
+      nil -> Editor.api(st, :error, "E35: No previous regular expression")
+      rest -> substitute(st, {0, Buffer.line_count(Editor.buf(st)) - 1}, rest)
+    end
+  end
+
   defp substitute(st, range, rest) do
+    st = %{st | last_substitute: rest}
+
     case rest do
       <<sep::utf8, body::binary>> when sep not in [?\s] ->
         parts = String.split(body, <<sep::utf8>>)

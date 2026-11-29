@@ -49,7 +49,9 @@ The full list of what was loaded is on the
   align, `SPC q q` quit, `SPC SPC` M-x, `SPC ?` bindings;
 - helm-style candidate lists;
 - evil operators, motions and text objects with counts and `.`, visual
-  modes, undo/redo, yank and paste, and splits;
+  modes, undo/redo, yank and paste, and splits; the case operators
+  `g~`, `gu` and `gU`, and `g?`, ROT13 (`g?w` a word, `g??` the line, `g?`
+  on a selection; twice gives the text back);
 - keyboard macros: `q` and a register (`a`–`z`, `0`–`9`) records what you
   type, `q` stops (the mode line shows `[@q]` meanwhile), `@q` plays it
   back, `@@` plays the last one again, and a count repeats it (`5@q`).
@@ -184,6 +186,39 @@ In a terminal window (or tmux, or over SSH from your Mac) a click puts
 the cursor where you click, a drag selects, and the wheel scrolls.
 Ctrl+Shift+V (Cmd-V over SSH) pastes text exactly as you copied it,
 indentation and all, and one `u` takes it back.
+
+## The g commands
+
+Vim's `g` commands work as they do there (lines don't wrap in `le`, so
+`gj`, `gk`, `g^` and `g0` act on the whole line):
+
+| Keys | |
+|---|---|
+| `g~` `gu` `gU` + motion | toggle, lower or upper case (`g~~`, `guu`, `gUU`: the line) |
+| `g?` + motion | ROT13 (`g??`, `g?g?`: the line; `g?` on a selection; twice gives it back) |
+| `gq` / `gw` + motion | fill the lines to `fill-column` (`gqap` a paragraph, `gqq` a line); `gw` leaves the cursor where it was; comment leaders (`#`, `//`, `;`, `--`, `>`) are kept |
+| `gj` `gk` `g0` `g^` `g$` `g_` | down, up (characterwise), line start, first non-blank, end, last non-blank |
+| `gm` `gM` `go` | half the window's width along, half the line (`30gM`: 30%), byte N (`120go`) |
+| `ge` `gE` | back to the end of the previous word |
+| `gg` | the first line (`5gg`: line 5) |
+| `gI` | insert at column 0 |
+| `gi` | insert where you last left insert state |
+| `gJ` | join lines without adding a space |
+| `gp` `gP` | paste, the cursor just after what was pasted |
+| `gv` | select the last selection again |
+| `gn` `gN` | select the next (previous) match of the last search; `cgn` changes it, then `.` changes the next |
+| `g*` `g#` | search for the word under the cursor, as part of words too |
+| `g;` `g,` | to older (newer) changes |
+| `g&` | the last `:s` again, on every line |
+| `gd` `gD` | the word's first use in the buffer |
+| `gf` `gF` | open the file whose name is under the cursor (`gF`: and go to `FILE:LINE`'s line) |
+| `gx` | open the address or file under the cursor, as `open` would |
+| `ga` `g8` | the character's code (decimal, hex, octal), its UTF-8 bytes |
+| `g C-g` | the cursor's column, line, word and byte, of how many |
+| `g<` | the last message again |
+| `g-` `g+` | undo, redo |
+| `gr` `gR` | replace one character, replace state |
+| `gt` `gT` | the next, previous buffer |
 
 ## Big files and many buffers
 

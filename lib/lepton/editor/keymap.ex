@@ -208,6 +208,14 @@ defmodule Lepton.Editor.Keymap do
     {"C-e", :scroll_line_down}, {"C-y", :scroll_line_up}, {"C-o", :jump_back}, {"g t", :next_buffer},
     {"g T", :previous_buffer}, {"g d", :goto_definition}, {"g J", :join_lines_raw},
     {"g v", :reselect_visual}, {"g i", :insert_last}, {"C-w h", :window_left},
+    # Vim's other g commands (motions such as gj, gm, go, and the operators
+    # g~ gu gU g? gq gw, are in Motion and Editor)
+    {"g I", :insert_col0}, {"g p", :paste_after_move}, {"g P", :paste_before_move},
+    {"g a", :char_info}, {"g 8", :char_bytes}, {"g &", :repeat_substitute_all},
+    {"g ;", :older_change}, {"g ,", :newer_change}, {"g n", :select_next_match}, {"g N", :select_prev_match},
+    {"g x", :open_at_point}, {"g f", :file_at_point}, {"g F", :file_line_at_point}, {"g D", :goto_definition},
+    {"g *", :search_word_forward_part}, {"g #", :search_word_backward_part}, {"g C-g", :count_words},
+    {"g -", :undo}, {"g +", :redo}, {"g <", :last_message}, {"g R", :replace_mode}, {"g r", :replace_char},
     {"C-w j", :window_down}, {"C-w k", :window_up}, {"C-w l", :window_right},
     {"C-w v", :split_right}, {"C-w s", :split_below}, {"C-w c", :delete_window},
     {"C-w o", :maximize_window}, {"C-w w", :other_window}, {"C-g", :keyboard_quit},
@@ -219,7 +227,7 @@ defmodule Lepton.Editor.Keymap do
     {"ESC", :normal_state}, {"C-g", :normal_state}, {"v", :visual_toggle_char}, {"V", :visual_toggle_line},
     {"C-v", :visual_toggle_block}, {"\"", :select_register}, {"o", :visual_other_end}, {"O", :visual_other_side}, {"r", :replace_char}, {"d", :visual_delete}, {"x", :visual_delete}, {"y", :visual_yank},
     {"c", :visual_change}, {"s", :visual_change}, {">", :visual_indent}, {"<", :visual_dedent},
-    {"J", :visual_join}, {"u", :visual_downcase}, {"U", :visual_upcase}, {"~", :visual_toggle_case},
+    {"J", :visual_join}, {"u", :visual_downcase}, {"U", :visual_upcase}, {"~", :visual_toggle_case}, {"g ?", :visual_rot13},
     {"p", :visual_paste}, {":", :ex}, {"I", :visual_insert}, {"A", :visual_append}, {"C-l", :redraw}
   ]
 

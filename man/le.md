@@ -28,6 +28,13 @@ them too). Ex commands
 include `:w`, `:q`, `:wq`, `:e FILE`, `:sp`, `:vsp`, `:s/A/B/g`,
 `:sort`, `:!CMD` and `:r !CMD`. In insert state, `C-a`, `C-e` and `C-k`
 work as in Emacs, and `M-t` swaps the words before and after the cursor.
+
+Vim's `g` commands work too: `g~`, `gu` and `gU` change case, `g?` is
+ROT13 (`g?w`, `g??` the line, `g?` on a selection), `gq` and `gw` fill
+lines to `fill-column`, and `gj` `gk` `gm` `gM` `go` `gI` `gp` `gP` `gn`
+`gN` (`cgn`, then `.`) `g*` `g#` `g;` `g,` `g&` `gf` `gF` `gx` `ga` `g8`
+`g C-g` `g<` `g-` `g+` `gr` `gR` do what they do in Vim.
+
 Some Spacemacs leader keys:
 
 - `SPC f f` open a file, `SPC f s` save, `SPC f S` (or `C-x s`, `:wa`)

@@ -19,6 +19,8 @@ defmodule Lepton.Editor do
   defstruct buffers: %{},
             # (the last click: {window, line, time}, for a double click)
             last_click: nil,
+            # the last :s (its text after "s"), for g&
+            last_substitute: nil,
             order: [],
             windows: %{},
             layout: nil,
@@ -714,7 +716,7 @@ defmodule Lepton.Editor do
   defp key_count(nil, d), do: String.to_integer(d)
   defp key_count(n, d), do: n * 10 + String.to_integer(d)
 
-  @operators %{"d" => :delete, "c" => :change, "y" => :yank, ">" => :indent, "<" => :dedent, "=" => :reindent, "g~" => :toggle_case, "gu" => :downcase, "gU" => :upcase}
+  @operators %{"d" => :delete, "c" => :change, "y" => :yank, ">" => :indent, "<" => :dedent, "=" => :reindent, "g~" => :toggle_case, "gu" => :downcase, "gU" => :upcase, "g?" => :rot13, "gq" => :format, "gw" => :format_keep}
 
   defp normal_motion_or_operator(st, seq) do
     op_key = Enum.join(seq)
@@ -783,7 +785,7 @@ defmodule Lepton.Editor do
 
   defp motion_ctx(st) do
     w = win(st)
-    %{view: {w.top, view_height(st)}, last_find: st.last_find, search: st.search, marks: marks(st)}
+    %{view: {w.top, view_height(st)}, last_find: st.last_find, search: st.search, marks: marks(st), width: elem(st.size, 1)}
   end
 
   # The marks ' and ` go to: the buffer's, the uppercase ones that are in it,
@@ -853,7 +855,7 @@ defmodule Lepton.Editor do
             end
 
           {:object, obj} ->
-            case Motion.object(buf(st), cursor(st), obj) do
+            case Motion.object(buf(st), cursor(st), obj, motion_ctx(st)) do
               {:range, from, to, kind} -> apply_operator(st, from, to, if(kind == :exclusive, do: :exclusive_range, else: kind))
               :none -> reset_op(st)
             end
@@ -889,6 +891,10 @@ defmodule Lepton.Editor do
   defp operator_keys(:dedent), do: ["<"]
   defp operator_keys(:reindent), do: ["="]
   defp operator_keys(op) when op in [:toggle_case, :downcase, :upcase], do: ["~", "u", "U", "g~", "gu", "gU"]
+  # (g?? and g?g?: the line; gqq, gqgq, gww, gwgw too)
+  defp operator_keys(:rot13), do: ["?", "g?"]
+  defp operator_keys(:format), do: ["q", "gq"]
+  defp operator_keys(:format_keep), do: ["w", "gw"]
 
   defp reset_op(st), do: %{st | operator: nil, pending: [], count: nil, op_count: nil, recording: nil}
 
@@ -944,6 +950,14 @@ defmodule Lepton.Editor do
               st = st |> put_buf(b) |> set_register({:line, deleted})
               enter_insert(set_cursor(%{st | mode: :insert}, {fl, String.length(indent)}), false)
 
+            op when op in [:format, :format_keep] ->
+              # gq / gw: the lines filled to fill-column; gq leaves the cursor
+              # on the last line, gw where it was
+              lines = Buffer.get_lines(b, fl, tl) |> format_lines(st.vars["fill-column"] || 79)
+              st = put_buf(st, Buffer.replace_lines(b, fl, tl, lines))
+              last = fl + length(lines) - 1
+              if op == :format, do: set_cursor(st, {last, Motion.first_non_blank(buf(st), last)}), else: set_cursor(st, {min(elem(cursor(st), 0), last), elem(cursor(st), 1)})
+
             op when op in [:indent, :dedent, :reindent] ->
               unit = Buffer.indent_unit(b)
 
@@ -982,7 +996,7 @@ defmodule Lepton.Editor do
               st = st |> put_buf(b) |> set_register({:char, text})
               enter_insert(set_cursor(%{st | mode: :insert}, from), false)
 
-            op when op in [:indent, :dedent, :reindent] ->
+            op when op in [:indent, :dedent, :reindent, :format, :format_keep] ->
               %{st | operator: op} |> apply_operator({fl, 0}, {tl, 0}, :linewise)
 
             op ->
@@ -1002,8 +1016,55 @@ defmodule Lepton.Editor do
     put_buf(st, Buffer.replace_lines(b, fl, tl, lines))
   end
 
+  @doc """
+  gq / gw: `lines` filled to `width` columns, paragraph by paragraph
+  (blank lines between them stay). Each paragraph keeps its first line's
+  indentation, and a comment's leader (`#`, `//`, `;`, `--`, `>`) goes at
+  the start of each line it becomes. A word longer than the width gets a
+  line of its own.
+  """
+  def format_lines(lines, width) do
+    lines
+    |> Enum.chunk_by(&(String.trim(&1) == ""))
+    |> Enum.flat_map(fn
+      [first | _] = para ->
+        if String.trim(first) == "" do
+          Enum.map(para, fn _ -> "" end)
+        else
+          [_, leader] = Regex.run(~r/^(\s*(?:(?:#+|\/\/+|;+|--|>+)\s?)?)/u, first)
+          strip = fn line -> if String.starts_with?(String.trim_leading(line), String.trim(leader)), do: String.trim_leading(line) |> String.replace_prefix(String.trim(leader), ""), else: line end
+          words = para |> Enum.map(strip) |> Enum.join(" ") |> String.split()
+          fill(words, leader, width)
+        end
+    end)
+  end
+
+  defp fill(words, leader, width) do
+    {lines, cur} =
+      Enum.reduce(words, {[], nil}, fn w, {lines, cur} ->
+        cond do
+          cur == nil -> {lines, leader <> w}
+          display_col(cur <> " " <> w, String.length(cur <> " " <> w)) <= width -> {lines, cur <> " " <> w}
+          true -> {[cur | lines], leader <> w}
+        end
+      end)
+
+    Enum.reverse(if cur, do: [cur | lines], else: lines)
+  end
+
   defp recase(text, :upcase), do: String.upcase(text)
   defp recase(text, :downcase), do: String.downcase(text)
+
+  # g?: ROT13, as in Vim: each ASCII letter 13 places on (twice is the text again)
+  defp recase(text, :rot13) do
+    for <<c::utf8 <- text>>, into: "" do
+      cond do
+        c in ?a..?z -> <<rem(c - ?a + 13, 26) + ?a>>
+        c in ?A..?Z -> <<rem(c - ?A + 13, 26) + ?A>>
+        true -> <<c::utf8>>
+      end
+    end
+  end
 
   defp recase(text, :toggle_case) do
     text |> String.graphemes() |> Enum.map_join(fn g -> if g == String.upcase(g), do: String.downcase(g), else: String.upcase(g) end)
@@ -1091,9 +1152,14 @@ defmodule Lepton.Editor do
     if st.mode == :normal and st.recording, do: %{st | last_change: st.recording, recording: nil}, else: st
   end
 
+  # (and the change list, for g; and g,: where changes were, newest
+  # first, one for each line)
   defp snapshot(st) do
     b = buf(st)
-    put_buf(st, Buffer.snapshot(b, cursor(st)))
+    pos = cursor(st)
+    changes = [pos | Enum.reject(Map.get(b.meta, :changes, []), fn {l, _} -> l == elem(pos, 0) end)] |> Enum.take(100)
+    b = %{b | meta: Map.merge(b.meta, %{changes: changes, change_idx: -1})}
+    put_buf(st, Buffer.snapshot(b, pos))
   end
 
   # -- actions -------------------------------------------------------------------------------
@@ -1461,6 +1527,30 @@ defmodule Lepton.Editor do
 
   # insert-only actions reaching here (e.g. through dotfile bindings) are no-ops
   def do_action(st, :goto_definition, _), do: search_word(st, 1, 1)
+
+  # -- the other g commands (Vim's) -----------------------------------------------------------
+
+  # gI: insert at column 0 (I goes to the first non-blank)
+  def do_action(st, :insert_col0, _), do: st |> enter_insert() |> set_cursor({elem(cursor(st), 0), 0})
+  # gp / gP: paste, the cursor just after what was pasted
+  def do_action(st, :paste_after_move, n), do: paste(st, :after, n || 1, true)
+  def do_action(st, :paste_before_move, n), do: paste(st, :before, n || 1, true)
+  def do_action(st, :char_info, _), do: msg(st, char_info(st))
+  def do_action(st, :char_bytes, _), do: msg(st, char_bytes(st))
+  # g&: the last :s again, on every line, with its flags
+  def do_action(st, :repeat_substitute_all, _), do: Lepton.Editor.Ex.repeat_substitute(st)
+  def do_action(st, :older_change, n), do: change_list(st, n || 1)
+  def do_action(st, :newer_change, n), do: change_list(st, -(n || 1))
+  def do_action(st, :select_next_match, _), do: select_match(st, 1)
+  def do_action(st, :select_prev_match, _), do: select_match(st, -1)
+  def do_action(st, :open_at_point, _), do: open_at_point(st)
+  def do_action(st, :file_at_point, _), do: file_at_point(st, false)
+  def do_action(st, :file_line_at_point, _), do: file_at_point(st, true)
+  # g* / g#: the word under the cursor, as part of words too
+  def do_action(st, :search_word_forward_part, n), do: search_word(st, 1, n, false)
+  def do_action(st, :search_word_backward_part, n), do: search_word(st, -1, n, false)
+  def do_action(st, :count_words, _), do: msg(st, count_words(st))
+  def do_action(st, :last_message, _), do: msg(st, List.first(st.messages) || "No message yet")
   def do_action(st, :insert_last, _), do: enter_insert(st)
   def do_action(st, :magit_stash, _), do: Magit.action(st, :magit_stash)
   def do_action(st, action, _) when action in [:next_line, :previous_line], do: move(st, if(action == :next_line, do: "j", else: "k"))
@@ -1497,12 +1587,26 @@ defmodule Lepton.Editor do
     end
   end
 
-  defp paste(st, where, n) do
+  defp paste(st, where, n, move \\ false) do
     case register_for(st) do
       nil -> msg(%{st | use_register: nil}, "Register #{st.use_register} is empty", st.use_register != "_")
-      reg -> paste_register(%{st | use_register: nil}, where, n, reg)
+      reg -> paste_register(%{st | use_register: nil}, where, n, reg) |> then(&if(move, do: after_paste(&1, reg, n), else: &1))
     end
   end
+
+  # gp / gP: just after the text pasted (the line after pasted lines)
+  defp after_paste(st, {:line, lines}, n) do
+    {l, _} = cursor(st)
+    last = Buffer.line_count(buf(st)) - 1
+    set_cursor(st, {min(l + length(lines) * n, last), 0})
+  end
+
+  defp after_paste(st, {:char, _}, _n) do
+    {l, c} = cursor(st)
+    set_cursor(st, {l, c + 1}, eol: true)
+  end
+
+  defp after_paste(st, _reg, _n), do: st
 
   defp paste_register(st, where, n, reg) do
     st = snapshot(st)
@@ -1543,14 +1647,147 @@ defmodule Lepton.Editor do
     end
   end
 
-  defp search_word(st, dir, n) do
+  # ga: the character under the cursor, in decimal, hex and octal
+  defp char_info(st) do
+    {l, c} = cursor(st)
+
+    case String.at(Buffer.line(buf(st), l), c) do
+      nil ->
+        "NUL"
+
+      g ->
+        g
+        |> String.to_charlist()
+        |> Enum.map_join(", ", fn cp ->
+          hex = cp |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(if(cp > 255, do: 4, else: 2), "0")
+          "<#{<<cp::utf8>>}> #{cp}, Hex #{hex}, Oct #{Integer.to_string(cp, 8)}"
+        end)
+    end
+  end
+
+  # g8: its bytes in UTF-8
+  defp char_bytes(st) do
+    {l, c} = cursor(st)
+
+    case String.at(Buffer.line(buf(st), l), c) do
+      nil -> "NUL"
+      g -> for(<<b <- g>>, do: b |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(2, "0")) |> Enum.join(" ")
+    end
+  end
+
+  # g; (n older) and g, (n newer): through the change list
+  defp change_list(st, n) do
+    b = buf(st)
+    changes = Map.get(b.meta, :changes, [])
+    idx = Map.get(b.meta, :change_idx, -1) + n
+
+    cond do
+      changes == [] -> msg(st, "E664: changelist is empty", true)
+      idx >= length(changes) -> msg(st, "E662: At start of changelist", true)
+      idx < 0 -> msg(st, "E663: At end of changelist", true)
+      true ->
+        {l, c} = Enum.at(changes, idx)
+        l = min(l, Buffer.line_count(b) - 1)
+        st |> put_buf(%{b | meta: Map.put(b.meta, :change_idx, idx)}) |> push_jump() |> set_cursor({l, c})
+    end
+  end
+
+  # gn / gN: select the next (previous) match of the last search
+  defp select_match(st, dir) do
+    case st.search && Motion.object(buf(st), cursor(st), {:gn, dir}, motion_ctx(st)) do
+      {:range, from, {tl, tc}, _} -> %{st | mode: :visual, visual_start: from} |> set_cursor({tl, max(tc - 1, 0)})
+      nil -> msg(st, "No previous search", true)
+      :none -> msg(st, "Pattern not found: #{elem(st.search, 0).source}", true)
+    end
+  end
+
+  # What's under the cursor that could be a file or an address: the
+  # non-space run there, without brackets, quotes or punctuation around it.
+  defp thing_at_point(st) do
+    {l, c} = cursor(st)
+    line = Buffer.line(buf(st), l)
+    before = line |> String.slice(0, c) |> String.reverse() |> then(&(Regex.run(~r/^\S*/u, &1) |> hd())) |> String.reverse()
+    rest = line |> String.slice(c..-1//1) |> then(&(Regex.run(~r/^\S*/u, &1) |> hd()))
+
+    (before <> rest)
+    |> String.trim_leading("([{<\"'`")
+    |> String.trim_trailing(")]}>\"'`.,;!?")
+  end
+
+  # gx: open it (an address, or a file) the way `open` would
+  defp open_at_point(st) do
+    case thing_at_point(st) do
+      "" ->
+        msg(st, "Nothing to open under the cursor", true)
+
+      target ->
+        target = if String.starts_with?(target, "www."), do: "https://" <> target, else: target
+        target = if target =~ ~r/^[a-z][a-z0-9+.-]*:/i, do: target, else: resolve_path(st, target)
+        ctx = st.ctx
+        spawn(fn -> Lepton.Shell.run_string("open " <> Lepton.Shell.Options.quote_value(target) <> " >/dev/null 2>&1", cwd: ctx.cwd, env: ctx.env, user: ctx.user) end)
+        msg(st, "Opening #{target}")
+    end
+  end
+
+  # gf: the file under the cursor (from the buffer's folder, else the
+  # current one); gF: and the line after it (FILE:LINE, FILE LINE)
+  defp file_at_point(st, with_line) do
+    thing = thing_at_point(st)
+    {name, line} =
+      case with_line && Regex.run(~r/^(.*?):(\d+)(?::\d+)?:?$/, thing) do
+        [_, f, n] -> {f, String.to_integer(n)}
+        _ ->
+          {l, c} = cursor(st)
+          after_word = Buffer.line(buf(st), l) |> String.slice(c..-1//1) |> String.replace(~r/^\S*\s+/u, "")
+          n = with_line && Regex.run(~r/^(\d+)/, after_word)
+          {String.replace(thing, ~r/:\d+(:\d+)?:?$/, ""), if(n, do: String.to_integer(List.last(n)), else: nil)}
+      end
+
+    path = resolve_path(st, name)
+
+    cond do
+      name == "" -> msg(st, "No file name under the cursor", true)
+      not File.exists?(path) -> msg(st, "E447: Can't find file \"#{name}\" in path", true)
+      true ->
+        st = st |> push_jump() |> visit(path)
+        if line, do: set_cursor(st, {min(line - 1, Buffer.line_count(buf(st)) - 1), 0}), else: st
+    end
+  end
+
+  defp resolve_path(st, name) do
+    home = Lepton.Ctx.home(st.ctx)
+
+    cond do
+      String.starts_with?(name, "~/") -> Path.join(home, String.slice(name, 2..-1//1))
+      String.starts_with?(name, "/") -> name
+      true ->
+        here = Path.expand(name, dir_of(st))
+        if File.exists?(here), do: here, else: Lepton.Ctx.path(st.ctx, name)
+    end
+  end
+
+  # g C-g: where the cursor is, in columns, lines, words and bytes
+  defp count_words(st) do
+    b = buf(st)
+    {l, c} = cursor(st)
+    lines = Buffer.get_lines(b, 0, Buffer.line_count(b) - 1)
+    line = Enum.at(lines, l)
+    before = Enum.take(lines, l) ++ [String.slice(line, 0, c + 1)]
+    words = fn ls -> ls |> Enum.flat_map(&String.split/1) |> length() end
+    bytes = fn ls -> Enum.reduce(ls, 0, &(&2 + byte_size(&1) + 1)) end
+
+    "Col #{c + 1} of #{String.length(line)}; Line #{l + 1} of #{length(lines)}; Word #{words.(before)} of #{words.(lines)}; " <>
+      "Byte #{bytes.(before) - 1} of #{bytes.(lines)}"
+  end
+
+  defp search_word(st, dir, n, whole \\ true) do
     {l, c} = cursor(st)
     line = Buffer.line(buf(st), l)
 
     case Motion.object(buf(st), {l, c}, {"i", "w"}) do
       {:range, {_, s}, {_, e}, _} ->
         word = String.slice(line, s, e - s)
-        re = Regex.compile!("\\b" <> Regex.escape(word) <> "\\b", "u")
+        re = if whole, do: Regex.compile!("\\b" <> Regex.escape(word) <> "\\b", "u"), else: Regex.compile!(Regex.escape(word), "u")
         st = %{st | search: {re, dir}} |> set_cursor({l, s})
         move(%{st | count: n}, "n") |> msg("/" <> word)
 
@@ -1978,7 +2215,7 @@ defmodule Lepton.Editor do
             case Motion.parse(seq) do
               {:motion, m} -> st |> block_eol_for(m) |> move(m) |> Map.put(:count, nil)
               {:object, obj} ->
-                case Motion.object(buf(st), cursor(st), obj) do
+                case Motion.object(buf(st), cursor(st), obj, motion_ctx(st)) do
                   {:range, from, {tl, tc}, _} -> %{st | visual_start: from} |> set_cursor({tl, max(tc - 1, 0)})
                   :none -> st
                 end
@@ -2012,7 +2249,7 @@ defmodule Lepton.Editor do
 
   defp visual_action(%{mode: :visual_block} = st, action, count) do
     case action do
-      a when a in [:visual_delete, :visual_yank, :visual_change, :visual_upcase, :visual_downcase, :visual_toggle_case,
+      a when a in [:visual_delete, :visual_yank, :visual_change, :visual_upcase, :visual_downcase, :visual_toggle_case, :visual_rot13,
                    :visual_insert, :visual_append, :visual_paste, :visual_other_side, :replace_char, :visual_toggle_block] ->
         block_action(st, a)
 
@@ -2045,6 +2282,7 @@ defmodule Lepton.Editor do
       :visual_upcase -> visual_case(st, :upcase)
       :visual_downcase -> visual_case(st, :downcase)
       :visual_toggle_case -> visual_case(st, :toggle_case)
+      :visual_rot13 -> visual_case(st, :rot13)
       :visual_join -> leave_visual(st) |> set_cursor(from) |> join(elem(to, 0) - elem(from, 0) + 1, true)
 
       :visual_paste ->
@@ -2174,8 +2412,8 @@ defmodule Lepton.Editor do
         {st, rows} = map_block(leave_visual(st), blk, fn line, {a, z} -> {String.slice(line, 0, a) <> String.slice(line, z..-1//1), String.slice(line, a, z - a)} end)
         st |> set_register({:block, rows}) |> block_top_left(blk)
 
-      op when op in [:visual_upcase, :visual_downcase, :visual_toggle_case] ->
-        how = %{visual_upcase: :upcase, visual_downcase: :downcase, visual_toggle_case: :toggle_case}[op]
+      op when op in [:visual_upcase, :visual_downcase, :visual_toggle_case, :visual_rot13] ->
+        how = %{visual_upcase: :upcase, visual_downcase: :downcase, visual_toggle_case: :toggle_case, visual_rot13: :rot13}[op]
         {st, _} = map_block(leave_visual(st), blk, fn line, {a, z} -> {String.slice(line, 0, a) <> recase(String.slice(line, a, z - a), how) <> String.slice(line, z..-1//1), nil} end)
         block_top_left(st, blk)
 
