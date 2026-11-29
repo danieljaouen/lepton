@@ -3,6 +3,41 @@ defmodule Lepton.Commands.Admin do
 
   use Lepton.Command
 
+  defcmd "chroot", "run a program with another folder as its / (a Linux root file system; --alpine makes one)",
+    usage: "chroot [-m] [--alpine] NEWROOT [COMMAND [ARG...]]", root: true do
+    {mount, alpine, rest} =
+      Enum.reduce_while(args, {false, false, args}, fn
+        a, {_m, al, [_ | tail]} when a in ["-m", "--mount"] -> {:cont, {true, al, tail}}
+        "--alpine", {m, _al, [_ | tail]} -> {:cont, {m, true, tail}}
+        _, acc -> {:halt, acc}
+      end)
+
+    case rest do
+      [] ->
+        IO.err(ctx, "usage: chroot [-m] [--alpine] NEWROOT [COMMAND [ARG...]]")
+        125
+
+      [root | argv] ->
+        root = Lepton.Ctx.path(ctx, root)
+
+        made =
+          if alpine,
+            do: Lepton.Chroot.make_alpine(root, &IO.puts(ctx, &1)),
+            else: :ok
+
+        case made do
+          :ok ->
+            if alpine, do: IO.puts(ctx, "Made #{root} (Alpine #{Lepton.Alpine.branch()}). apk add PACKAGE installs more, inside.")
+            # (--alpine alone: made, then its shell; with -m to have the network and devices)
+            Lepton.Chroot.run(root, argv, ctx, mount)
+
+          {:error, msg} ->
+            IO.err(ctx, "chroot: " <> msg)
+            125
+        end
+    end
+  end
+
   defcmd "lepton-install", "install Lepton from the ISO onto a disk, or upgrade it there (keeping your files)", usage: "lepton-install [-y] [--upgrade | --erase] [--iso FILE] [-u NAME --password-stdin] [/dev/DISK | /dev/PARTITION]", root: true do
     Lepton.Installer.run(args, ctx)
   end

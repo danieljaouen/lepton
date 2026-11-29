@@ -9,8 +9,9 @@ defmodule Lepton.Apps.Packages do
   `/var/lib/lepton/apps/NAME`, updated with `app update`, removed with
   `app remove`. Its definition is made from the package index and kept
   in `/var/lib/lepton/apps/.packages/NAME` (outside the app's folder,
-  which an update replaces): the package, util-linux's `script` (for a
-  terminal), and the commands it provides (the index's `cmd:` entries).
+  which an update replaces): the package, and the commands it provides
+  (the index's `cmd:` entries). A terminal comes from the image's
+  util-linux `script`.
 
   **Its commands** are Lepton commands from then on: typed at the
   prompt, they run the program (`Lepton.Apps.Terminal`: under `script`
@@ -45,7 +46,7 @@ defmodule Lepton.Apps.Packages do
       %{
         title: name,
         summary: d.description || name,
-        packages: [name, "util-linux-misc"],
+        packages: [name],
         exclude: @exclude,
         main: name,
         exe: nil,
@@ -204,7 +205,7 @@ defmodule Lepton.Apps.Packages do
         user = Lepton.Users.get(ctx.user) || Lepton.Users.get("root")
         bins = Enum.map_join(@bin_dirs, ":", &Path.join(prefix, &1))
         env = ctx.env |> Map.put("HOME", ctx.env["HOME"] || user.home) |> then(&Apps.env(prefix, &1)) |> Map.update("PATH", bins, &(bins <> ":" <> &1))
-        Lepton.Apps.Terminal.run(Path.join(prefix, "usr/bin/script"), [exe | args], ctx, user, env)
+        Lepton.Apps.Terminal.run(Lepton.Chroot.script() || Path.join(prefix, "usr/bin/script"), [exe | args], ctx, user, env)
     end
   end
 end

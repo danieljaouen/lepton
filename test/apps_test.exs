@@ -332,7 +332,7 @@ defmodule Lepton.AppsTest do
         File.write!(Path.join(state, "apps/.packages/hello"), :erlang.term_to_binary(%{description: "Says hello", commands: ["hello", "ls"], url: nil}))
 
         assert Lepton.Apps.Packages.names() == ["hello"]
-        assert %{generic: true, packages: ["hello", "util-linux-misc"], summary: "Says hello"} = Apps.get("hello")
+        assert %{generic: true, packages: ["hello"], summary: "Says hello"} = Apps.get("hello")
         assert {"hello, Lepton\n", 0} = sh("hello Lepton")
         assert {"hello, world\n", 0} = sh("echo x | hello")
         # Lepton's ls stays ls; app run reaches the package's

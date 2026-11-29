@@ -59,7 +59,9 @@ defmodule LeptonBuild.Sources do
     {"main", "dosfstools"},
     {"community", "exfatprogs"},
     {"main", "ntfs-3g-progs"},
-    {"main", "ntfs-3g-libs"}
+    {"main", "ntfs-3g-libs"},
+    # util-linux's script: a terminal for native programs (chroot, apps)
+    {"main", "util-linux-misc"}
   ]
 
   @alpine_firmware ~w(mediatek rtw88 rtw89 rtlwifi realtek rtl_bt ath9k_htc brcm cypress other)

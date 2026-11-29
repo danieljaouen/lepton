@@ -104,7 +104,9 @@ defmodule LeptonBuild.Image do
     # repairing drives (Lepton.Media.Repair)
     {"dosfstools", "sbin/fsck.fat"},
     {"exfatprogs", "usr/sbin/fsck.exfat"},
-    {"ntfs-3g-progs", "usr/bin/ntfsfix"}
+    {"ntfs-3g-progs", "usr/bin/ntfsfix"},
+    # a terminal for native programs: chroot, packages' programs (Lepton.Apps.Terminal)
+    {"util-linux-misc", "usr/bin/script"}
   ]
   @musl_lib_dir "/usr/lib/musl"
 

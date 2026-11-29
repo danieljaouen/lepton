@@ -139,8 +139,8 @@ sudo app remove htop
 
 `app list` shows the packages installed this way and their commands. A
 package installs into its own folder (`/var/lib/lepton/apps/NAME`) with
-everything it needs, including a terminal helper (util-linux's `script`,
-about 1 MB), so nothing else changes and `app remove` takes it all
+everything it needs (a terminal for its programs comes with Lepton:
+util-linux's `script`), so nothing else changes and `app remove` takes it all
 away. Programs run as you, with the package's libraries; on a terminal
 they get one of their own (full-screen programs such as `htop`, `vim` or
 `mc` work), in a pipe they read and write like other commands.

@@ -120,6 +120,30 @@ sudo logrotate -d /etc/logrotate.conf   # what it would do, changing nothing
 sudo logrotate -f /etc/logrotate.conf   # rotate everything now
 ```
 
+## Other Linux systems: chroot
+
+`chroot` runs a program with another folder as its `/`: a Linux root
+file system, such as Alpine's, where the programs are that system's own
+(Lepton isn't inside it). `--alpine` makes one in a new folder, from
+Alpine Linux's minimal root file system (about 3 MB to download, its
+SHA-256 checked), and `apk` inside installs what you like:
+
+```sh
+sudo chroot -m --alpine ~/alpine          # make it, then its shell (exit leaves)
+sudo chroot -m ~/alpine apk add python3   # run a command in it
+sudo chroot -m ~/alpine python3 --version
+sudo chroot ~/alpine /bin/sh -c 'cat /etc/os-release'
+```
+
+Without a command it runs the root's `/bin/sh`. `-m` binds `/proc`,
+`/sys`, `/dev` and `/etc/resolv.conf` into the root while the command
+runs, and takes them out after: most programs (and `apk`, for the
+network) need them. On a terminal the program gets one of its own, so
+shells and full-screen programs work; in a pipe it reads and writes as
+any command. `chroot` needs root (`sudo`), and what runs inside runs as
+root. Kept under your home on an installed system, the root stays from
+one boot to the next.
+
 ## Power
 
 `poweroff` (also `halt`, `shutdown`) and `reboot` stop services, flush the
