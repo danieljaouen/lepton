@@ -44,4 +44,4 @@ whois -h whois.ripe.net 193.0.6.139
 
 ## SEE ALSO
 
-dig(1), nslookup(1)
+dig(1), nslookup(1), traceroute(1)

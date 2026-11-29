@@ -20,4 +20,4 @@ unknown host).
 
 ## SEE ALSO
 
-nslookup(1), ip(1), curl(1)
+traceroute(1), nslookup(1), ip(1), curl(1)

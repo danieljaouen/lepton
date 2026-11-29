@@ -342,6 +342,73 @@ defmodule Lepton.Commands.Network do
     end
   end
 
+  defcmd "traceroute", "the routers on the way to a host, and how long each takes to answer (no root needed)",
+    usage: "traceroute [-n] [-m MAX] [-f FIRST] [-q QUERIES] [-w SECONDS] HOST" do
+    {opts, hosts} = getopt(args, "nm:f:q:w:I")
+    num = fn k, default, range -> case opts[k] && Integer.parse(opts[k]) do
+      nil -> default
+      {n, ""} -> if n in range, do: n, else: :bad
+      _ -> :bad
+    end end
+
+    {max, first, queries, wait} = {num.("m", 30, 1..255), num.("f", 1, 1..255), num.("q", 3, 1..10), num.("w", 3, 1..60)}
+
+    cond do
+      length(hosts) != 1 or :bad in [max, first, queries, wait] or first > max ->
+        IO.err(ctx, "usage: traceroute [-n] [-m MAX] [-f FIRST] [-q QUERIES] [-w SECONDS] HOST")
+        2
+
+      true ->
+        [host] = hosts
+
+        case :inet.getaddr(String.to_charlist(host), :inet) do
+          {:ok, ip} ->
+            IO.puts(ctx, "traceroute to #{host} (#{:inet.ntoa(ip)}), #{max} hops max, 60 byte packets")
+            names = :ets.new(:names, [:set])
+            name_of = fn addr -> traceroute_name(addr, opts["n"] == true, names) end
+
+            result =
+              Lepton.Traceroute.trace(ip, first: first, max: max, queries: queries, wait: wait * 1000,
+                hop: fn hop -> IO.puts(ctx, Lepton.Traceroute.line(hop, name_of)) end)
+
+            :ets.delete(names)
+
+            case result do
+              {:ok, true} -> 0
+              {:ok, false} -> 1
+              {:error, why} -> IO.err(ctx, "traceroute: " <> why); 2
+            end
+
+          {:error, _} ->
+            IO.err(ctx, "traceroute: #{host}: name not found")
+            2
+        end
+    end
+  end
+
+  # A router's name (its PTR record, asked with a short wait) and address; -n: the address.
+  defp traceroute_name(addr, numeric?, names) do
+    a = to_string(:inet.ntoa(addr))
+
+    cond do
+      numeric? -> a
+      hit = :ets.lookup(names, a) |> List.first() -> elem(hit, 1)
+      true ->
+        name =
+          with {:ok, rev} <- Lepton.Dig.reverse(a),
+               {:ok, r} <- Lepton.Dig.query(hd(Lepton.Dig.system_servers()), rev, type: :ptr, timeout: 1000),
+               [ptr | _] <- Lepton.Dig.short(r) do
+            String.trim_trailing(ptr, ".")
+          else
+            _ -> a
+          end
+
+        shown = "#{name} (#{a})"
+        :ets.insert(names, {a, shown})
+        shown
+    end
+  end
+
   defcmd "ip", "show / manipulate network interfaces, addresses and routes", usage: "ip [addr|link|route]" do
     case args do
       [obj | _] when obj in ["r", "route"] -> routes(ctx)
