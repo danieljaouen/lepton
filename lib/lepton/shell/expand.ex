@@ -5,26 +5,56 @@ defmodule Lepton.Shell.Expand do
   """
 
   alias Lepton.Ctx
+  alias Lepton.Shell.Glob
 
   @doc "Expand a list of words into argv."
   def words(words, shell), do: Enum.flat_map(words, &word(&1, shell))
 
-  @doc "Expand one word into zero or more fields."
-  def word(parts, shell) do
+  @doc "Expand one word into zero or more fields (braces first: `{a,b}` is two words)."
+  def word(parts, shell), do: parts |> brace_words() |> Enum.flat_map(&expand_one(&1, shell))
+
+  defp expand_one(parts, shell) do
     segments = Enum.flat_map(parts, &part(&1, shell))
     fields = split_fields(segments)
 
     Enum.flat_map(fields, fn segs ->
       text = Enum.map_join(segs, fn {t, _} -> t end)
+      # (quoted characters stand for themselves: `"*".txt` matches only *.txt)
+      pattern = Enum.map_join(segs, fn {t, quoted} -> if quoted, do: Glob.escape(t), else: t end)
 
-      if Enum.any?(segs, fn {t, quoted} -> not quoted and String.contains?(t, ["*", "?", "["]) end) do
-        case glob(text, shell.ctx) do
+      if Glob.pattern?(pattern) do
+        # (nothing matching: the word as it was, as in sh and bash)
+        case Glob.expand(pattern, shell.ctx.cwd) do
           [] -> [text]
           matches -> matches
         end
       else
         [text]
       end
+    end)
+  end
+
+  # Brace expansion, on the word's unquoted characters only.
+  defp brace_words(parts) do
+    if Enum.any?(parts, &match?({:lit, t} when is_binary(t), &1) and String.contains?(elem(&1, 1), "{")) do
+      parts
+      |> Enum.flat_map(fn
+        {:lit, t} -> for c <- String.graphemes(t), do: {:ch, c}
+        p -> [p]
+      end)
+      |> Glob.braces()
+      |> Enum.map(&regroup/1)
+    else
+      [parts]
+    end
+  end
+
+  defp regroup(items) do
+    items
+    |> Enum.chunk_by(&match?({:ch, _}, &1))
+    |> Enum.flat_map(fn
+      [{:ch, _} | _] = chars -> [{:lit, Enum.map_join(chars, fn {:ch, c} -> c end)}]
+      others -> others
     end)
   end
 
@@ -227,14 +257,6 @@ defmodule Lepton.Shell.Expand do
   defp append(acc, ""), do: acc
   defp append({fields, cur, _}, piece), do: {fields, cur ++ [{piece, true}], true}
 
-  @doc "Expand a glob pattern relative to the context's cwd."
-  def glob(pattern, ctx) do
-    absolute? = String.starts_with?(pattern, "/")
-    full = if absolute?, do: pattern, else: Path.join(ctx.cwd, pattern)
-
-    full
-    |> Path.wildcard()
-    |> Enum.map(fn p -> if absolute?, do: p, else: Path.relative_to(p, ctx.cwd) end)
-    |> Enum.sort()
-  end
+  @doc "Expand a glob pattern relative to the context's cwd (`Lepton.Shell.Glob`)."
+  def glob(pattern, ctx), do: Glob.expand(pattern, ctx.cwd)
 end

@@ -26,7 +26,10 @@ The line editor follows oh-my-zsh's emacs bindings (`bindkey -e`):
   `C-x C-e` edits the line in `$EDITOR`; names with spaces or quotes
   complete as the shell reads them: `cat My\ Do`, Tab, gives
   `cat My\ Documents/`, and inside quotes (`cat "My Do`) they stay
-  quoted and the quote is closed after a file;
+  quoted and the quote is closed after a file; so do names with `*`,
+  `?`, `[ ]`, `{ }` or a leading `~` in them (`what\?.md`), so they're
+  read as names and not patterns. Tab on a pattern (`rm *.txt`, Tab)
+  puts the names it matches in its place;
 - Alt types accents: Alt+e then `e` is é, Alt+u then `u` is ü (see
   [Typing accents](accents.html)); for the Alt keys of the line editor
   (`M-b`, `M-f`, `M-.`, `M-c` ...) press Esc, then the key, as in zsh;
@@ -64,6 +67,44 @@ styles, `username show_always`, `hostname ssh_only = false`,
 `directory truncation_length = 1`, and your `git_branch` / `git_status`
 formats. If your character symbols are empty strings (stripped Nerd Font
 glyphs), starship's `❯` is used, or `>` on the Linux console.
+
+## Globbing and braces
+
+Unquoted `*`, `?` and `[...]` in a word match file names, and the word
+becomes the names it matches, sorted:
+
+```sh
+ls *.jpg             # every .jpg here
+rm ./._*             # the ._ files a Mac leaves (dot files need the dot)
+cat notes-?.txt      # notes-1.txt, notes-a.txt, ...
+ls [a-c]*            # names starting with a, b or c; [!a-c]* (or [^a-c]*): not
+ls [[:upper:]]*      # POSIX classes: [:alpha:], [:digit:], [:space:], ...
+ls **/*.ex           # in this folder and every one below (zsh's **)
+ls */                # just the folders
+```
+
+- `*` and `?` don't match a name's leading dot: `.*` matches dot files,
+  `*` doesn't; `.` and `..` are never matched.
+- The paths keep the way you wrote them: `../photos/*.jpg` gives
+  `../photos/a.jpg ...`.
+- Quoted, the characters are themselves: `"*".txt`, `'[x]'.txt` and
+  `\*.txt` all mean the file `*.txt`.
+- A pattern that matches nothing is left as it is (as in sh and bash), so
+  `ls *.none` says `ls: cannot access '*.none'`.
+- A variable's value isn't a pattern: with `p='*.md'`, `echo $p` prints
+  `*.md` (zsh's way).
+
+Braces make several words from one, before globbing: `{a,b,c}`, sequences
+`{1..10}`, `{01..10}` (zero-padded), `{a..z}`, `{10..0..2}` (a step), nested
+`{a,b{1,2}}` and side by side `{a,b}{1,2}`:
+
+```sh
+mkdir -p project/{src,test,docs}
+cp report.txt{,.bak}     # cp report.txt report.txt.bak
+echo photo-{1..3}.jpg    # photo-1.jpg photo-2.jpg photo-3.jpg
+```
+
+`{}` and `{x}` (no comma or `..`) and quoted braces stay as they are.
 
 ## Pipelines, redirection and jobs
 

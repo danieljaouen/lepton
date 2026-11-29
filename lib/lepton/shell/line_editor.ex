@@ -378,7 +378,77 @@ defmodule Lepton.Shell.LineEditor do
     # The word being completed, as the shell will read it: `my\ fi` and
     # `"my fi` are the word "my fi" (`quote`: the quote left open, if any).
     {prefix_text, word, quote} = last_word(before)
+    raw = String.slice(before, String.length(prefix_text)..-1//1)
 
+    # A pattern (`*.txt`, `IMG_0?.jpg`): Tab puts the names it matches in
+    # its place, as zsh does, each quoted.
+    case !s.shell.options[:plain] && quote == nil && glob_matches(s.shell, raw) do
+      {[_ | _] = matches, tilde} ->
+        start = String.length(prefix_text)
+        s = %{s | buf: delete_range(s.buf, start, s.pos), pos: start}
+        # (under ~/, the ~ stays the home folder)
+        quoted = Enum.map(matches, &if(tilde, do: "~" <> quote_text(String.slice(&1, 1..-1//1), nil, false), else: quote_text(&1, nil, false, true)))
+        insert(s, Enum.join(quoted, " ") <> " ")
+
+      _ ->
+        complete_word(s, prefix_text, word, quote)
+    end
+  end
+
+  # What a word with unquoted glob characters matches, `{paths, under ~/?}`
+  # (nil: it has none).
+  defp glob_matches(shell, raw) do
+    home = Lepton.Ctx.home(shell.ctx)
+
+    case word_pattern(raw) do
+      nil ->
+        nil
+
+      pattern ->
+        if Lepton.Shell.Glob.pattern?(pattern) do
+          {pattern, tilde} = if String.starts_with?(raw, "~/"), do: {Lepton.Shell.Glob.escape(home) <> String.slice(pattern, 1..-1//1), true}, else: {pattern, false}
+
+          matches =
+            pattern
+            |> Lepton.Shell.Glob.expand(shell.ctx.cwd)
+            |> Enum.map(&if(tilde, do: "~" <> String.replace_prefix(&1, home, ""), else: &1))
+
+          {matches, tilde}
+        end
+    end
+  end
+
+  @doc false
+  # A word as typed, as a glob pattern: quoted and backslashed characters
+  # escaped (they stand for themselves), the rest as it is. nil while a
+  # quote is open.
+  def word_pattern(raw), do: word_pattern(String.graphemes(raw), "")
+
+  defp word_pattern([], acc), do: acc
+  defp word_pattern(["\\", c | rest], acc), do: word_pattern(rest, acc <> Lepton.Shell.Glob.escape(c))
+
+  defp word_pattern(["'" | rest], acc) do
+    case Enum.split_while(rest, &(&1 != "'")) do
+      {inside, ["'" | rest]} -> word_pattern(rest, acc <> Lepton.Shell.Glob.escape(Enum.join(inside)))
+      _ -> nil
+    end
+  end
+
+  defp word_pattern(["\"" | rest], acc) do
+    case dq(rest, "") do
+      {inside, rest} -> word_pattern(rest, acc <> Lepton.Shell.Glob.escape(inside))
+      nil -> nil
+    end
+  end
+
+  defp word_pattern([c | rest], acc), do: word_pattern(rest, acc <> c)
+
+  defp dq([], _acc), do: nil
+  defp dq(["\"" | rest], acc), do: {acc, rest}
+  defp dq(["\\", c | rest], acc) when c in ["\"", "\\", "$", "`"], do: dq(rest, acc <> c)
+  defp dq([c | rest], acc), do: dq(rest, acc <> c)
+
+  defp complete_word(s, prefix_text, word, quote) do
     first_word? = String.trim(prefix_text) == "" or String.ends_with?(String.trim_trailing(prefix_text), ["|", ";", "&&", "||"])
 
     candidates =
@@ -391,7 +461,8 @@ defmodule Lepton.Shell.LineEditor do
 
     # What's added is quoted as the word is: a space after a backslash
     # outside quotes, as it is inside double quotes, closed with the word.
-    added = fn full -> quote_text(String.slice(full, String.length(word)..-1//1), quote, s.shell.options[:plain]) end
+    # (a ~ starting the word is a name, not the home folder)
+    added = fn full -> quote_text(String.slice(full, String.length(word)..-1//1), quote, s.shell.options[:plain], word == "") end
 
     case candidates do
       [] ->
@@ -452,10 +523,19 @@ defmodule Lepton.Shell.LineEditor do
   end
 
   @special ~c" \t\n'\"\\$`&;|<>()*?[]{}#!"
-  defp quote_text(text, _quote, true), do: text
-  defp quote_text(text, nil, _), do: text |> String.graphemes() |> Enum.map_join(&if(match?(<<c>> when c in @special, &1), do: "\\" <> &1, else: &1))
-  defp quote_text(text, "'", _), do: String.replace(text, "'", "'\\''")
-  defp quote_text(text, "\"", _), do: String.replace(text, ~r/(["\\$`])/, "\\\\\\1")
+  # Text as the shell reads it back literally: glob characters (* ? [ ]),
+  # braces, spaces and the rest backslashed outside quotes; a ~ too when
+  # it starts the word (`start`), where it would be the home folder.
+  defp quote_text(text, quote, plain, start \\ false)
+  defp quote_text(text, _quote, true, _start), do: text
+
+  defp quote_text(text, nil, _, start) do
+    text = text |> String.graphemes() |> Enum.map_join(&if(match?(<<c>> when c in @special, &1), do: "\\" <> &1, else: &1))
+    if start and String.starts_with?(text, "~"), do: "\\" <> text, else: text
+  end
+
+  defp quote_text(text, "'", _, _), do: String.replace(text, "'", "'\\''")
+  defp quote_text(text, "\"", _, _), do: String.replace(text, ~r/(["\\$`])/, "\\\\\\1")
 
   defp list_candidates(s, many) do
     tty = s.shell.ctx.tty

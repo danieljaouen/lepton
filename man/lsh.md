@@ -15,7 +15,8 @@ and write scripts in. It also answers to `sh`, `zsh` and `bash`.
 
 Emacs-style keys, as in oh-my-zsh: `C-a`/`C-e` start and end of line,
 `C-b`/`C-f` and `M-b`/`M-f` move, `M-t` swaps the words around the cursor, `C-k` and `C-u` kill, `C-w` kills a
-word, `C-y` yanks, `Tab` completes commands and paths, `C-x C-e` edits
+word, `C-y` yanks, `Tab` completes commands and paths (and puts in the
+names a pattern matches: `rm *.txt`, Tab), `C-x C-e` edits
 the line in `$EDITOR`, `C-l` clears the screen. Esc, then a key, is that
 key with Alt (`M-`), as in zsh.
 
@@ -36,8 +37,15 @@ turns green when it exists and red when it does not.
 - Redirection: `>`, `>>`, `<`, `2>`, `2>&1`, `&>`, `&>>`.
 - Quoting: `'single'` (literal), `"double"` (with `$` expansion), `\`.
 - Expansion: `$VAR`, `${VAR}`, `$?`, `$$`, `$!`, `$#`, `$@`, `$1`...,
-  `~`, `$(command)`, backquotes, `$((arithmetic))` and globs (`*`, `?`,
-  `[...]`).
+  `~`, `$(command)`, backquotes, `$((arithmetic))`.
+- Globs: `*`, `?`, `[abc]`, `[a-z]`, `[!a]` (or `[^a]`), `[[:alpha:]]`
+  and the other POSIX classes, `**/` (any folders below). Dot files only
+  for a pattern starting with a dot; the paths keep the way they were
+  written; quoted characters are literal; a pattern that matches nothing
+  stays as it is; a variable's value isn't globbed.
+- Braces, before globbing: `{a,b}`, `{1..10}`, `{01..10}`, `{a..e}`,
+  `{10..0..2}`, nested and side by side. `{}`, `{x}` and quoted braces
+  stay.
 - Control: `if ...; then ...; elif ...; else ...; fi`, `for X in ...;
   do ...; done`, `while ...; do ...; done`, `until ...`, `break [N]`,
   `continue [N]`.
@@ -67,6 +75,8 @@ The status of the last command run.
 
     lsh -c 'echo $1' x hello
     lsh backup.sh ~/notes
+    rm ./._*
+    mkdir -p project/{src,test,docs}
 
 ## SEE ALSO
 

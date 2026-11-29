@@ -76,6 +76,57 @@ defmodule Lepton.ShellTest do
       assert out == "/home/x\n"
     end
 
+    test "globbing: classes, dot files, paths kept as written, quoted characters literal, **" do
+      dir = tmp_dir()
+      File.mkdir_p!(Path.join(dir, "sub/deep"))
+      File.mkdir_p!(Path.join(dir, "other"))
+      for f <- ["a.txt", "b.txt", "c.md", ".hidden", "._mac.jpg", "sp ace.txt", "*.txt", "[x].txt", "sub/d.txt", "sub/deep/e.txt", "other/f.md"],
+          do: File.write!(Path.join(dir, f), "")
+
+      g = fn cmd -> elem(sh(cmd, cwd: Path.join(dir, "sub")), 0) end
+      e = fn cmd -> elem(sh(cmd, cwd: dir), 0) end
+      assert e.("echo *.txt") == "*.txt [x].txt a.txt b.txt sp ace.txt\n"
+      assert e.("echo ./*.md") == "./c.md\n"
+      assert g.("echo ../*.md ../other/*") == "../c.md ../other/f.md\n"
+      assert e.("echo [ab].txt; echo [!ab]?txt; echo [^a-b]*.txt") == "a.txt b.txt\n*.txt\n*.txt [x].txt sp ace.txt\n"
+      assert e.("echo [[:lower:]].txt") == "a.txt b.txt\n"
+      # dot files only for a pattern that starts with a dot
+      assert e.("echo .*") == "._mac.jpg .hidden\n"
+      assert e.("echo ._*") == "._mac.jpg\n"
+      refute e.("echo *") =~ "hidden"
+      # quoted characters are themselves
+      assert e.(~S(echo "*".txt '[x]'.txt \*.txt)) == "*.txt [x].txt *.txt\n"
+      assert e.(~S(echo "sp "*)) == "sp ace.txt\n"
+      # nothing matching: the word as written
+      assert e.("echo *.none") == "*.none\n"
+      assert e.("echo */") == "other/ sub/\n"
+      assert e.("echo */*.txt") == "sub/d.txt\n"
+      assert e.("echo **/*.txt") == "*.txt [x].txt a.txt b.txt sp ace.txt sub/d.txt sub/deep/e.txt\n"
+      assert e.("echo #{dir}/sub/*.txt") == "#{dir}/sub/d.txt\n"
+      # a pattern in a variable stays as it is (zsh's way; bash would glob it)
+      assert e.("p='*.md'; echo $p \"$p\"") == "*.md *.md\n"
+      # each match one argument, spaces and all
+      assert e.("for f in sp*; do echo \"[$f]\"; done") == "[sp ace.txt]\n"
+    end
+
+    test "brace expansion: lists, sequences, nesting; quoted braces and {} left alone" do
+      assert {"a b c\n", 0} = sh("echo {a,b,c}")
+      assert {"x1y x2y\n", 0} = sh("echo x{1,2}y")
+      assert {"a1 a2 b1 b2\n", 0} = sh("echo {a,b}{1,2}")
+      assert {"a b1 b2\n", 0} = sh("echo {a,b{1,2}}")
+      assert {"1 2 3 4 5\n", 0} = sh("echo {1..5}")
+      assert {"5 3 1\n", 0} = sh("echo {5..1..2}")
+      assert {"08 09 10\n", 0} = sh("echo {08..10}")
+      assert {"a b c\n", 0} = sh("echo {a..c}")
+      assert {"{a,b} {} {x} {1..}\n", 0} = sh(~S(echo "{a,b}" {} {x} {1..}))
+      assert {"file.bak file.txt\n", 0} = sh("echo file.{bak,txt}")
+      dir = tmp_dir()
+      assert {"", 0} = sh("mkdir -p p/{one,two}", cwd: dir)
+      assert File.dir?(Path.join(dir, "p/one")) and File.dir?(Path.join(dir, "p/two"))
+      # braces, then globbing
+      assert {"p/one p/two\n", 0} = sh("echo p/{o,t}*", cwd: dir)
+    end
+
     test "builtins change shell state" do
       dir = tmp_dir()
       File.mkdir_p!(Path.join(dir, "sub"))
@@ -259,6 +310,55 @@ defmodule Lepton.ShellTest do
       assert {:ok, {:list, [{{:pipeline, false, [{:simple, [], [_, word], []}]}, :fg}]}} = Lepton.Shell.Parser.parse(~S"cat My\ Documents/a\ b\'s.txt")
       assert word == [lit: "My", sq: " ", lit: "Documents/a", sq: " ", lit: "b", sq: "'", lit: "s.txt"]
       assert Lepton.Shell.LineEditor.last_word(~S"ls x | cat a\ b") == {"ls x | cat ", "a b", nil}
+    end
+
+    test "names with glob characters, braces and a leading ~ come back escaped, and lsh reads them back as the name" do
+      dir = tmp_dir("complete-glob")
+      for f <- ["[draft] *notes*.txt", "what?.md", "{a,b}.txt", "~tilde", "x#y!z.txt"], do: File.write!(Path.join(dir, f), "hi")
+      # (an unclosed [ is no pattern: the name completes)
+      assert {:ok, line} = complete("cat [d", dir)
+      assert line == ~S"cat [draft\]\ \*notes\*.txt "
+      assert {"hi", 0} = sh(line, cwd: dir)
+      assert complete(~S"cat \[d", dir) == {:ok, ~S"cat \[draft\]\ \*notes\*.txt "}
+      assert complete("cat wh", dir) == {:ok, ~S"cat what\?.md "}
+      assert complete(~S"cat \{", dir) == {:ok, ~S"cat \{a,b\}.txt "}
+      assert complete("cat x", dir) == {:ok, ~S"cat x\#y\!z.txt "}
+      assert complete(~S|cat "[d|, dir) == {:ok, ~S|cat "[draft] *notes*.txt" |}
+      assert complete("cat '{", dir) == {:ok, "cat '{a,b}.txt' "}
+      # and each reads back as the file
+      for {:ok, line} <- [complete(~S"cat \[d", dir), complete("cat wh", dir), complete(~S"cat \{", dir), complete("cat x", dir), complete(~S|cat "[d|, dir)] do
+        assert {"hi", 0} = sh(line, cwd: dir)
+      end
+      # a ~ that starts a name is escaped (unescaped, it's the home folder)
+      File.mkdir_p!(Path.join(dir, "only"))
+      File.write!(Path.join(dir, "only/~tilde"), "hi")
+      assert complete("cat only/", dir) == {:ok, "cat only/~tilde "}
+      assert complete("cat ", Path.join(dir, "only")) == {:ok, ~S"cat \~tilde "}
+      assert {"hi", 0} = sh(~S"cat \~tilde", cwd: Path.join(dir, "only"))
+    end
+
+    test "Tab on a pattern puts the names it matches in its place, quoted" do
+      dir = tmp_dir("complete-pattern")
+      File.mkdir_p!(Path.join(dir, "sub"))
+      for f <- ["a.txt", "b c.txt", "c.md", ".hidden.txt", "sub/d.txt"], do: File.write!(Path.join(dir, f), "")
+      assert complete("rm *.txt", dir) == {:ok, ~S"rm a.txt b\ c.txt "}
+      assert complete("rm ./*.md", dir) == {:ok, "rm ./c.md "}
+      assert complete("rm .*.txt", dir) == {:ok, "rm .hidden.txt "}
+      assert complete("rm s*/?.txt", dir) == {:ok, "rm sub/d.txt "}
+      # quoted, the characters are the name's: nothing to expand, completed as names
+      assert complete(~S"rm \*", dir) == {:ok, ~S"rm \*"}
+      # nothing matching: the pattern stays
+      assert complete("rm *.none", dir) == {:ok, "rm *.none"}
+      home = tmp_dir("complete-home")
+      File.write!(Path.join(home, "notes one.txt"), "")
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+      shell = Lepton.Shell.new(%Lepton.Ctx{cwd: dir, env: %{"HOME" => home, "PATH" => "/nonexistent", "TERM" => "xterm", "NO_COLOR" => "1"}, tty: tty, stdin: tty, stdout: tty, stderr: tty})
+      line = Task.async(fn -> Lepton.Shell.LineEditor.read(shell, "$ ") end)
+      Process.sleep(100)
+      Lepton.TTY.input(tty, "cat ~/no*\t")
+      Process.sleep(100)
+      Lepton.TTY.input(tty, "\r")
+      assert Task.await(line, 5000) == {:ok, ~S"cat ~/notes\ one.txt "}
     end
   end
 end
