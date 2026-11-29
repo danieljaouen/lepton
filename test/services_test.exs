@@ -147,7 +147,13 @@ defmodule Lepton.ServicesTest do
     assert {_, 0} = sh("svc restart web")
     assert {"hello from svc\n", 0} = sh("curl -s http://127.0.0.1:#{port}/")
     assert {_, 0} = sh("svc stop web")
-    assert {:error, _} = :gen_tcp.connect(~c"127.0.0.1", port, [], 500)
+    # (closed: at once on a fast machine, a moment later on an emulated one)
+    assert Enum.any?(1..30, fn _ ->
+             case :gen_tcp.connect(~c"127.0.0.1", port, [], 500) do
+               {:error, _} -> true
+               {:ok, s} -> :gen_tcp.close(s); Process.sleep(100); false
+             end
+           end)
   end
 
   test "stop_all stops every service (power-off)", %{units: units} do

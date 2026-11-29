@@ -23,13 +23,17 @@ ip addr               # addresses (also: ip link, ip route)
 ping -c 3 github.com
 nslookup github.com
 dig github.com MX     # DNS in full: dig @1.1.1.1 NAME TYPE, +short, -x ADDRESS
+whois github.com      # who it's registered to (also addresses, AS numbers)
 curl -sI https://trylepton.app/
 www https://trylepton.app/    # a text-mode web browser
 ```
 
 `dig` asks a DNS server (yours, or `@SERVER`) about a name and shows
 its whole answer, as BIND's dig does; `nslookup` just gives a name's
-addresses. `dhclient` re-runs DHCP on an interface. `curl` (also `wget`) fetches
+addresses. `whois` says who a name, an address or an AS number belongs
+to: it asks IANA, the registry, then the registrar, as the usual
+clients do, and for registries that have dropped WHOIS (`.app`, `.dev`
+and others) asks RDAP, its successor, instead. `dhclient` re-runs DHCP on an interface. `curl` (also `wget`) fetches
 over HTTP and HTTPS and can save to a file with `-o`.
 
 `ss` lists the sockets: what's listening, what's connected, and which
@@ -131,4 +135,4 @@ as soon as they're plugged in. See [USB, hubs and displays](usb.html).
 `wifi` reports when no adapter is present. Enterprise (802.1X) and
 WPA3-only networks aren't supported, and neither are hidden networks.
 
-<!-- commands: ip ifconfig ss dhclient ping nslookup dig curl www httpd wifi -->
+<!-- commands: ip ifconfig ss dhclient ping nslookup dig whois curl www httpd wifi -->

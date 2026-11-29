@@ -305,6 +305,43 @@ defmodule Lepton.Commands.Network do
     end
   end
 
+  defcmd "whois", "who a domain name, an IP address or an AS number belongs to (IANA, the registry, then the registrar)",
+    usage: "whois [-h SERVER] [-p PORT] [-n] [-v] NAME|ADDRESS|ASN" do
+    {opts, query} = getopt(args, "h:p:nv")
+
+    port =
+      case opts["p"] && Integer.parse(opts["p"]) do
+        nil -> 43
+        {p, ""} when p in 1..65535 -> p
+        _ -> :bad
+      end
+
+    cond do
+      query == [] or port == :bad ->
+        IO.err(ctx, "usage: whois [-h SERVER] [-p PORT] [-n] [-v] NAME|ADDRESS|ASN")
+        1
+
+      true ->
+        q = Enum.join(query, " ")
+
+        case Lepton.Whois.lookup(q, server: opts["h"], port: port, follow: opts["n"] != true, env: ctx.env) do
+          {:ok, answers} ->
+            for {server, text} <- answers do
+              # (-v, or several servers: which one said what)
+              if opts["v"] || length(answers) > 1, do: IO.puts(ctx, "% #{server}:\n")
+              IO.write(ctx, if(String.ends_with?(text, "\n"), do: text, else: text <> "\n"))
+              if length(answers) > 1, do: IO.puts(ctx, "")
+            end
+
+            0
+
+          {:error, why} ->
+            IO.err(ctx, "whois: " <> why)
+            1
+        end
+    end
+  end
+
   defcmd "ip", "show / manipulate network interfaces, addresses and routes", usage: "ip [addr|link|route]" do
     case args do
       [obj | _] when obj in ["r", "route"] -> routes(ctx)

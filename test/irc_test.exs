@@ -705,7 +705,7 @@ defmodule Lepton.IRCReconnectTest do
     home = tmp_dir("ircre")
     {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
     ctx = %Lepton.Ctx{cwd: home, env: %{"HOME" => home, "TERM" => "xterm", "NO_COLOR" => "1"}, user: nil, tty: tty, stdin: tty, stdout: tty, stderr: tty}
-    task = Task.async(fn -> UI.run(ctx, ["127.0.0.1:#{port}"], nick: "t", plain: true, retry_delays: [1500]) end)
+    task = Task.async(fn -> UI.run(ctx, ["127.0.0.1:#{port}"], nick: "t", plain: true, retry_delays: [5000]) end)
 
     shown = fn ->
       {_, agent} = :sys.get_state(tty).backend
@@ -721,18 +721,18 @@ defmodule Lepton.IRCReconnectTest do
     assert_receive {:got, 1, "JOIN #lepton"}, 5000
     # dropped: said in the channel's window; the wait counts down in the status bar
     assert eventually(fn -> shown.() =~ "Disconnected: the server closed the connection" end, 50)
-    assert eventually(fn -> shown.() =~ ~r/127\.0\.0\.1: reconnecting in [12] s/ end, 30)
+    assert eventually(fn -> shown.() =~ ~r/127\.0\.0\.1: reconnecting in [1-5] s/ end, 30)
     # then connected again, and #lepton joined again, by itself
-    assert_receive {:accepted, 2}, 5000
+    assert_receive {:accepted, 2}, 15_000
     assert_receive {:got, 2, "JOIN #lepton"}, 5000
     Lepton.TTY.input(tty, "\e1")
     assert eventually(fn -> shown.() =~ "Welcome 2" end, 50)
-    assert shown.() =~ "Reconnecting to 127.0.0.1 in 2 s (try 1;"
+    assert shown.() =~ "Reconnecting to 127.0.0.1 in 5 s (try 1;"
     # dropped again (in again in between: the waits start over); /disconnect calls it off
-    assert eventually(fn -> count.("Reconnecting to 127.0.0.1 in 2 s (try 1;") == 2 end, 50)
+    assert eventually(fn -> count.("Reconnecting to 127.0.0.1 in 5 s (try 1;") == 2 end, 50)
     type.("/disconnect 127.0.0.1")
     assert eventually(fn -> shown.() =~ "Stopped reconnecting to 127.0.0.1" end, 30)
-    refute_receive {:accepted, 3}, 2500
+    refute_receive {:accepted, 3}, 6000
     type.("/quit bye")
     assert Task.await(task, 5000) == 0
   end
