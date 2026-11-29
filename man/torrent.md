@@ -37,8 +37,12 @@ has it. Every piece is checked (SHA-1) before it's kept.
 
 ## KEYS
 
-- Up, Down (or `k`, `j`): choose.
+- Up, Down (or `k`, `j`): choose. The mouse: a click chooses, a double
+  click shows its folder, the wheel scrolls.
+- `/`: find one by typing parts of its name (see fzf(1)).
 - `a`: add (paste a magnet link, or type a file or address; Enter).
+  C-t there picks a `.torrent` file under your home folder by typing
+  parts of its path.
 - Space: stop or start the one chosen.
 - `d`: remove it (its files stay); `D`: remove it and delete its files
   (after a `y`).
@@ -62,4 +66,4 @@ has it. Every piece is checked (SHA-1) before it's kept.
 
 ## SEE ALSO
 
-play(1), https://trylepton.app/docs/torrents.html
+play(1), fzf(1), https://trylepton.app/docs/torrents.html

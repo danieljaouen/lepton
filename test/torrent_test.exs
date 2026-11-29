@@ -175,6 +175,31 @@ defmodule Lepton.TorrentTest do
     assert Lepton.Torrent.CLI.key(ctx, st, [t], "q") == :quit
   end
 
+  test "the full-screen list and the mouse: a click selects, a double click shows the folder, the wheel scrolls; / and C-t find" do
+    alias Lepton.Torrent.CLI
+    ts = for i <- 1..12, do: %{id: "#{i}", name: "T#{i}", state: :stopped, size: nil, done: 0, progress: nil, peers: 0, connecting: 0, down_rate: 0.0, up_rate: 0.0, eta: nil, dir: "/d/#{i}", error: nil}
+    ctx = %Lepton.Ctx{env: %{"HOME" => tmp_dir("torrenthome")}}
+    st = %{sel: 0, top: 0, last: nil, input: nil, confirm: nil, message: nil}
+    size = {24, 100}
+    # rows 2-3 are the first torrent, 4-5 the second (its detail line too)
+    st = CLI.key(ctx, st, ts, {:mouse, :press, :left, 5, 5, []}, size)
+    assert st.sel == 1
+    st = CLI.key(ctx, st, ts, {:mouse, :press, :left, 5, 4, []}, size)
+    assert st.sel == 1 and st.message == "In /d/2"
+    st = CLI.key(ctx, %{st | last: nil}, ts, {:mouse, :press, :left, 5, 6, []}, size)
+    assert st.sel == 2
+    # (below the last torrent, the keys' line: nothing)
+    assert CLI.key(ctx, st, ts, {:mouse, :press, :left, 5, 23, []}, size).sel == 2
+    st = CLI.key(ctx, st, ts, {:mouse, :press, :wheel_down, 5, 6, []}, size)
+    assert st.sel == 5
+    # scrolled: ten fit in 24 rows, the twelfth brought into view
+    shown = CLI.screen(%{st | sel: 11, top: 2}, ts, size)
+    assert Enum.any?(shown, &(&1 =~ "12. T12")) and not Enum.any?(shown, &(&1 =~ "1. T1 "))
+    assert CLI.key(ctx, st, ts, {:mouse, :press, :left, 5, 2, []}, size).sel == 0
+    assert {:find, _} = CLI.key(ctx, st, ts, "/", size)
+    assert {:pick, _} = CLI.key(ctx, %{st | input: ""}, ts, "C-t", size)
+  end
+
   test "the full-screen list on a terminal: empty, adding a torrent, its line, quitting (the download goes on)" do
     home = tmp_dir("torrenthome")
     {base, src} = album([{"clip.mp4", 50_000}])
@@ -198,9 +223,26 @@ defmodule Lepton.TorrentTest do
     Process.sleep(1300)
     # (not a torrent: "-d ..." is a path here; the message says so)
     assert shown.() =~ "-d #{base}/seed"
-    for k <- ["a" | String.graphemes(Path.join(base, "clip.torrent"))], do: Lepton.TTY.input(tty, k)
+    # C-t in the prompt: a .torrent file under the home folder, found by typing
+    File.mkdir_p!(Path.join(home, "Downloads/films"))
+    File.cp!(Path.join(base, "clip.torrent"), Path.join(home, "Downloads/films/clip.torrent"))
+    Lepton.TTY.input(tty, "a")
+    Process.sleep(100)
+    Lepton.TTY.input(tty, "\x14")
+    assert eventually(fn -> shown.() =~ "Torrent file:" end, 30)
+    for k <- String.graphemes("clip"), do: Lepton.TTY.input(tty, k)
+    assert eventually(fn -> shown.() =~ "Downloads/films/clip.torrent" end, 30)
+    Lepton.TTY.input(tty, "\r")
+    assert eventually(fn -> shown.() =~ "Add (magnet" and shown.() =~ "films/clip.torrent" end, 30)
     Lepton.TTY.input(tty, "\r")
     assert eventually(fn -> shown.() =~ "1. album" end, 30)
+    # / finds it by name
+    Lepton.TTY.input(tty, "/")
+    assert eventually(fn -> shown.() =~ "Find:" end, 30)
+    for k <- String.graphemes("alb"), do: Lepton.TTY.input(tty, k)
+    Process.sleep(200)
+    Lepton.TTY.input(tty, "\r")
+    assert eventually(fn -> shown.() =~ "1. album" and !(shown.() =~ "Find:") end, 30)
     Lepton.TTY.input(tty, "q")
     assert Task.await(task, 5000) == 0
     [t] = Torrent.list(ctx)
