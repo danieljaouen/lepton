@@ -879,4 +879,150 @@ defmodule Lepton.EditorTest do
     assert hd(Lepton.Git.log(repo, 10)).subject == "Four" and Editor.buf(st).kind == :magit
     refute st.quit
   end
+
+  describe "dired" do
+    defp dired(files) do
+      dir = tmp_dir("dired")
+      for f <- files do
+        path = Path.join(dir, f)
+        if String.ends_with?(f, "/"), do: File.mkdir_p!(path), else: (File.mkdir_p!(Path.dirname(path)); File.write!(path, "x" <> f))
+      end
+      ctx = %Lepton.Ctx{cwd: dir, env: %{"XDG_STATE_HOME" => tmp_dir("lestate"), "HOME" => dotfiles_home()}, tty: nil}
+      {Editor.init([dir], ctx), dir}
+    end
+
+    defp type(st, text), do: Enum.reduce(String.graphemes(text), st, &Editor.handle_key(&2, if(&1 == " ", do: "SPC", else: &1)))
+    defp names(st), do: Enum.map(Editor.buf(st).meta.entries, & &1.name)
+    defp goto(st, name), do: Editor.api(st, :set_cursor, {Enum.find_index(names(st), &(&1 == name)) + 2, 26})
+    defp marks(st), do: Editor.buf(st).meta.marks
+
+    test "a folder opens in dired: sizes, dates, names; RET opens a file, - goes up with the cursor on the folder" do
+      {st, dir} = dired(["photos/", "b.txt", "A.txt", "c.log"])
+      b = Editor.buf(st)
+      assert b.kind == :dired
+      assert names(st) == ["photos", "A.txt", "b.txt", "c.log"]
+      assert Buffer.line(b, 0) == "  #{dir}: (sorted by name)"
+      assert Buffer.line(b, 1) |> String.trim() == "../"
+      assert Buffer.line(b, 2) =~ ~r/^  +- \d{4}-\d\d-\d\d \d\d:\d\d photos\/$/
+      assert Buffer.line(b, 3) =~ ~r/^  +6 \d{4}-\d\d-\d\d \d\d:\d\d A\.txt$/
+      st = st |> goto("b.txt") |> keys("RET")
+      assert Editor.buf(st).path == Path.join(dir, "b.txt") and text(st) == "xb.txt"
+      # :e on a folder, too
+      st = st |> keys(":") |> type("e #{dir}/photos") |> keys("RET")
+      assert Editor.buf(st).kind == :dired and Editor.buf(st).meta.dir == Path.join(dir, "photos")
+      st = keys(st, "-")
+      assert Editor.buf(st).meta.dir == dir and cursor(st) == {2, 26}
+    end
+
+    test "d flags, x deletes the flagged after asking; D deletes now; u, U unmark" do
+      {st, dir} = dired(["a.txt", "b.txt", "c.txt", "keep.txt", "old/", "old/inner.txt"])
+      st = st |> goto("a.txt") |> keys("d d")
+      assert marks(st) == %{"a.txt" => "D", "b.txt" => "D"}
+      assert Buffer.line(Editor.buf(st), 3) |> String.starts_with?("D ")
+      st = st |> goto("b.txt") |> keys("u")
+      assert marks(st) == %{"a.txt" => "D"}
+      st = st |> goto("old") |> keys("d")
+      st = keys(st, "x")
+      assert st.minibuffer.prompt =~ "Delete 2 files (1 folder, with everything in it)?"
+      st = keys(st, "n")
+      assert File.exists?(Path.join(dir, "a.txt")) and st.message =~ "Nothing deleted"
+      st = keys(st, "x y")
+      refute File.exists?(Path.join(dir, "a.txt")) or File.exists?(Path.join(dir, "old"))
+      assert names(st) == ["b.txt", "c.txt", "keep.txt"] and marks(st) == %{} and st.message =~ "Deleted 2 files"
+      st = st |> goto("c.txt") |> keys("D")
+      assert st.minibuffer.prompt =~ "Delete c.txt?"
+      st = keys(st, "y")
+      assert names(st) == ["b.txt", "keep.txt"]
+      st = st |> goto("b.txt") |> keys("m m U")
+      assert marks(st) == %{}
+    end
+
+    test "% m marks by regexp, % d flags by regexp; R moves the marked into a folder, C copies" do
+      {st, dir} = dired(["IMG_1.jpg", "IMG_2.jpg", "notes.txt", "draft.tmp", "trip/"])
+      st = keys(st, "% m") |> type("^IMG_\\d\\.jpg$") |> keys("RET")
+      assert marks(st) == %{"IMG_1.jpg" => "*", "IMG_2.jpg" => "*"} and st.message =~ "2 files marked"
+      st = keys(st, "% d") |> type("\\.tmp$") |> keys("RET")
+      assert marks(st)["draft.tmp"] == "D"
+      st = keys(st, "% m") |> type("(") |> keys("RET")
+      assert st.message =~ "Invalid regexp"
+      st = keys(st, "R")
+      assert st.minibuffer.prompt =~ "Move 2 files into:"
+      st = st |> keys("C-u") |> type("trip") |> keys("RET")
+      assert File.exists?(Path.join(dir, "trip/IMG_1.jpg")) and File.exists?(Path.join(dir, "trip/IMG_2.jpg"))
+      assert names(st) == ["trip", "draft.tmp", "notes.txt"] and marks(st) == %{"draft.tmp" => "D"}
+      # C: one file, to a new name; then into a folder
+      st = st |> goto("notes.txt") |> keys("C")
+      assert st.minibuffer.text =~ "notes.txt"
+      st = st |> keys("C-u") |> type("notes copy.txt") |> keys("RET")
+      assert File.read!(Path.join(dir, "notes copy.txt")) == "xnotes.txt" and File.exists?(Path.join(dir, "notes.txt"))
+      st = st |> goto("notes.txt") |> keys("C C-u") |> type("trip/") |> keys("RET")
+      assert File.exists?(Path.join(dir, "trip/notes.txt"))
+      # copying onto a file that's there: refused
+      st = st |> goto("notes.txt") |> keys("C C-u") |> type("notes copy.txt") |> keys("RET")
+      assert st.message =~ "already there"
+    end
+
+    test "R renames one file (a buffer showing it follows); + makes a folder" do
+      {st, dir} = dired(["old.txt", "other.txt"])
+      st = st |> goto("old.txt") |> keys("RET")
+      file_buf = Editor.buf(st).id
+      st = keys(st, "SPC f j")
+      assert Editor.buf(st).kind == :dired
+      st = st |> goto("old.txt") |> keys("R")
+      assert st.minibuffer.prompt =~ "Rename or move old.txt to:"
+      st = st |> keys("C-u") |> type("new.txt") |> keys("RET")
+      assert names(st) == ["new.txt", "other.txt"] and cursor(st) == {2, 26}
+      assert st.buffers[file_buf].path == Path.join(dir, "new.txt") and st.buffers[file_buf].name == "new.txt"
+      st = keys(st, "+") |> type("made/deeper") |> keys("RET")
+      assert File.dir?(Path.join(dir, "made/deeper"))
+      st = keys(st, "+") |> type("top") |> keys("RET")
+      assert File.dir?(Path.join(dir, "top")) and cursor(st) == {3, 26}
+    end
+
+    test "i edits the names in place (wdired): C-c C-c renames, swaps too; C-c C-k cancels" do
+      {st, dir} = dired(["a.txt", "b.txt", "c.txt"])
+      st = st |> goto("c.txt") |> keys("i")
+      assert Editor.buf(st).kind == :wdired and not Editor.buf(st).read_only
+      # c.txt -> z.txt, and swap a and b
+      st = keys(st, "r z")
+      st = st |> Editor.api(:set_cursor, {2, 26}) |> keys("r b") |> Editor.api(:set_cursor, {3, 26}) |> keys("r a")
+      st = keys(st, "C-c C-c")
+      assert Editor.buf(st).kind == :dired
+      assert File.read!(Path.join(dir, "a.txt")) == "xb.txt" and File.read!(Path.join(dir, "b.txt")) == "xa.txt"
+      assert File.read!(Path.join(dir, "z.txt")) == "xc.txt" and st.message =~ "Renamed 3 files"
+      # :w renames too; C-c C-k leaves them
+      st = st |> goto("z.txt") |> keys("i") |> keys("r y") |> keys(":") |> type("w") |> keys("RET")
+      assert File.exists?(Path.join(dir, "y.txt"))
+      st = st |> goto("y.txt") |> keys("i r q C-c C-k")
+      assert File.exists?(Path.join(dir, "y.txt")) and Editor.buf(st).kind == :dired and names(st) == ["a.txt", "b.txt", "y.txt"]
+      # a line taken out: refused
+      st = st |> goto("y.txt") |> keys("i d d C-c C-c")
+      assert st.message =~ "added or removed"
+      st = keys(st, "C-c C-k")
+      assert Editor.buf(st).kind == :dired
+    end
+
+    test "s sorts by name, size, date; ? lists dired's keys; a double click opens" do
+      {st, dir} = dired(["small.txt", "big/", "medium.txt"])
+      File.write!(Path.join(dir, "medium.txt"), String.duplicate("m", 3000))
+      File.touch!(Path.join(dir, "small.txt"), {{2030, 1, 1}, {0, 0, 0}})
+      st = keys(st, "g r")
+      assert names(st) == ["big", "medium.txt", "small.txt"]
+      st = keys(st, "s")
+      assert Editor.buf(st).meta.sort == :size and hd(names(st)) == "medium.txt" and st.message =~ "biggest first"
+      assert Buffer.line(Editor.buf(st), 2) =~ " 2.9K "
+      st = keys(st, "s")
+      assert hd(names(st)) == "small.txt" and Buffer.line(Editor.buf(st), 0) =~ "sorted by date"
+      st = keys(st, "s")
+      assert Editor.buf(st).meta.sort == :name
+      st = keys(st, "?")
+      assert Editor.buf(st).name == "*Dired keys*" and text(st) =~ "% m" and text(st) =~ "flag for deletion"
+      st = keys(st, "q")
+      assert Editor.buf(st).kind == :dired
+      # a double click on medium.txt (screen row 3: the window's first row is 0)
+      click = {:mouse, :press, :left, 30, 3, []}
+      st = st |> Editor.handle_key(click) |> Editor.handle_key(click)
+      assert Editor.buf(st).path == Path.join(dir, "medium.txt")
+    end
+  end
 end

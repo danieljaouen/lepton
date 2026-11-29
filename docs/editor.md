@@ -233,6 +233,44 @@ everything folded under it (`u` brings it all back).
 Bindings that name commands `le` doesn't implement are listed as "not
 supported" by `keys` and `SPC h d b`, never silently dropped.
 
+## Folders: dired
+
+`le FOLDER` (and `:e FOLDER`, or `SPC f j` for the current file's folder)
+opens the folder in dired: one line for each file, with its size, date
+and name. Enter (or a double click) opens a file or folder, `-` goes up.
+
+```text
+  /home/you/photos: (sorted by name)
+                          ../
+       - 2026-11-20 09:12 trip/
+*   2.1M 2026-11-27 18:40 IMG_0001.jpg
+D    14K 2026-11-02 08:05 draft.tmp
+```
+
+| Keys | |
+|---|---|
+| `RET`, `-` | open, up a folder |
+| `d`, `x` | flag for deletion (`D` at the left), delete the flagged (after a `y`) |
+| `m`, `u`, `U` | mark (`*`), unmark, unmark all |
+| `% m`, `% d` | mark, or flag, the names a regular expression matches |
+| `R` | move or rename the marked files (or the one under the cursor) |
+| `C` | copy them: to a new name, or into a folder |
+| `D` | delete the marked files (or this one) now, after a `y` |
+| `+` | make a folder (`a/b` makes both) |
+| `i` (`C-x C-q`) | edit the names in place, then `C-c C-c` (`, c`, `:w`) renames, `C-c C-k` (`, k`) cancels |
+| `s` | sort by name, size (biggest first) or date (newest first), in turn |
+| `g r`, `q`, `?` | read the folder again, close, list these keys |
+
+`R` and `C` ask where to: a name (for one file) or a folder (ending in
+`/`, or one that's there), relative to the folder dired shows; `~/` is
+your home. A buffer showing a file you move follows it; one showing a
+file you delete closes (unless it has unsaved changes). Folders are
+deleted with everything in them, and the question says so.
+
+Editing names in place (`i`) renames several files at once, swaps
+included (`a` to `b` and `b` to `a`); change only the names, not the
+lines' number.
+
 ## Git from the editor
 
 `SPC g s` opens a magit-style status buffer: stage with `s`, unstage with

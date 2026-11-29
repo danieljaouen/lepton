@@ -68,6 +68,13 @@ between windows and on into neighbouring tmux panes.
 A paste from the terminal (bracketed paste) goes in exactly as copied,
 without auto-indent, in any mode.
 
+Folders open in dired (`le FOLDER`, `:e FOLDER`, `SPC f j`): `RET` (or a
+double click) opens, `-` goes up, `d` flags for deletion and `x` deletes
+the flagged, `m`/`u`/`U` mark and unmark, `% m`/`% d` mark or flag by
+regular expression, `R` moves or renames, `C` copies, `D` deletes now,
+`+` makes a folder, `i` edits names in place (`C-c C-c` renames, `C-c
+C-k` cancels), `s` sorts by name, size or date, `?` lists dired's keys.
+
 Options (`-...`) and `+LINE` arguments are accepted and ignored.
 
 ## OPTIONS

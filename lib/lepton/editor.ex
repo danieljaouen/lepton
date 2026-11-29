@@ -14,9 +14,11 @@ defmodule Lepton.Editor do
   """
 
   alias Lepton.{Keys, TTY}
-  alias Lepton.Editor.{Buffer, Fold, Keymap, Motion, Render, Magit}
+  alias Lepton.Editor.{Buffer, Dired, Fold, Keymap, Motion, Render, Magit}
 
   defstruct buffers: %{},
+            # (the last click: {window, line, time}, for a double click)
+            last_click: nil,
             order: [],
             windows: %{},
             layout: nil,
@@ -219,7 +221,15 @@ defmodule Lepton.Editor do
     case {action, button, window_at(st, x, y)} do
       {_, _, nil} -> st
       {:press, :left, {id, :mode_line}} -> if id == st.active, do: st, else: select_window(st, id)
-      {:press, :left, {id, pos}} -> st |> then(&if(&1.mode in [:visual, :visual_line, :visual_block], do: leave_visual(&1), else: &1)) |> focus(id) |> set_cursor(pos)
+      {:press, :left, {id, pos}} ->
+        st = st |> then(&if(&1.mode in [:visual, :visual_line, :visual_block], do: leave_visual(&1), else: &1)) |> focus(id) |> set_cursor(pos)
+        # A double click on a line of dired opens it.
+        now = System.monotonic_time(:millisecond)
+        double = match?({^id, l, t} when l == elem(pos, 0) and now - t < 400, st.last_click)
+
+        if double and buf(st).kind == :dired,
+          do: Dired.action(%{st | last_click: nil}, :special_open),
+          else: %{st | last_click: {id, elem(pos, 0), now}}
       {:drag, :left, {id, pos}} when id == st.active and st.mode not in [:insert, :replace] ->
         st = if st.mode in [:visual, :visual_line, :visual_block], do: st, else: do_action(st, :visual, 1)
         set_cursor(st, pos)
@@ -356,7 +366,7 @@ defmodule Lepton.Editor do
       nil ->
         b =
           if File.dir?(path) do
-            dired_buffer(path)
+            Dired.buffer(path)
           else
             try do
               Buffer.from_file(path)
@@ -512,6 +522,10 @@ defmodule Lepton.Editor do
   }
   @commit_insert %{["C-c", "C-c"] => :commit_finish, ["C-c", "C-k"] => :commit_cancel}
 
+  # wdired (dired's names edited in place): the same keys rename or cancel.
+  @wdired_normal Map.new(@commit_normal, fn {k, a} -> {k, if(a == :commit_finish, do: :wdired_finish, else: :wdired_cancel)} end)
+  @wdired_insert %{["C-c", "C-c"] => :wdired_finish, ["C-c", "C-k"] => :wdired_cancel}
+
   defp normal_key(st, key) do
     cond do
       st.pending == [] and st.operator == nil and key == "q" and st.macro_rec != nil ->
@@ -531,7 +545,12 @@ defmodule Lepton.Editor do
 
       true ->
         seq = st.pending ++ [key]
-        table = if buf(st).kind == :commit, do: Map.merge(st.km.normal, @commit_normal), else: st.km.normal
+        table =
+          case buf(st).kind do
+            :commit -> Map.merge(st.km.normal, @commit_normal)
+            :wdired -> Map.merge(st.km.normal, @wdired_normal)
+            _ -> st.km.normal
+          end
 
         case Keymap.lookup(table, seq) do
           {:action, action} ->
@@ -1088,6 +1107,8 @@ defmodule Lepton.Editor do
   def do_action(st, :append_eol, _), do: enter_insert(st) |> then(&set_cursor(&1, {elem(cursor(&1), 0), Buffer.line_length(buf(&1), elem(cursor(&1), 0))}))
 
   def do_action(st, :commit_finish, _), do: st |> exit_insert_if_needed() |> save() |> close_commit()
+  def do_action(st, :wdired_finish, _), do: st |> exit_insert_if_needed() |> Dired.wdired_finish()
+  def do_action(st, :wdired_cancel, _), do: st |> exit_insert_if_needed() |> Dired.wdired_cancel()
   def do_action(st, :commit_cancel, _), do: st |> exit_insert_if_needed() |> close_commit() |> msg("Commit canceled")
 
   def do_action(st, :open_below, _) do
@@ -1569,7 +1590,7 @@ defmodule Lepton.Editor do
 
   defp dir_of(st) do
     case buf(st) do
-      %{kind: :dired, meta: %{dir: d}} -> d
+      %{kind: k, meta: %{dir: d}} when k in [:dired, :wdired] -> d
       %{path: p} when is_binary(p) -> Path.dirname(p)
       _ -> st.ctx.cwd
     end
@@ -1695,6 +1716,7 @@ defmodule Lepton.Editor do
     b = buf(st)
 
     cond do
+      b.kind == :wdired -> Dired.wdired_finish(st)
       b.kind not in [:file, :scratch, :commit] -> st
       b.path == nil -> prompt(st, :write_file, "Write file: ", dir_of(st) <> "/")
       true ->
@@ -1828,17 +1850,6 @@ defmodule Lepton.Editor do
         nb = %{Buffer.new(name, text, kind: kind, mode: "Special", meta: meta, read_only: true) | id: b.id}
         st |> put_buf(nb) |> show_buffer(b.id)
     end
-  end
-
-  defp dired_buffer(dir) do
-    entries =
-      case File.ls(dir) do
-        {:ok, names} -> Enum.sort_by(names, &{not File.dir?(Path.join(dir, &1)), &1})
-        _ -> []
-      end
-
-    lines = ["  #{dir}:", "  ../"] ++ Enum.map(entries, fn n -> "  " <> n <> if(File.dir?(Path.join(dir, n)), do: "/", else: "") end)
-    Buffer.new(Path.basename(dir) <> "/", Enum.join(lines, "\n"), kind: :dired, mode: "Dired", meta: %{dir: dir, cursor: {2, 2}}, path: dir, read_only: true)
   end
 
   # -- windows ---------------------------------------------------------------------------
@@ -2271,7 +2282,12 @@ defmodule Lepton.Editor do
   defp insert_dispatch(st, key, e1) do
     seq = st.pending ++ [key]
     table = if st.completion, do: Map.merge(st.km.insert, st.km.completion), else: st.km.insert
-    table = if buf(st).kind == :commit, do: Map.merge(table, @commit_insert), else: table
+    table =
+      case buf(st).kind do
+        :commit -> Map.merge(table, @commit_insert)
+        :wdired -> Map.merge(table, @wdired_insert)
+        _ -> table
+      end
 
     case Keymap.lookup(table, seq) do
       {:action, action} -> insert_action(%{st | pending: []}, action) |> update_completion(action)
@@ -2484,7 +2500,12 @@ defmodule Lepton.Editor do
   defp special_key(st, key) do
     seq = st.pending ++ [key]
     b = buf(st)
-    table = if b.kind == :magit, do: Map.merge(st.km.special, st.km.magit), else: st.km.special
+    table =
+      case b.kind do
+        :magit -> Map.merge(st.km.special, st.km.magit)
+        :dired -> Map.merge(st.km.special, st.km.dired)
+        _ -> st.km.special
+      end
 
     case Keymap.lookup(table, seq) do
       {:action, action} -> special_action(%{st | pending: []}, action)
@@ -2500,6 +2521,10 @@ defmodule Lepton.Editor do
     end
   end
 
+  @dired_actions [:special_open, :special_refresh, :dired_up, :dired_flag, :dired_mark, :dired_unmark, :dired_unmark_all,
+                  :dired_mark_regexp, :dired_flag_regexp, :dired_execute, :dired_delete, :dired_rename, :dired_copy,
+                  :dired_mkdir, :dired_sort, :dired_wdired, :dired_help]
+
   defp special_action(st, action) do
     b = buf(st)
 
@@ -2509,25 +2534,11 @@ defmodule Lepton.Editor do
       :goto_first -> move(st, "gg")
       :goto_last -> move(st, "G")
       :quit_special -> quit_window(st, true)
-      :dired_up when b.kind == :dired -> visit(st, Path.dirname(b.meta.dir))
-      :special_open when b.kind == :dired -> dired_open(st)
+      a when b.kind == :dired and a in @dired_actions -> Dired.action(st, a)
       :special_open when b.kind == :list -> goto_grep_result(st)
-      :special_refresh when b.kind == :dired -> special_buffer(st, b.name, :dired, Buffer.text(dired_buffer(b.meta.dir)), b.meta)
       a when b.kind in [:magit, :log] -> Magit.action(st, a)
       :special_open when b.kind == :help -> st
       other -> do_action(st, other, nil)
-    end
-  end
-
-  defp dired_open(st) do
-    b = buf(st)
-    {l, _} = cursor(st)
-    name = Buffer.line(b, l) |> String.trim() |> String.trim_trailing("/")
-
-    cond do
-      l == 0 -> st
-      name == ".." -> visit(st, Path.dirname(b.meta.dir))
-      true -> visit(st, Path.join(b.meta.dir, name))
     end
   end
 
@@ -2553,7 +2564,7 @@ defmodule Lepton.Editor do
             mb = %{mb | text: a <> t <> b, pos: mb.pos + String.length(t), selected: 0}
             st = %{st | minibuffer: mb}
 
-            if mb.kind in [:confirm_quit, :confirm_delete, :describe_key] do
+            if mb.kind in [:confirm_quit, :confirm_delete, :describe_key] or match?({:confirm, _}, mb.kind) do
               minibuffer_action(st, :mb_accept)
             else
               refresh_candidates(st) |> incremental_search()
@@ -2806,6 +2817,8 @@ defmodule Lepton.Editor do
         msg(st, "#{text} runs #{action}")
 
       {:magit, fun} -> fun.(st, text)
+      {:call, fun} -> fun.(st, text)
+      {:confirm, fun} -> fun.(st, text)
       _ -> st
     end
   end

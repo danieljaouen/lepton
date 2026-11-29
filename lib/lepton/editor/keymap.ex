@@ -240,6 +240,14 @@ defmodule Lepton.Editor.Keymap do
     {"C-l", :redraw}, {"v", :visual}, {"y y", :yank_line}
   ]
 
+  # Only in dired (Lepton.Editor.Dired): marks, deleting, moving, copying.
+  @dired [
+    {"d", :dired_flag}, {"m", :dired_mark}, {"u", :dired_unmark}, {"U", :dired_unmark_all},
+    {"% m", :dired_mark_regexp}, {"% d", :dired_flag_regexp}, {"x", :dired_execute}, {"D", :dired_delete},
+    {"R", :dired_rename}, {"C", :dired_copy}, {"+", :dired_mkdir}, {"s", :dired_sort},
+    {"i", :dired_wdired}, {"C-x C-q", :dired_wdired}, {"?", :dired_help}, {"^", :dired_up}
+  ]
+
   # Only in magit's status buffer: elsewhere (search results, dired, help,
   # logs) b, w, e and the rest are motions, as in Vim.
   @magit [
@@ -257,7 +265,7 @@ defmodule Lepton.Editor.Keymap do
 
   @completion [{"TAB", :completion_accept}, {"RET", :completion_accept_or_newline}, {"ESC", :completion_abort}]
 
-  defstruct normal: %{}, visual: %{}, insert: %{}, special: %{}, magit: %{}, minibuffer: %{}, completion: %{},
+  defstruct normal: %{}, visual: %{}, insert: %{}, special: %{}, magit: %{}, dired: %{}, minibuffer: %{}, completion: %{},
             labels: @labels, user: [], unsupported: []
 
   @doc "Build keymaps from defaults plus the user's Spacemacs bindings."
@@ -268,6 +276,7 @@ defmodule Lepton.Editor.Keymap do
       insert: to_map(@insert),
       special: to_map(@special ++ Enum.map(@leader, fn {k, a, _} -> {k, a} end)),
       magit: to_map(@magit),
+      dired: to_map(@dired),
       minibuffer: to_map(@minibuffer),
       completion: to_map(@completion),
       labels: Map.merge(@labels, Map.new(@leader, fn {k, _, label} -> {Keys.parse(k), label} end))

@@ -470,7 +470,7 @@ defmodule Lepton.SSHTest do
 
     # ~. at the start of a line disconnects; a ~ elsewhere is sent.
     TTY.input(tty, "a~b\r")
-    assert eventually(fn -> Capture.output(agent) =~ "a~b" end)
+    assert eventually(fn -> Capture.output(agent) =~ "a~b" end, 250)
     TTY.input(tty, "~.")
     assert Task.await(session, 5000) == 255
     assert Capture.output(agent) =~ "Connection to 127.0.0.1 closed."
