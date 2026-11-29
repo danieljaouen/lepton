@@ -2,7 +2,9 @@ defmodule Lepton.Cron do
   @moduledoc """
   cron: run commands at set times, from each account's crontab.
 
-  `crontab` installs a user's table in `/var/lib/lepton/cron/USER` (kept
+  The system's own jobs are in `/etc/crontab` (logrotate, hourly and at
+  boot), whose lines name the user they run as. `crontab` installs a
+  user's table in `/var/lib/lepton/cron/USER` (kept
   on an installed system); `crond`, run by the `cron` service (on by
   default), checks the tables every minute and runs what is due, as the
   table's owner, in their home directory. What the jobs print goes to
@@ -101,6 +103,57 @@ defmodule Lepton.Cron do
       end)
 
     if errors == [], do: {:ok, Enum.reverse(jobs)}, else: {:error, Enum.reverse(errors)}
+  end
+
+  @doc """
+  The system table (`/etc/crontab`), whose lines name the user after the
+  schedule: `MIN HOUR DOM MON DOW USER COMMAND`, `@hourly USER COMMAND`.
+  `{:ok, [{user, job}]}` or `{:error, [{line, message}]}`.
+  """
+  def parse_system(text) do
+    {lines, users} =
+      text
+      |> String.split("\n")
+      |> Enum.with_index(1)
+      |> Enum.map_reduce(%{}, fn {raw, n}, users ->
+        line = String.trim(raw)
+
+        cond do
+          line == "" or String.starts_with?(line, "#") or Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_]*\s*=/, line) ->
+            {raw, users}
+
+          String.starts_with?(line, "@") ->
+            case String.split(line, ~r/\s+/, parts: 3) do
+              [sched, user, cmd] -> {sched <> " " <> cmd, Map.put(users, n, user)}
+              _ -> {line, users}
+            end
+
+          true ->
+            case String.split(line, ~r/\s+/, parts: 7) do
+              [a, b, c, d, e, user, cmd] -> {Enum.join([a, b, c, d, e, cmd], " "), Map.put(users, n, user)}
+              _ -> {line, users}
+            end
+        end
+      end)
+
+    with {:ok, jobs} <- parse(Enum.join(lines, "\n")) do
+      {:ok, for(job <- jobs, do: {Map.get(users, job.line, "root"), job})}
+    end
+  end
+
+  @system "/etc/crontab"
+
+  defp system_jobs do
+    case File.read(Application.get_env(:lepton, :system_crontab, @system)) do
+      {:ok, text} ->
+        case parse_system(text) do
+          {:ok, jobs} -> jobs
+          {:error, _} -> []
+        end
+
+      _ ->
+        []
+    end
   end
 
   defp unquote_value(v) do
@@ -261,14 +314,28 @@ defmodule Lepton.Cron do
   every table. `log` gets each line to log. Returns the job processes.
   """
   def run_due(time, log, opts \\ []) do
-    for user <- users(),
-        account = Users.get(user),
-        account != nil,
-        {:ok, jobs} <- [parse(read(user) || "")],
-        job <- jobs,
-        if(time == :reboot, do: job.reboot == true, else: due?(job, time)) do
-      start(job, account, log, opts)
-    end
+    due = fn job -> if(time == :reboot, do: job.reboot == true, else: due?(job, time)) end
+
+    users_jobs =
+      for user <- users(),
+          account = Users.get(user),
+          account != nil,
+          {:ok, jobs} <- [parse(read(user) || "")],
+          job <- jobs,
+          due.(job) do
+        start(job, account, log, opts)
+      end
+
+    # (and the system's, /etc/crontab: as the user each line names)
+    system =
+      for {user, job} <- system_jobs(),
+          account = Users.get(user),
+          account != nil,
+          due.(job) do
+        start(job, account, log, opts)
+      end
+
+    users_jobs ++ system
   end
 
   defp start(job, account, log, opts) do

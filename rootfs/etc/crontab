@@ -1,0 +1,8 @@
+# The system's jobs, run by cron (Lepton.Cron) as the user each line names:
+# minute hour day-of-month month day-of-week USER command (as crontab(5)).
+# Your own jobs go in your crontab (crontab -e).
+
+# Rotate the logs (logrotate decides what's due; hourly, so a machine
+# that's often off still rotates, and at every boot).
+17 * * * * root logrotate /etc/logrotate.conf
+@reboot root logrotate /etc/logrotate.conf

@@ -1,0 +1,18 @@
+# Lepton's own logs. Their programs open them again by name, so a new
+# one starts by itself after a rotation (nocreate).
+
+# Lepton's log (and the kernel's messages): also rolled to messages.0 at
+# 4 MiB by Lepton itself.
+/var/log/messages {
+    weekly
+    rotate 4
+    maxsize 2M
+    nocreate
+}
+
+# The services' logs (svc logs NAME).
+/var/lib/lepton/log/*.log {
+    weekly
+    rotate 4
+    nocreate
+}

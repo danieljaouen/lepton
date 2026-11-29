@@ -721,6 +721,49 @@ defmodule Lepton.Commands.System do
     end
   end
 
+  defcmd "logrotate", "rotate, compress and remove old logs, as their configuration says (/etc/logrotate.conf)",
+    usage: "logrotate [-dfv] [-s STATEFILE] [CONFIG...]" do
+    {o, files} = Lepton.Args.getopt(args, "dfvs:m:")
+    o = Map.new(o, fn {k, v} -> {Map.get(%{"debug" => "d", "force" => "f", "verbose" => "v", "state" => "s", "mail" => "m"}, k, k), v} end)
+    files = if files == [], do: ["/etc/logrotate.conf"], else: Enum.map(files, &Lepton.Ctx.path(ctx, &1))
+    verbose = o["v"] || o["d"]
+    if o["d"], do: IO.puts(ctx, "(debug: nothing will be changed)")
+
+    case Lepton.Logrotate.read(files) do
+      {:error, msg} ->
+        IO.err(ctx, "logrotate: " <> String.replace(msg, "\n", "\nlogrotate: "))
+        1
+
+      {:ok, entries} ->
+        run_script = fn script, arg ->
+          Lepton.Shell.run_string(script, args: [arg], cwd: "/", env: ctx.env, stdout: ctx.stdout, stderr: ctx.stderr, user: ctx.user)
+        end
+
+        result =
+          Lepton.Logrotate.run(entries,
+            force: o["f"] == true,
+            debug: o["d"] == true,
+            state: o["s"] && Lepton.Ctx.path(ctx, o["s"]),
+            say: if(verbose, do: &IO.puts(ctx, &1), else: fn _ -> :ok end),
+            run: run_script
+          )
+
+        case result do
+          {:ok, _} ->
+            0
+
+          {:error, msgs, _} ->
+            for m <- msgs, do: IO.err(ctx, "logrotate: " <> m)
+            1
+        end
+    end
+  end
+
+  defcmd "flock", "run a command holding a lock on a file, so two copies of it don't run at once (as util-linux's flock)",
+    usage: "flock [-s|-x] [-n] [-w SECONDS] [-E CODE] FILE (COMMAND [ARG...] | -c COMMANDS)" do
+    flock(args, ctx)
+  end
+
   defcmd "sync", "flush filesystem buffers", usage: "sync" do
     Sys.sync()
     0
@@ -972,5 +1015,126 @@ defmodule Lepton.Commands.System do
       {^port, {:data, d}} -> IO.write(ctx, d); native_loop(port, ctx)
       {^port, {:exit_status, s}} -> s
     end
+  end
+
+  # -- flock ------------------------------------------------------------------------------------------
+  #
+  # The lock is the kernel's (flock(2)), so native programs and other
+  # Lepton commands respect it: busybox's flock takes it and holds it,
+  # running `cat` (which waits on its input), and says so; the command
+  # runs; closing busybox's input lets the lock go.
+
+  defp flock(args, ctx), do: flock_opts(args, %{shared: false, nb: false, wait: nil, code: 1}, ctx)
+
+  defp flock_opts([o | rest], opts, ctx) when o in ["-s", "--shared"], do: flock_opts(rest, %{opts | shared: true}, ctx)
+  defp flock_opts([o | rest], opts, ctx) when o in ["-x", "-e", "--exclusive"], do: flock_opts(rest, %{opts | shared: false}, ctx)
+  defp flock_opts([o | rest], opts, ctx) when o in ["-n", "--nb", "--nonblock"], do: flock_opts(rest, %{opts | nb: true}, ctx)
+  defp flock_opts([o | rest], opts, ctx) when o in ["-o", "--close"], do: flock_opts(rest, opts, ctx)
+
+  defp flock_opts([o, secs | rest], opts, ctx) when o in ["-w", "--timeout", "--wait"] do
+    case Float.parse(secs) do
+      {s, ""} -> flock_opts(rest, %{opts | wait: round(s * 1000)}, ctx)
+      _ -> flock_usage(ctx, "-w: #{secs} isn't a number of seconds")
+    end
+  end
+
+  defp flock_opts([o, code | rest], opts, ctx) when o in ["-E", "--conflict-exit-code"] do
+    case Integer.parse(code) do
+      {c, ""} -> flock_opts(rest, %{opts | code: c}, ctx)
+      _ -> flock_usage(ctx, "-E: #{code} isn't a number")
+    end
+  end
+
+  defp flock_opts(["-u" | _], _opts, ctx), do: flock_usage(ctx, "-u (unlock a file descriptor) isn't supported: flock FILE COMMAND holds the lock while COMMAND runs")
+
+  defp flock_opts([file | rest], opts, ctx) do
+    command =
+      case rest do
+        [c, cmd] when c in ["-c", "--command"] -> cmd
+        [] -> nil
+        argv -> Enum.map_join(argv, " ", &Lepton.Shell.Options.quote_value/1)
+      end
+
+    cond do
+      file =~ ~r/^\d+$/ -> flock_usage(ctx, "a file descriptor (flock #{file}) isn't supported: flock FILE COMMAND holds the lock while COMMAND runs")
+      command == nil -> flock_usage(ctx, "a command is needed")
+      true -> flock_run(Lepton.Ctx.path(ctx, file), command, opts, ctx)
+    end
+  end
+
+  defp flock_opts([], _opts, ctx), do: flock_usage(ctx, nil)
+
+  defp flock_usage(ctx, msg) do
+    if msg, do: IO.err(ctx, "flock: " <> msg)
+    IO.err(ctx, "usage: flock [-s|-x] [-n] [-w SECONDS] [-E CODE] FILE (COMMAND [ARG...] | -c COMMANDS)")
+    64
+  end
+
+  defp flock_run(path, command, opts, ctx) do
+    # (the lock file is made if need be, as the user's)
+    unless File.exists?(path), do: Lepton.Users.own_new(ctx, path, fn -> File.touch(path) end)
+
+    case flock_take(path, opts) do
+      {:ok, holder} ->
+        try do
+          Lepton.Shell.run_string(command, cwd: ctx.cwd, env: ctx.env, stdin: ctx.stdin, stdout: ctx.stdout, stderr: ctx.stderr, tty: ctx.tty, user: ctx.user)
+        after
+          flock_release(holder)
+        end
+
+      :busy ->
+        opts.code
+
+      {:error, msg} ->
+        IO.err(ctx, "flock: #{msg}")
+        1
+    end
+  end
+
+  @doc false
+  # Take the lock on `path`: `{:ok, holder}` (a port holding it), `:busy`
+  # (-n, or -w ran out), or `{:error, message}`.
+  def flock_take(path, opts) do
+    if not File.exists?(path) do
+      {:error, "#{path}: no such file or folder"}
+    else
+      flags = [if(opts.shared, do: "-s", else: "-x")] ++ if(opts.nb, do: ["-n"], else: [])
+      # (busybox by its path, as Lepton's own environment may have no PATH)
+      args = ["flock"] ++ flags ++ [path, "/bin/busybox", "sh", "-c", "echo locked; exec /bin/busybox cat"]
+      port = Port.open({:spawn_executable, "/bin/busybox"}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: args, env: [{~c"PATH", ~c"/bin:/usr/bin"}]])
+
+      receive do
+        {^port, {:data, "locked" <> _}} -> {:ok, port}
+        {^port, {:exit_status, _}} -> :busy
+        {^port, {:data, other}} ->
+          flock_release(port)
+          {:error, String.trim(other)}
+      after
+        opts.wait || :infinity ->
+          flock_release(port)
+          :busy
+      end
+    end
+  end
+
+  @doc false
+  def flock_release(port) do
+    os = with {:os_pid, p} <- Port.info(port, :os_pid), do: p, else: (_ -> nil)
+
+    try do
+      Port.close(port)
+    catch
+      _, _ -> :ok
+    end
+
+    # (cat ends when its input closes; busybox's flock with it, letting the lock go)
+    if os, do: Lepton.Sys.shim("kill", [Integer.to_string(os)])
+    receive do
+      {^port, {:exit_status, _}} -> :ok
+    after
+      0 -> :ok
+    end
+
+    true
   end
 end

@@ -93,6 +93,33 @@ installed system keeps `/var/log` on its data partition:
 When the log reaches 4 MiB, it moves to `messages.0` (replacing the one
 there) and a new one starts.
 
+`logrotate` keeps the logs from growing: once a week (or at 2 MiB, for
+`messages`) it moves each to a dated, compressed copy
+(`messages-20261129.gz`) and keeps the last four. It runs hourly and at
+boot (`/etc/crontab`, from [cron](cron.html)) and decides what's due
+itself, from when each log was last rotated, so a machine that's often
+off still rotates. Its settings are Linux's: `/etc/logrotate.conf`, and a
+file for each set of logs in `/etc/logrotate.d/` (Lepton's own are in
+`/etc/logrotate.d/lepton`). For your own logs, add a file there:
+
+```text
+/home/me/app/*.log {
+    daily
+    rotate 7
+    compress
+    missingok
+    notifempty
+    postrotate
+        svc restart myapp
+    endscript
+}
+```
+
+```sh
+sudo logrotate -d /etc/logrotate.conf   # what it would do, changing nothing
+sudo logrotate -f /etc/logrotate.conf   # rotate everything now
+```
+
 ## Power
 
 `poweroff` (also `halt`, `shutdown`) and `reboot` stop services, flush the

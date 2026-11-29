@@ -80,4 +80,25 @@ sudo svc disable --now cron
 Crontabs are kept in `/var/lib/lepton/cron`, so on an installed system
 they survive restarts. Root manages anyone's with `crontab -u USER`.
 
+## The system's jobs
+
+`/etc/crontab` holds the system's own jobs, and its lines name the user
+each runs as, after the schedule:
+
+```text
+17 * * * * root logrotate /etc/logrotate.conf
+@reboot root logrotate /etc/logrotate.conf
+```
+
+Lepton's runs [logrotate](system.html#logs) hourly and at boot. Add your
+own lines there (`sudo le /etc/crontab`; on an installed system your
+changes to `/etc` are kept), or use your crontab.
+
+To keep a job from running twice at once (one that may take longer than
+its interval), run it under `flock`:
+
+```text
+*/5 * * * * flock -n /tmp/sync.lock rsync -a ~/notes/ backup:/notes/
+```
+
 <!-- commands: crontab crond -->
