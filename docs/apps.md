@@ -148,8 +148,13 @@ they get one of their own (full-screen programs such as `htop`, `vim` or
 A command with the name of one of Lepton's own (`ls`, `grep`, `ssh`...)
 doesn't replace it: `app run PACKAGE COMMAND` runs the package's.
 
+A package's settings files (its `/etc`, such as `/etc/nginx/nginx.conf`)
+are put in `/etc` when it's installed, where its programs look for them,
+unless a file is already there; on an installed system your edits to
+them are kept (see [Storage and persistence](system.html#storage-and-persistence)).
+
 What doesn't come along is what a package's install scripts would do on
-Alpine: users and groups it creates, files it writes in `/etc`, and its
+Alpine: users and groups it creates, files they would generate, and its
 service (OpenRC). Command-line programs (`htop`, `jq`, `nmap`,
 `ripgrep`, `python3`, `nodejs`, `vim`...) mostly just work; a daemon has
 to be started by hand, and graphical programs vary (GTK ones are the

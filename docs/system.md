@@ -27,8 +27,27 @@ fail, use [services](services.html).
 The live ISO runs entirely from RAM: nothing you do is kept. An
 [installed](getting-started.html#install-to-a-disk) system keeps `/home`
 (your files), `/root` and `/var/lib/lepton` (accounts, packages, services,
-logs and settings) on its data partition; everything else, including
-`/etc`, resets at boot. It keeps `/var/log` too (see [logs](#logs)).
+logs and settings) on its data partition, and `/var/log` (see
+[logs](#logs)); everything else resets at boot.
+
+`/etc` is both: the release's, with your changes over it. A file you
+edit or add there (`/etc/nginx/nginx.conf`, a package's settings) is
+kept across restarts, and a file you delete stays deleted, while the
+files you never touched are the release's and change with it (an
+overlay file system; your changes are kept in `/persist/etc`). Lepton's
+own (`passwd`, `group`, `resolv.conf`, `localtime`) are written again
+at every boot, from what it keeps.
+
+```sh
+etc                     # are changes kept, and how many files differ
+etc diff                # which: M changed, A added, D deleted
+etc diff hosts          # how /etc/hosts differs from the release's
+sudo etc reset hosts    # back to the release's
+```
+
+The boot option `lepton.etc=reset` starts once with the release's
+`/etc` alone (your changes stay on the disk for the next boot). On the
+live ISO, `/etc` is in memory like everything else.
 
 `df` shows each file system's size and free space (`df -h ~`: the disk your files are on), `du` what files take, `ncdu` lets you browse that, largest first, and delete what you don't need, `cloc` counts lines of code by language (as cloc does: `cloc --vcs=git .`), `free` the memory and `mount` what is mounted.
 

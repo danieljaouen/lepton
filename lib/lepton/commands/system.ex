@@ -663,6 +663,64 @@ defmodule Lepton.Commands.System do
     end
   end
 
+  defcmd "etc", "/etc: whether your changes to it are kept, what differs from the release's, and putting files back",
+    usage: "etc [status] | diff [FILE] | reset FILE..." do
+    alias Lepton.Persist.Etc
+
+    active = Etc.active?()
+
+    case args do
+      a when a in [[], ["status"]] ->
+        if active do
+          n = length(Etc.changes())
+          IO.puts(ctx, "/etc is the release's, with your changes over it: they're kept across restarts (in #{Etc.upper_dir()}).")
+          IO.puts(ctx, "#{n} #{if n == 1, do: "file differs", else: "files differ"} from the release's#{if n > 0, do: " (etc diff lists them)", else: ""}.")
+        else
+          IO.puts(ctx, "/etc is the release's, in memory: changes to it are gone at the next restart" <>
+            if(Lepton.Persist.installed?(), do: " (it couldn't be layered: see /var/log/messages).", else: " (the live ISO keeps nothing)."))
+        end
+
+        0
+
+      _ when not active ->
+        IO.err(ctx, "etc: /etc isn't layered here: it's the release's, and resets at boot")
+        1
+
+      ["diff"] ->
+        for {how, rel} <- Etc.changes() do
+          IO.puts(ctx, "#{%{changed: "M", added: "A", deleted: "D"}[how]} /etc/#{rel}")
+        end
+
+        0
+
+      ["diff", file] ->
+        rel = file |> String.replace_prefix("/etc/", "") |> String.trim_leading("/")
+        release = Path.join(Etc.image_dir(), rel)
+        mine = Path.join("/etc", rel)
+        from = if File.exists?(release), do: release, else: "/dev/null"
+        to = if File.exists?(mine), do: mine, else: "/dev/null"
+        Lepton.Shell.run_string("diff -u #{Lepton.Shell.Options.quote_value(from)} #{Lepton.Shell.Options.quote_value(to)}", cwd: ctx.cwd, env: ctx.env, stdout: ctx.stdout, stderr: ctx.stderr, user: ctx.user)
+        |> then(&if(&1 == 1, do: 0, else: &1))
+
+      ["reset" | _] when ctx.user != "root" ->
+        Lepton.Users.denied(ctx, "etc reset")
+
+      ["reset" | files] when files != [] ->
+        files
+        |> Enum.map(fn f ->
+          case Etc.reset(f) do
+            :ok -> IO.puts(ctx, "#{f}: as the release has it") && 0
+            {:error, why} -> IO.err(ctx, "etc: #{why}") && 1
+          end
+        end)
+        |> Enum.max()
+
+      _ ->
+        IO.err(ctx, "usage: etc [status] | diff [FILE] | reset FILE...")
+        2
+    end
+  end
+
   defcmd "sync", "flush filesystem buffers", usage: "sync" do
     Sys.sync()
     0

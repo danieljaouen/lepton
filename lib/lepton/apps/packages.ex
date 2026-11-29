@@ -88,6 +88,7 @@ defmodule Lepton.Apps.Packages do
       case Apps.install(name, say) do
         :ok ->
           forget_commands()
+          install_etc(name)
           :ok
 
         error ->
@@ -103,6 +104,41 @@ defmodule Lepton.Apps.Packages do
       [] -> "no package called #{name} (app search WORDS looks for one)"
       close -> "no package called #{name}; did you mean: #{Enum.map_join(close, ", ", & &1.name)}? (app search #{name})"
     end
+  end
+
+  @doc """
+  The package's own settings files (its `etc/`) put in `/etc`, where its
+  programs look for them, each only if `/etc` has no such file: yours,
+  and Lepton's, are left alone. On an installed system `/etc` keeps them
+  (`Lepton.Persist.Etc`), and your edits to them. Returns the files
+  copied.
+  """
+  def install_etc(name, target \\ "/etc") do
+    src = Path.join(Apps.dir(name), "etc")
+
+    for file <- Path.wildcard(Path.join(src, "**/*"), match_dot: true),
+        {:ok, %{type: type}} = File.lstat(file),
+        type != :directory,
+        rel = Path.relative_to(file, src),
+        dest = Path.join(target, rel),
+        not match?({:ok, _}, File.lstat(dest)) do
+      File.mkdir_p(Path.dirname(dest))
+
+      case type do
+        :symlink -> File.ln_s(elem(File.read_link(file), 1), dest)
+        _ -> File.cp(file, dest)
+      end
+
+      rel
+    end
+  end
+
+  @doc "At boot: every installed package's settings files that /etc lacks (on the live ISO, or with /etc not layered)."
+  def restore_etc do
+    for name <- names(), do: install_etc(name)
+    :ok
+  rescue
+    _ -> :ok
   end
 
   @doc "Forget package `name`'s definition (after `app remove`)."

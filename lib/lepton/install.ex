@@ -10,6 +10,9 @@ defmodule Lepton.Persist do
     * `/home`            <- `/persist/home`   (users' homes, from the installer)
     * `/var/lib/lepton`  <- `/persist/lepton` (accounts, Wi-Fi, packages, flags)
 
+  and `/etc` gets the changes kept in `/persist/etc` layered over it
+  (`Lepton.Persist.Etc`).
+
   On the first boot after installation `/persist/root` is seeded from the
   image's `/root`.
   """
@@ -70,6 +73,8 @@ defmodule Lepton.Persist do
             bind("/persist/root", "/root")
             bind("/persist/home", "/home")
             bind("/persist/lepton", @state)
+            # /etc: the release's, with your changes over it (Lepton.Persist.Etc)
+            if not Sys.cmdline_flag?("lepton.etc=reset"), do: Lepton.Persist.Etc.mount()
             :persistent_term.put({__MODULE__, :installed}, true)
             :persistent_term.put({__MODULE__, :first_boot}, first or not flag?("booted"))
             set_flag("booted")
@@ -106,6 +111,8 @@ defmodule Lepton.Persist do
     if installed?() do
       # The log is kept there (/var/log): a file open for writing would keep it writable.
       :logger.remove_handler(:lepton_file)
+      # (the overlay on /etc writes to the data partition: off it first)
+      Lepton.Persist.Etc.unmount()
       Sys.sync()
       Sys.shim("mount", ["-o", "remount,ro", "/persist"])
     end
