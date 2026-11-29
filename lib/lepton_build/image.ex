@@ -100,7 +100,11 @@ defmodule LeptonBuild.Image do
     {"wpa_supplicant", "sbin/wpa_supplicant"},
     {"hostapd", "usr/sbin/hostapd"},
     {"e2fsprogs", "sbin/e2fsck"},
-    {"alsa-utils", "usr/bin/aplay"}
+    {"alsa-utils", "usr/bin/aplay"},
+    # repairing drives (Lepton.Media.Repair)
+    {"dosfstools", "sbin/fsck.fat"},
+    {"exfatprogs", "usr/sbin/fsck.exfat"},
+    {"ntfs-3g-progs", "usr/bin/ntfsfix"}
   ]
   @musl_lib_dir "/usr/lib/musl"
 

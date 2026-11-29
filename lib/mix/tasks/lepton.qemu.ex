@@ -179,7 +179,14 @@ defmodule Mix.Tasks.Lepton.Qemu do
     path = Path.join([File.cwd!(), "_build", "lepton", "usbstick.img"])
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, LeptonBuild.FAT.image([{"HELLO.TXT", "hello from a USB stick\n"}], nil, "LEPTONSTICK"))
-    ["-drive", "if=none,id=stick,format=raw,file=#{path}", "-device", "usb-storage,bus=xhci.0,port=1.2,drive=stick"]
+    # A second one left dirty (pulled out without ejecting: FAT12's dirty
+    # bit, byte 37), which Lepton repairs before mounting it.
+    dirty = Path.join(Path.dirname(path), "dirtystick.img")
+    image = LeptonBuild.FAT.image([{"DIRTY.TXT", "repaired\n"}], nil, "DIRTYSTICK")
+    File.write!(dirty, binary_part(image, 0, 37) <> <<1>> <> binary_part(image, 38, byte_size(image) - 38))
+
+    ["-drive", "if=none,id=stick,format=raw,file=#{path}", "-device", "usb-storage,bus=xhci.0,port=1.2,drive=stick"] ++
+      ["-drive", "if=none,id=dirty,format=raw,file=#{dirty}", "-device", "usb-storage,bus=xhci.0,port=1.3,drive=dirty"]
   end
 
   defp arm_host?, do: :erlang.system_info(:system_architecture) |> to_string() |> String.starts_with?("aarch64")

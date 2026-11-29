@@ -26,7 +26,7 @@ defmodule Lepton.Media do
   use GenServer
   require Logger
 
-  alias Lepton.Media.FS
+  alias Lepton.Media.{FS, Repair}
   alias Lepton.Sys
 
   @root "/media"
@@ -140,13 +140,37 @@ defmodule Lepton.Media do
       send(self(), :tick)
     end
 
-    {:ok, %{mounts: %{}, skip: MapSet.new()}}
+    {:ok, %{mounts: %{}, skip: MapSet.new(), repairing: %{}}}
   end
 
   @impl true
   def handle_info(:tick, st) do
     Process.send_after(self(), :tick, @tick)
     {:noreply, scan(st)}
+  end
+
+  # A drive's repair (`Lepton.Media.Repair`) is done: now it's mounted.
+  def handle_info({:repaired, name, type, label, result}, st) do
+    st = %{st | repairing: Map.delete(st.repairing, name)}
+
+    note =
+      case result do
+        {:repaired, _} -> "repaired"
+        {:clean, _} -> "checked: nothing wrong"
+        {:failed, _} -> "couldn't be fully repaired"
+        _ -> nil
+      end
+
+    if note, do: notice("#{label || name}: #{note}" <> if(match?({:failed, _}, result), do: " (see /var/log/messages)", else: ""))
+    {:noreply, st |> mount_now(name, type, label, note) |> publish()}
+  end
+
+  # (the repair's process ended; its result came first, unless it crashed: then mounted as it is)
+  def handle_info({:DOWN, _ref, :process, pid, reason}, st) when reason != :normal do
+    case Enum.find(st.repairing, fn {_, p} -> p == pid end) do
+      {name, _} -> handle_info({:repaired, name, elem(FS.probe("/dev/" <> name), 0), elem(FS.probe("/dev/" <> name), 1), {:failed, inspect(reason)}}, st)
+      nil -> {:noreply, st}
+    end
   end
 
   def handle_info(_msg, st), do: {:noreply, st}
@@ -227,7 +251,7 @@ defmodule Lepton.Media do
 
     devices
     |> candidates(own)
-    |> Enum.reject(&(Map.has_key?(st.mounts, &1.name) or MapSet.member?(st.skip, &1.name) or MapSet.member?(mounted_devs, &1.name)))
+    |> Enum.reject(&(Map.has_key?(st.mounts, &1.name) or Map.has_key?(st.repairing, &1.name) or MapSet.member?(st.skip, &1.name) or MapSet.member?(mounted_devs, &1.name)))
     |> Enum.reduce(st, &automount(&2, &1))
     |> publish()
   end
@@ -258,27 +282,60 @@ defmodule Lepton.Media do
         %{st | skip: MapSet.put(st.skip, dev.name)}
 
       {type, label} ->
-        Enum.each(@modules[type], &Lepton.Kmod.modprobe/1)
-        dir = mount_point(label, dev.name, Enum.map(st.mounts, &elem(&1, 1).dir))
-        File.mkdir_p!(dir)
-
-        # A filesystem the kernel won't write (an NTFS volume Windows left
-        # hibernated, say) is mounted read-only.
-        result =
-          with {:error, _} <- Sys.mount(type, path, dir, @options[type]),
-               do: Sys.mount(type, path, dir, Enum.join(Enum.reject([@options[type], "ro"], &is_nil/1), ","))
-
-        case result do
-          :ok ->
-            Logger.info("media: #{dev.name} (#{type}#{if label, do: " \"#{label}\""}) mounted at #{dir}")
-            put_in(st.mounts[dev.name], %{dir: dir, type: type, label: label})
-
-          {:error, reason} ->
-            File.rmdir(dir)
-            Logger.warning("media: cannot mount #{dev.name} (#{type}): #{reason}")
-            %{st | skip: MapSet.put(st.skip, dev.name)}
+        # Left unclean (pulled out without ejecting, a power cut): repaired
+        # first, in the background, then mounted (handle_info/2).
+        if Repair.dirty?(type, path) == true and Repair.available?(type) do
+          me = self()
+          notice("#{label || dev.name} wasn't ejected safely: checking and repairing it before it's mounted")
+          {pid, _} = spawn_monitor(fn -> send(me, {:repaired, dev.name, type, label, Repair.repair(type, path)}) end)
+          %{st | repairing: Map.put(st.repairing, dev.name, pid)}
+        else
+          mount_now(st, dev.name, type, label, nil)
         end
     end
+  end
+
+  defp mount_now(st, name, type, label, repaired) do
+    path = "/dev/" <> name
+    Enum.each(@modules[type], &Lepton.Kmod.modprobe/1)
+    dir = mount_point(label, name, Enum.map(st.mounts, &elem(&1, 1).dir))
+    File.mkdir_p!(dir)
+    ro = Enum.join(Enum.reject([@options[type], "ro"], &is_nil/1), ",")
+
+    # A filesystem the kernel won't write: NTFS that wasn't put away
+    # cleanly is repaired (ntfsfix) and tried again; one it still won't
+    # (Windows left it hibernated, say) is mounted read-only.
+    {result, repaired} =
+      case Sys.mount(type, path, dir, @options[type]) do
+        :ok ->
+          {:ok, repaired}
+
+        {:error, _} when type == "ntfs3" ->
+          fixed = Repair.available?(type) && match?({:repaired, _}, Repair.repair(type, path))
+
+          case fixed && Sys.mount(type, path, dir, @options[type]) do
+            :ok -> {:ok, "repaired"}
+            _ -> {Sys.mount(type, path, dir, ro), repaired}
+          end
+
+        {:error, _} ->
+          {Sys.mount(type, path, dir, ro), repaired}
+      end
+
+    case result do
+      :ok ->
+        Logger.info("media: #{name} (#{type}#{if label, do: " \"#{label}\""}) mounted at #{dir}#{if repaired, do: " (#{repaired})"}")
+        put_in(st.mounts[name], %{dir: dir, type: type, label: label, repaired: repaired})
+
+      {:error, reason} ->
+        File.rmdir(dir)
+        Logger.warning("media: cannot mount #{name} (#{type}): #{reason}")
+        %{st | skip: MapSet.put(st.skip, name)}
+    end
+  end
+
+  defp notice(text) do
+    if pid = Process.whereis(Lepton.Photon), do: Lepton.Photon.notice(pid, text)
   end
 
   # Why a drive isn't mounted, said once when it appears: in the log, and
@@ -311,7 +368,7 @@ defmodule Lepton.Media do
   end
 
   defp publish(st) do
-    list = for {dev, m} <- Enum.sort(st.mounts), do: %{device: "/dev/" <> dev, dir: m.dir, type: m.type, label: m.label}
+    list = for {dev, m} <- Enum.sort(st.mounts), do: %{device: "/dev/" <> dev, dir: m.dir, type: m.type, label: m.label, repaired: Map.get(m, :repaired)}
     if list != mounted(), do: :persistent_term.put({__MODULE__, :mounted}, list)
     st
   end

@@ -160,4 +160,39 @@ defmodule Lepton.MediaTest do
       Lepton.Sys.umount(busy, lazy: true)
     end
   end
+  test "a drive left unclean: the dirty flags of exFAT, FAT32, FAT12/16 and ext are read; repair tools by type" do
+    alias Lepton.Media.Repair
+    put = fn bin, off, byte -> binary_part(bin, 0, off) <> <<byte>> <> binary_part(bin, off + 1, byte_size(bin) - off - 1) end
+    blank = :binary.copy(<<0>>, 512)
+    # exFAT: VolumeFlags at 106, bit 1
+    assert Repair.boot_dirty?("exfat", put.(blank, 106, 2))
+    refute Repair.boot_dirty?("exfat", put.(blank, 106, 1))
+    # FAT32 (no 16-bit FAT size at 22): byte 65; FAT12/16: byte 37
+    assert Repair.boot_dirty?("vfat", put.(blank, 65, 1))
+    fat16 = put.(blank, 22, 9)
+    refute Repair.boot_dirty?("vfat", put.(fat16, 65, 1))
+    assert Repair.boot_dirty?("vfat", put.(fat16, 37, 1))
+    refute Repair.boot_dirty?("vfat", fat16)
+    # on a device (an image file): clean, and with its bit set
+    dir = tmp_dir("repair")
+    File.write!(Path.join(dir, "clean.img"), fat16)
+    File.write!(Path.join(dir, "dirty.img"), put.(fat16, 37, 1))
+    assert Repair.dirty?("vfat", Path.join(dir, "clean.img")) == false
+    assert Repair.dirty?("vfat", Path.join(dir, "dirty.img")) == true
+    assert Repair.dirty?("ntfs3", Path.join(dir, "dirty.img")) == :unknown
+    assert Repair.dirty?("ext4", Path.join(dir, "dirty.img")) == :unknown
+    assert Path.basename(Repair.tool("exfat")) == "fsck.exfat" and Repair.tool("iso9660") == nil
+  end
+
+  # Inside Lepton: `mix lepton.qemu --test` plugs in a second stick,
+  # DIRTYSTICK, with FAT's dirty bit set.
+  @tag :native
+  test "a drive that wasn't ejected is repaired, then mounted" do
+    for t <- ~w(fsck.fat fsck.exfat ntfsfix e2fsck), do: assert(File.exists?("/usr/libexec/lepton/" <> t), t)
+    m = Enum.find_value(1..100, fn _ -> Enum.find(Media.mounted(), &(&1.dir == "/media/DIRTYSTICK")) || (Process.sleep(200) && nil) end)
+    assert m, "DIRTYSTICK wasn't mounted"
+    assert m.repaired == "repaired"
+    assert File.read!("/media/DIRTYSTICK/DIRTY.TXT") == "repaired\n"
+    assert {_, 0} = sh("eject /media/DIRTYSTICK")
+  end
 end

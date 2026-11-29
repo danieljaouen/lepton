@@ -53,7 +53,13 @@ defmodule LeptonBuild.Sources do
     # aplay, through which Lepton's own sound joins the mixer (dmix) that
     # Firefox plays through, so both play at once (Lepton.Sound).
     {"main", "alsa-lib"},
-    {"main", "alsa-utils"}
+    {"main", "alsa-utils"},
+    # Repairing drives before they're mounted (Lepton.Media.Repair): FAT,
+    # exFAT and NTFS (e2fsck, above, does ext2/3/4).
+    {"main", "dosfstools"},
+    {"community", "exfatprogs"},
+    {"main", "ntfs-3g-progs"},
+    {"main", "ntfs-3g-libs"}
   ]
 
   @alpine_firmware ~w(mediatek rtw88 rtw89 rtlwifi realtek rtl_bt ath9k_htc brcm cypress other)

@@ -2,7 +2,7 @@
 title: USB drives and SD cards
 order: 14
 section: hardware
-summary: Plug in a USB drive, stick or SD card and it's mounted under /media; eject it before you unplug it.
+summary: Plug in a USB drive, stick or SD card and it's mounted under /media (repaired first if it wasn't ejected); eject it before you unplug it.
 ---
 
 # USB drives and SD cards
@@ -68,6 +68,27 @@ folder disappears.
 `poweroff` and `reboot` unmount the drives (and sshfs mounts) themselves,
 after writing everything out, so you can switch off with a drive still
 plugged in. One a program still has open is made read-only instead.
+
+## Repairs
+
+A drive pulled out without ejecting, or one in a computer that lost
+power, is left marked "not put away cleanly", and may have half-written
+files. Lepton notices when it's plugged in and repairs it before
+mounting it, with the tool for its file system:
+
+| File system | Repaired with |
+|---|---|
+| FAT | `fsck.fat -a` (dosfstools) |
+| exFAT | `fsck.exfat -p`, then `-y` for what that leaves (exfatprogs) |
+| ext2/3/4 | `e2fsck -p`, then `-fy` |
+| NTFS | `ntfsfix`, when the kernel won't mount it for writing |
+
+A clean drive is mounted at once. A repair runs in the background, with
+a notice on the desktop when it starts and when it's done; a big drive
+can take a minute. What the tools said is in the log, `/var/log/messages`.
+`lsblk` shows the drive once it's mounted. An NTFS drive Windows left
+hibernated (Fast Startup) isn't touched: it's mounted read-only, and
+shutting Windows down fully (or turning Fast Startup off) frees it.
 
 A drive you unmount by hand (`sudo umount /media/BACKUP`) also stays
 unmounted until it's plugged in again. To mount one somewhere else, use
