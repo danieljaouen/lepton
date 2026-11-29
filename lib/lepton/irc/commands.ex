@@ -30,6 +30,8 @@ defmodule Lepton.IRC.Commands do
     {"kick", ["k"], "/kick NICK [REASON]", "kick NICK out of the channel"},
     {"invite", [], "/invite NICK [CHANNEL]", "invite NICK to the channel"},
     {"ctcp", [], "/ctcp NICK COMMAND [ARGS]", "a CTCP request (VERSION, PING, TIME)"},
+    {"list", [], "/list [-min N] [PATTERN...]", "the server's channels, busiest first, in fzf: Enter joins one"},
+    {"log", [], "/log [on | off | search WORDS]", "this window's log: where it is, keep it or not; search every log (fzf)"},
     {"quote", ["raw"], "/quote LINE", "send LINE to the server as it is"},
     {"window", ["win"], "/window N | close | next | prev", "go to window N, close this one"},
     {"go", [], "/go NAME", "go to the window whose name matches NAME"},
@@ -349,6 +351,37 @@ defmodule Lepton.IRC.Commands do
     end
   end
 
+  # /list: the server sends every channel (filtered by it: more than N
+  # people, names matching PATTERN); the program shows them when they're in.
+  defp command("list", args, st) do
+    on_net(st, fn net ->
+      case list_filters(String.split(args), []) do
+        {:error, msg} ->
+          {st, [{:message, msg}]}
+
+        filters ->
+          line = if filters == [], do: "LIST", else: "LIST " <> Enum.join(filters, ",")
+          st = %{st | listing: Map.put(st.listing, net, [])}
+          {st, [{:send, net, line}, {:message, "Asking #{net} for its channels (thousands on a big network: up to half a minute)..."}]}
+      end
+    end)
+  end
+
+  defp command("log", args, st) do
+    w = Session.current(st)
+
+    case String.split(args, " ", parts: 2) do
+      ["search" | words] -> {st, [{:log_search, Enum.join(words)}]}
+      [v] when v in ["on", "off"] and w.kind in [:channel, :query] ->
+        st = Session.update_window(st, st.current, &%{&1 | log: v == "on"})
+        {st, [{:message, "#{w.name}: #{if v == "on", do: "logged", else: "not logged"} (from now on, while irc runs; log on|off in the settings: every window)"}]}
+
+      [v] when v in ["on", "off"] -> {st, [{:message, "/log on|off works in a channel's or a person's window"}]}
+      [""] -> {st, [{:log_status}]}
+      _ -> {st, [{:message, "/log [on | off | search WORDS]"}]}
+    end
+  end
+
   defp command("quote", "", st), do: {st, [{:message, "/quote LINE"}]}
   defp command("quote", line, st), do: on_net(st, &{st, [{:send, &1, line}]})
 
@@ -399,7 +432,7 @@ defmodule Lepton.IRC.Commands do
               _ -> "not connected"
             end
 
-            "  #{n.name}: #{n.host}:#{n.port}#{if n.tls, do: " (TLS)", else: " (plain)"}, #{state}" <>
+            "  #{n.name}: #{n.host}:#{n.port}#{if n.tls, do: " (TLS)", else: " (plain)"}#{if Map.get(n, :tor), do: " through Tor", else: ""}, #{state}" <>
               case st.config.autojoin[n.name] do
                 nil -> ""
                 chans -> "; joins #{Enum.join(chans, " ")}"
@@ -457,7 +490,20 @@ defmodule Lepton.IRC.Commands do
 
   defp command(cmd, _args, st), do: {st, [{:message, "Unknown command /#{cmd} (/help lists them; /quote sends a raw line)"}]}
 
+  defp list_filters([], acc), do: Enum.reverse(acc)
+
+  defp list_filters([flag, n | rest], acc) when flag in ["-min", "-minusers"] do
+    case Integer.parse(n) do
+      {n, ""} when n >= 0 -> list_filters(rest, [">#{n}" | acc])
+      _ -> {:error, "/list -min N: N is a number of people"}
+    end
+  end
+
+  defp list_filters(["-" <> _ = flag | _], _acc), do: {:error, "/list: no option #{flag} (/list [-min N] [PATTERN...])"}
+  defp list_filters([pattern | rest], acc), do: list_filters(rest, [pattern | acc])
+
   defp list_windows(st) do
+
     lines = for {w, i} <- Enum.with_index(st.windows), do: "  #{i + 1}: #{w.name}#{if w.net, do: " (#{w.net})", else: ""}"
     {Enum.reduce(["Windows (M-1..M-0, /window N):" | lines], st, &Session.add(&2, &2.current, %{kind: :info, text: &1}, 0)), []}
   end

@@ -43,7 +43,8 @@ sudo proxy off; sudo svc stop tor
 
 - `/etc/tor/torrc`: Tor's settings (`man tor` is Tor's own manual,
   online at torproject.org). Lepton's: SOCKS on 127.0.0.1:9050, the log
-  to the service's. `sudo svc restart tor` after a change.
+  to the service's, and `MapAddress palladium.libera.chat ...onion`
+  (Libera.Chat's onion service, for irc). `sudo svc restart tor` after a change.
 - `/var/lib/lepton/tor`: its state (keys, the network's directory).
 - `svc logs tor`: its log.
 

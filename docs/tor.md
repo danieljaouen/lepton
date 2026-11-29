@@ -57,7 +57,7 @@ For one command:
 
 ```
 all_proxy=socks5h://127.0.0.1:9050 curl https://check.torproject.org/api/ip
-all_proxy=socks5h://127.0.0.1:9050 irc libera
+all_proxy=socks5h://127.0.0.1:9050 irc oftc
 ```
 
 `socks5h` (not `socks5`) lets Tor look names up, so the names you
@@ -65,8 +65,8 @@ reach don't leak through your network's DNS, and `.onion` addresses
 work. Turn the proxy off before stopping Tor, or connections will fail.
 
 Some networks refuse Tor's exits or ask more of them: Libera.Chat, for
-example, takes Tor connections only with a SASL login (see
-[IRC](irc.html#tls-and-accounts)).
+example, takes Tor connections only on its onion service, with a key
+(see [IRC over Tor](irc.html#over-tor)).
 
 ## What it doesn't do
 
@@ -77,5 +77,6 @@ what's logged in). For anonymity on the web, the Tor Browser is the tool.
 ## Settings
 
 `/etc/tor/torrc` holds Tor's settings (SOCKS on 127.0.0.1:9050, the
-log to `svc logs tor`); after a change, `sudo svc restart tor`. On an
+log to `svc logs tor`, and the name Libera.Chat's onion service goes by
+for [IRC](irc.html#over-tor)); after a change, `sudo svc restart tor`. On an
 installed system it persists like the rest of [/etc](system.html).

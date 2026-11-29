@@ -8,6 +8,8 @@ defmodule Lepton.TorTest do
     rc = Tor.default_torrc()
     assert rc =~ "SocksPort 127.0.0.1:9050" and rc =~ "Log notice stdout" and rc =~ "DataDirectory #{Tor.data_dir()}"
     refute rc =~ ~r/^\s*(RunAsDaemon|User)\b/m
+    # Libera.Chat's onion, by the name its guide uses (palladium.libera.chat)
+    assert rc =~ "MapAddress palladium.libera.chat libera75jm6of4wxpxt4aynol3xjmbtxgfyjpu34ss4d7r7q2v5zrpyd.onion"
     assert Tor.proxy_url() == "socks5h://127.0.0.1:9050"
   end
 

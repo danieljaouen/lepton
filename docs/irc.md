@@ -80,10 +80,41 @@ to that window.
 The ones you'll use most:
 
 - `/join #channel`, `/part`, `/close` (`/wc`)
+- `/list`: every channel on the server, busiest first, in fzf; type
+  parts of a name or topic and Enter joins it (`/list -min 100`: only
+  those with more than 100 people; `/list #elixir*`: names matching)
 - `/msg nick text`, `/query nick`, `/me waves`
 - `/nick newnick`, `/away gone for lunch`, `/away`
 - `/topic`, `/names`, `/whois nick`
 - `/connect network`, `/disconnect`, `/quit`
+
+## Logs
+
+Every channel and conversation is logged, as irssi's autolog does: a
+file each, `~/irclogs/NETWORK/NAME.log` (`~/irclogs/libera/#elixir.log`,
+`~/irclogs/libera/friend.log`), each line with its date and time, in
+plain text, so `rg`, `less` and `grep` read them:
+
+```
+--- Log opened Sun Nov 29 14:02:00 2026
+2026-11-29 14:02 <bob> has anyone tried the new release?
+2026-11-29 14:03 * amy waves
+--- Day changed Mon Nov 30 2026
+2026-11-30 09:15 -!- joe [~joe@host] has joined #elixir
+```
+
+They're readable only by you. When you join a channel again (or someone
+writes to you again), its window starts with the last 100 lines of its
+log, dimmed, so you see where things were.
+
+- `/log`: where this window's log is.
+- `/log off`, `/log on`: stop or start logging this window (until `irc`
+  quits).
+- `/log search WORDS`: every log's lines in [fzf](fzf.html), newest
+  first; Enter goes to that window.
+
+`log off` in the settings keeps no logs at all; `logdir ~/chat` keeps
+them elsewhere.
 
 ## TLS and accounts
 
@@ -97,11 +128,159 @@ server with a self-signed certificate).
 
 Connections go through Lepton's [proxy](proxy.html) when one is set
 (`proxy set`, or `all_proxy` for one command), so `irc` can reach IRC
-over [Tor](tor.html): `all_proxy=socks5h://127.0.0.1:9050 irc libera`.
+over [Tor](tor.html): see [Over Tor](#over-tor).
 
 To log in to your account (NickServ) as you connect, give `irc` your
 account and password with a `sasl` line (below): it uses SASL PLAIN,
-inside the TLS connection.
+inside the TLS connection. Or log in with a key, and no password at
+all: [below](#logging-in-with-a-key).
+
+## Logging in with a key
+
+Instead of a password, `irc` can log you in to your account with a key:
+a client certificate it shows in its TLS connection, which the
+network's NickServ knows by its fingerprint (CertFP), and SASL
+EXTERNAL, which logs you in by it as you connect. There's no password in
+your settings, nothing to type, and nothing a server or a phishing page
+could take and reuse. Libera.Chat and OFTC support it, as do most
+networks running Atheme or Anope services.
+
+You need an account first: register your nick once, with a password
+(`/msg NickServ REGISTER PASSWORD EMAIL`, then the e-mail's
+instructions). Then:
+
+1. **Make the key** (in a terminal, not inside `irc`):
+
+   ```
+   irc cert libera
+   ```
+
+   This makes a key and a certificate (P-256, valid ten years) in
+   `~/.config/lepton/irc-certs/libera.pem`, readable only by you, adds
+   `cert libera ~/.config/lepton/irc-certs/libera.pem` to your settings,
+   and shows its fingerprints. Run it again to see them; `irc cert
+   libera --new` makes a new one.
+
+2. **Connect and log in once with your password**: `irc libera`, then
+
+   ```
+   /msg NickServ IDENTIFY ACCOUNT PASSWORD
+   ```
+
+   (or keep the `sasl libera ACCOUNT PASSWORD` line for this one
+   connection).
+
+3. **Add the certificate to your account**:
+
+   ```
+   /msg NickServ CERT ADD
+   ```
+
+   NickServ adds the one you're connected with, and says so. `/whois
+   yournick` shows its fingerprint (`has client certificate fingerprint
+   ...`), the same SHA-512 one `irc cert` printed.
+
+4. **Take the password out**: delete the `sasl libera ...` line from
+   `~/.config/lepton/irc`, if you had one. From now on `irc` logs in with
+   the certificate, using SASL EXTERNAL; the status window says `You are
+   now logged in as ...` as you connect.
+
+The same steps work on OFTC (`irc cert oftc`, `/msg NickServ CERT
+ADD`). Keep `irc-certs` private, as you would an SSH key: anyone with
+the file can log in as you. If it's lost or copied, make a new one with
+`--new`, add it, and remove the old one (`/msg NickServ CERT DEL
+FINGERPRINT`; `/msg NickServ CERT LIST` lists them).
+
+A certificate you already use (from irssi or WeeChat, say, or made with
+OpenSSL on another machine) works too: put the certificate and its key,
+unencrypted, in one PEM file and name it with a `cert` line
+(`cert libera ~/.config/lepton/irc-certs/libera.pem`). With OpenSSL:
+
+```
+openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+  -nodes -days 3650 -subj /CN=yournick -keyout key.pem -out cert.pem
+cat cert.pem key.pem > libera.pem
+```
+
+An irssi `.pem` (its `tls_cert`) is usually one already.
+
+If the login fails, the status window says so and why: usually that
+the certificate isn't on your account yet (step 3).
+
+## Over Tor
+
+With [Tor](tor.html) running, `irc` can reach networks through it, so
+they don't see your address and your network doesn't see where you
+chat. A `tor` in a network's line sends it through Tor always;
+`all_proxy=socks5h://127.0.0.1:9050 irc NETWORK` does it once.
+
+First, Tor itself (once):
+
+```
+sudo tor setup
+sudo svc start tor
+tor check
+```
+
+### Libera.Chat
+
+Libera.Chat takes Tor connections on its onion service only, and only
+with a key: an account and [CertFP](#logging-in-with-a-key), not a
+password (SASL PLAIN is refused over Tor). The account must have been
+made without Tor. So:
+
+1. **Without Tor**, set up logging in with a key, as
+   [above](#logging-in-with-a-key): register your nick if you haven't,
+   `irc cert libera`, connect, `/msg NickServ CERT ADD`.
+
+2. **Name the onion.** Libera.Chat's guide connects to
+   `palladium.libera.chat`, which Tor maps to the onion service. Lepton's
+   `/etc/tor/torrc` has that line from 1.53.0 on; with an older one, add
+   it and restart Tor:
+
+   ```
+   MapAddress palladium.libera.chat libera75jm6of4wxpxt4aynol3xjmbtxgfyjpu34ss4d7r7q2v5zrpyd.onion
+   ```
+
+   (`sudo le /etc/tor/torrc`, then `sudo svc restart tor`.)
+
+3. **A network for it**, with the same key, in `~/.config/lepton/irc`:
+
+   ```
+   network libera-tor palladium.libera.chat 6697 tor
+   cert libera-tor ~/.config/lepton/irc-certs/libera.pem
+   ```
+
+   (or `/network add libera-tor palladium.libera.chat 6697 tor`, and the
+   `cert` line by hand).
+
+4. **Connect**: `irc libera-tor`. The certificate the server shows is
+   checked as usual (it's valid for that name); you're logged in with the
+   key as you connect, and your host shows as `gateway/tor-sasl/...`.
+
+Without a key, Libera.Chat says "Public-key (NOT password) SASL
+authentication is required" and closes the connection.
+
+### OFTC
+
+OFTC takes Tor connections without an account. The simplest way is its
+usual name, through Tor, with its certificate checked as usual:
+
+```
+network oftc-tor irc.oftc.net 6697 tor
+```
+
+Or its onion service, whose address itself proves which server you
+reached; its certificate isn't for that name, so tell `irc` not to check
+it:
+
+```
+network oftc-onion oftcnet6xg6roj6d7id4y4cu6dchysacqj2ldgea73qzdagufflqxrid.onion 6697 insecure tor
+```
+
+OFTC may stop new Tor connections for a while during abuse, and some
+channels refuse them; identifying to NickServ and `/msg NickServ set
+cloak on` usually gets you in.
 
 ## Settings
 
@@ -116,18 +295,21 @@ autoconnect libera
 autojoin libera #elixir #lepton
 sasl libera dan PASSWORD
 highlight lepton elixir
+log on
 ```
 
 - `nick`, `user`, `realname`: who you are (the nick defaults to your
   user name; `irc -n NICK` overrides it).
-- `network NAME HOST [PORT] [tls | plain | insecure]`: a network to
-  `/connect` to by name. Without any, `libera` and `oftc` are there.
+- `network NAME HOST [PORT] [tls | plain | insecure] [tor]`: a network
+  to `/connect` to by name (`tor`: always through [Tor](#over-tor)). Without any, `libera` and `oftc` are there.
 - `autoconnect NAME...`: connected to when `irc` starts without one.
 - `autojoin NAME #channel...`: joined on connecting (again after a
   `/reconnect`, with the channels you were in).
 - `sasl NAME ACCOUNT PASSWORD`, `password NAME PASSWORD` (a server
   password).
+- `cert NAME FILE`: log in with a key instead (see [above](#logging-in-with-a-key)).
 - `highlight WORD...`: words that count as mentions, as your nick does.
+- `log on|off`, `logdir DIR`: logging (on, in `~/irclogs`, by default).
 
 `/network add libera2 irc.libera.chat`, `/channel add #elixir libera`
 and their `remove`s change the file for you. It's readable only by you,

@@ -101,7 +101,12 @@ defmodule Lepton.Certs do
         ext("2.5.29.14", false, DER.octet(key_id(key))),
         ext("2.5.29.35", false, DER.seq([DER.implicit(0, issuer_kid)]))
       ] ++
-        if(ca, do: [], else: [ext("2.5.29.37", false, DER.seq([DER.oid("1.3.6.1.5.5.7.3.1")])), san(hosts)])
+        cond do
+          ca -> []
+          # a client's (IRC's CertFP): clientAuth, no names
+          opts[:client] -> [ext("2.5.29.37", false, DER.seq([DER.oid("1.3.6.1.5.5.7.3.2")]))]
+          true -> [ext("2.5.29.37", false, DER.seq([DER.oid("1.3.6.1.5.5.7.3.1")])), san(hosts)]
+        end
 
     tbs =
       DER.seq([

@@ -27,6 +27,12 @@ defmodule Lepton.Tor do
   def socks_port, do: @socks
   def proxy_url, do: "socks5h://127.0.0.1:#{@socks}"
   def torrc_path, do: @torrc
+
+  @doc "Libera.Chat's onion service (its guide maps palladium.libera.chat to it)."
+  def libera_onion, do: "libera75jm6of4wxpxt4aynol3xjmbtxgfyjpu34ss4d7r7q2v5zrpyd.onion"
+
+  @doc "OFTC's onion service (port 6697, TLS)."
+  def oftc_onion, do: "oftcnet6xg6roj6d7id4y4cu6dchysacqj2ldgea73qzdagufflqxrid.onion"
   def installed?, do: Apps.installed?(@app)
   def version, do: Apps.version(@app)
   def prefix, do: Apps.dir(@app)
@@ -52,6 +58,10 @@ defmodule Lepton.Tor do
     DataDirectory #{data_dir()}
     # The log goes to the service's (svc logs tor).
     Log notice stdout
+
+    # Libera.Chat's onion service, by the name its guide connects to
+    # (irc: trylepton.app/docs/irc.html#over-tor).
+    MapAddress palladium.libera.chat #{libera_onion()}
     """
   end
 

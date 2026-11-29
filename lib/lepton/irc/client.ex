@@ -25,7 +25,9 @@ defmodule Lepton.IRC.Client do
   `:insecure` (don't check the certificate), `:cacerts` (more
   authorities to trust, DER), `:env` (a command's, for its `all_proxy`),
   `:nick`, `:user`,
-  `:realname`, `:password` (the server's), `:sasl` (`{user, password}`).
+  `:realname`, `:password` (the server's), `:sasl` (`{user, password}`: SASL
+  PLAIN), `:cert` (a PEM file: a client certificate, CertFP, and SASL
+  EXTERNAL when there's no `:sasl`).
   """
   def start(owner, opts), do: GenServer.start(__MODULE__, {owner, Map.new(opts)})
 
@@ -41,7 +43,7 @@ defmodule Lepton.IRC.Client do
   @impl true
   def init({owner, opts}) do
     Process.monitor(owner)
-    opts = Map.merge(%{port: if(Map.get(opts, :tls, true), do: 6697, else: 6667), tls: true, insecure: false, password: nil, sasl: nil}, opts)
+    opts = Map.merge(%{port: if(Map.get(opts, :tls, true), do: 6697, else: 6667), tls: true, insecure: false, password: nil, sasl: nil, cert: nil}, opts)
     nick = opts[:nick] || "lepton"
     st = %{owner: owner, opts: opts, sock: nil, mod: nil, nick: nick, tries: 0, registered: false, caps: [], ls: []}
     {:ok, st, {:continue, :connect}}
@@ -51,6 +53,11 @@ defmodule Lepton.IRC.Client do
   def handle_continue(:connect, st) do
     %{host: host, port: port, tls: tls} = st.opts
     tell(st, {:status, "Connecting to #{host}:#{port}#{if tls, do: " (TLS)", else: ""}..."})
+
+    with c when is_binary(c) <- st.opts.cert,
+         {:error, why} <- Lepton.IRC.Cert.ssl_opts(c) do
+      tell(st, {:status, "Not using the certificate: #{why}"})
+    end
 
     case connect(host, port, st.opts) do
       {:ok, mod, sock} ->
@@ -75,6 +82,13 @@ defmodule Lepton.IRC.Client do
     ssl = if opts.insecure, do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
     # (more authorities to trust: DER certificates)
     ssl = if opts[:cacerts], do: Keyword.update(ssl, :cacerts, opts[:cacerts], &(&1 ++ opts[:cacerts])), else: ssl
+
+    # (a client certificate: CertFP)
+    ssl =
+      case opts[:cert] && Lepton.IRC.Cert.ssl_opts(opts[:cert]) do
+        {:ok, mine} -> ssl ++ mine
+        _ -> ssl
+      end
 
     # Through the proxies Lepton's set to use (`proxy set`, `all_proxy`: Tor's SOCKS port, say)
     case Lepton.Proxy.chain(host, :tcp, opts[:env] || %{}) do
@@ -180,6 +194,12 @@ defmodule Lepton.IRC.Client do
 
   defp handle(%Message{command: "CAP", params: [_, sub | rest]}, st), do: cap(String.upcase(sub), rest, st)
 
+  defp handle(%Message{command: "AUTHENTICATE", params: ["+"]}, %{opts: %{sasl: nil}} = st) do
+    # EXTERNAL: the certificate says who; the identity's left empty
+    out(st, "AUTHENTICATE +")
+    st
+  end
+
   defp handle(%Message{command: "AUTHENTICATE", params: ["+"]}, %{opts: %{sasl: {user, pass}}} = st) do
     out(st, "AUTHENTICATE " <> Base.encode64(user <> <<0>> <> user <> <<0>> <> pass))
     st
@@ -187,7 +207,8 @@ defmodule Lepton.IRC.Client do
 
   # SASL done (903), or failed (902, 904, 905, 906, 908): carry on either way.
   defp handle(%Message{command: c} = m, st) when c in ~w(900 903 902 904 905 906 908) do
-    if c not in ~w(900 903), do: tell(st, {:status, "SASL login failed: " <> (List.last(m.params) || "")})
+    hint = if mechanism(st) == "EXTERNAL", do: " (with the certificate: has it been added to your account? /msg NickServ CERT ADD, once logged in with your password)", else: ""
+    if c not in ~w(900 903), do: tell(st, {:status, "SASL login failed: " <> (List.last(m.params) || "") <> hint})
     if c != "900", do: out(st, "CAP END")
     forward(m, st)
   end
@@ -237,7 +258,7 @@ defmodule Lepton.IRC.Client do
     if more do
       %{st | ls: ls}
     else
-      want = Enum.filter(@caps, &(&1 in ls)) ++ if(st.opts.sasl && "sasl" in ls, do: ["sasl"], else: [])
+      want = Enum.filter(@caps, &(&1 in ls)) ++ if(mechanism(st) && "sasl" in ls, do: ["sasl"], else: [])
       if want == [], do: out(st, "CAP END"), else: out(st, Message.build("CAP", ["REQ", Enum.join(want, " ")]))
       %{st | ls: ls}
     end
@@ -246,16 +267,22 @@ defmodule Lepton.IRC.Client do
   defp cap("ACK", rest, st) do
     acked = String.split(List.last(rest) || "")
     st = %{st | caps: st.caps ++ acked}
-    if "sasl" in acked, do: out(st, "AUTHENTICATE PLAIN"), else: out(st, "CAP END")
+    if "sasl" in acked, do: out(st, "AUTHENTICATE " <> mechanism(st)), else: out(st, "CAP END")
     st
   end
 
   defp cap("NAK", _rest, st) do
+
     out(st, "CAP END")
     st
   end
 
   defp cap(_, _rest, st), do: st
+
+  # PLAIN with a password; EXTERNAL with a certificate (over TLS) and no password.
+  defp mechanism(%{opts: %{sasl: {_, _}}}), do: "PLAIN"
+  defp mechanism(%{opts: %{cert: c, tls: true}}) when is_binary(c), do: "EXTERNAL"
+  defp mechanism(_), do: nil
 
   defp out(%{sock: nil}, _line), do: :ok
   defp out(%{mod: mod, sock: sock}, line), do: mod.send(sock, line <> "\r\n")

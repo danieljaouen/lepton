@@ -7,18 +7,24 @@ defmodule Lepton.IRC.Config do
       realname Dan
       network libera irc.libera.chat 6697
       network home 192.168.1.5 6667 plain
+      network libera-tor palladium.libera.chat 6697 tor
       autoconnect libera
       autojoin libera #elixir #lepton
       sasl libera dan PASSWORD
+      cert oftc ~/.config/lepton/irc-certs/oftc.pem
       highlight lepton elixir
+      log on
+      logdir ~/irclogs
 
-  `network NAME HOST [PORT] [tls|plain|insecure]`: TLS unless `plain`
-  (`insecure`: TLS without checking the certificate); the port defaults
+  `network NAME HOST [PORT] [tls|plain|insecure] [tor]`: TLS unless `plain`
+  (`insecure`: TLS without checking the certificate; `tor`: always
+  through Tor); the port defaults
   to 6697 (6667 plain). Without any `network` line, Libera.Chat and
-  OFTC are there.
+  OFTC are there. `log off` keeps no logs (`Lepton.IRC.Log`; on by
+  default, in `~/irclogs` unless `logdir` says).
   """
 
-  defstruct nick: nil, user: nil, realname: nil, networks: [], autoconnect: [], autojoin: %{}, sasl: %{}, passwords: %{}, highlight: []
+  defstruct nick: nil, user: nil, realname: nil, networks: [], autoconnect: [], autojoin: %{}, sasl: %{}, passwords: %{}, highlight: [], log: true, logdir: nil, certs: %{}
 
   @defaults [
     %{name: "libera", host: "irc.libera.chat", port: 6697, tls: true, insecure: false},
@@ -61,6 +67,9 @@ defmodule Lepton.IRC.Config do
   defp setting(["sasl", net, user, pass | _], _, c), do: %{c | sasl: Map.put(c.sasl, net, {user, pass})}
   defp setting(["password", net, pass | _], _, c), do: %{c | passwords: Map.put(c.passwords, net, pass)}
   defp setting(["highlight" | words], _, c), do: %{c | highlight: c.highlight ++ words}
+  defp setting(["log", v | _], _, c), do: %{c | log: v not in ~w(off no false 0)}
+  defp setting(["logdir", d | _], _, c), do: %{c | logdir: d}
+  defp setting(["cert", net, path | _], _, c), do: %{c | certs: Map.put(c.certs, net, path)}
   defp setting(_, _, c), do: c
 
   defp network(name, host, rest) do
@@ -71,7 +80,7 @@ defmodule Lepton.IRC.Config do
       end
 
     tls = "plain" not in flags
-    %{name: name, host: host, port: port || if(tls, do: 6697, else: 6667), tls: tls, insecure: "insecure" in flags}
+    %{name: name, host: host, port: port || if(tls, do: 6697, else: 6667), tls: tls, insecure: "insecure" in flags, tor: "tor" in flags}
   end
 
   @doc "The network called `name` (or nil)."
@@ -101,7 +110,18 @@ defmodule Lepton.IRC.Config do
 
   @doc "Client options for network `n`."
   def client_opts(c, n, env \\ %{}) do
-    [env: env, host: n.host, port: n.port, tls: n.tls, insecure: n.insecure, nick: c.nick, user: c.user, realname: c.realname, sasl: c.sasl[n.name], password: c.passwords[n.name]]
+    # (`tor`: always through Tor's SOCKS port, whatever else is set)
+    env = if Map.get(n, :tor), do: Map.put(env, "all_proxy", Lepton.Tor.proxy_url()), else: env
+
+    [env: env, host: n.host, port: n.port, tls: n.tls, insecure: n.insecure, nick: c.nick, user: c.user, realname: c.realname, sasl: c.sasl[n.name], password: c.passwords[n.name], cert: cert_path(c, n.name, env)]
+  end
+
+  # (~ is the home)
+  defp cert_path(c, net, env) do
+    case c.certs[net] do
+      "~/" <> rest -> Path.join(env["HOME"] || "/", rest)
+      p -> p
+    end
   end
 
   @doc "Change the file's lines: `fun` gets them and returns new ones."

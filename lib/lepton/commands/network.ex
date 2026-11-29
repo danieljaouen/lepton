@@ -11,9 +11,69 @@ defmodule Lepton.Commands.Network do
   end
 
   defcmd "irc", "chat on IRC, as irssi does: networks, channels and private messages in windows (TLS by default)",
-    usage: "irc [-n NICK] [--plain] [NETWORK | HOST[:PORT]]..." do
+    usage: "irc [-n NICK] [--plain] [NETWORK | HOST[:PORT]]... | irc cert NETWORK [--new]" do
     {opts, targets} = getopt(args, "n:")
 
+    if match?(["cert" | _], targets) do
+      irc_cert(ctx, tl(targets), opts)
+    else
+      irc_ui(ctx, targets, opts)
+    end
+  end
+
+  # irc cert NETWORK: a key and certificate to log in with (CertFP, SASL EXTERNAL).
+  defp irc_cert(ctx, [net], opts) do
+    alias Lepton.IRC.{Cert, Config}
+    config = Config.load(ctx)
+    path = Map.get(config.certs, net) || Cert.default_path(ctx, net)
+    path = String.replace_prefix(path, "~/", Lepton.Ctx.home(ctx) <> "/")
+    new? = opts["new"] == true or not File.exists?(path)
+
+    result =
+      if new? do
+        Cert.create(ctx, path, opts["n"] || config.nick)
+      else
+        with {:ok, kw} <- Cert.ssl_opts(path), do: {:ok, kw[:cert]}
+      end
+
+    case result do
+      {:ok, der} ->
+        unless Map.has_key?(config.certs, net) do
+          Config.edit(ctx, fn lines -> lines ++ ["cert #{net} #{path}"] end)
+        end
+
+        fp = Cert.fingerprints(der)
+        IO.puts(ctx, """
+        #{if new?, do: "Made", else: "Using"} #{path} for #{net} (irc logs in with it: SASL EXTERNAL).
+
+        Its fingerprints (networks show one of these):
+          SHA-512  #{fp.sha512}
+          SHA-256  #{fp.sha256}
+          SHA-1    #{fp.sha1}
+
+        Tell the network's NickServ once: connect (irc uses the certificate
+        from now on), log in to your account with your password
+        (/msg NickServ IDENTIFY ACCOUNT PASSWORD), then
+          /msg NickServ CERT ADD
+        which adds the certificate you're connected with (Libera.Chat, OFTC).
+        Then a password isn't needed: take out a "sasl #{net} ..." line, if there is one.
+        (man irc, or trylepton.app/docs/irc.html#logging-in-with-a-key)\
+        """)
+
+        0
+
+      {:error, why} ->
+        IO.err(ctx, "irc: #{why}")
+        1
+    end
+  end
+
+  defp irc_cert(ctx, _, _) do
+    IO.err(ctx, "usage: irc cert NETWORK [--new]")
+    2
+  end
+
+  defp irc_ui(ctx, targets, opts) do
     if is_pid(ctx.tty) and Lepton.TTY.tty?(ctx.stdin) and Lepton.TTY.tty?(ctx.stdout) do
       Lepton.IRC.UI.run(ctx, targets, nick: opts["n"], plain: opts["plain"] == true)
     else

@@ -120,6 +120,73 @@ defmodule Lepton.IRCTest do
     assert hd(Enum.at(st.windows, 0).lines).text =~ "Disconnected from net: timeout"
   end
 
+  test "/list: the server's channels, collected and sorted busiest first; asked for, else in the status window" do
+    st = session()
+    assert {st, [{:send, "net", "LIST >50,#el*"}, {:message, _}]} = Commands.run(st, "/list -min 50 #el*")
+    {st, []} = ev(st, ":srv 321 me Channel :Users  Name")
+    {st, []} = ev(st, ":srv 322 me #small 3 :a quiet one")
+    {st, []} = ev(st, ":srv 322 me #elixir 900 :[+nt] \x02Elixir\x02 talk")
+    {st, []} = ev(st, ":srv 322 me #erlang 400 :")
+    {st, [{:channel_list, "net", entries}]} = ev(st, ":srv 323 me :End of /LIST")
+    assert Enum.map(entries, &{&1.name, &1.users}) == [{"#elixir", 900}, {"#erlang", 400}, {"#small", 3}]
+    assert hd(entries).topic == "[+nt] Elixir talk" and st.listing == %{}
+    # (not asked for with /list: /quote LIST's replies are lines in the status window)
+    {st, []} = ev(st, ":srv 322 me #raw 7 :raw")
+    assert hd(Enum.at(st.windows, 0).lines).text == "#raw 7 raw"
+    assert {_, [{:message, "/list -min N" <> _}]} = Commands.run(st, "/list -min lots")
+    assert {_, [{:message, "/list: no option -x" <> _}]} = Commands.run(st, "/list -x")
+    assert {_, [{:send, "net", "LIST"}, _]} = Commands.run(st, "/list")
+  end
+
+  test "logs: a file per window, dated lines, day changes, private to you; the tail" do
+    alias Lepton.IRC.Log
+    dir = Path.join(tmp_dir("irclogs"), "irclogs")
+    ctx = %Lepton.Ctx{env: %{"HOME" => Path.dirname(dir)}, user: nil}
+    assert Log.dir(ctx, %{logdir: nil}) == dir
+    assert Log.dir(ctx, %{logdir: "~/chat"}) == Path.join(Path.dirname(dir), "chat")
+    assert Log.path(dir, "libera", "#elixir") == Path.join(dir, "libera/#elixir.log")
+    assert Log.path(dir, "libera", "../x") == Path.join(dir, "libera/__x.log")
+    l = fn kind, nick, text -> %{time: "14:02", kind: kind, nick: nick, prefix: "", text: text} end
+    day1 = ~N[2026-11-29 14:02:00]
+    opened = Log.write(ctx, dir, [{"libera", "#elixir", l.(:msg, "bob", "hi \x02all\x02")}, {"libera", "#elixir", l.(:action, "amy", "waves")}], %{}, day1)
+    opened = Log.write(ctx, dir, [{"libera", "#elixir", l.(:join, nil, "joe [j@h] has joined #elixir")}], opened, ~N[2026-11-30 09:00:00])
+    Log.close(ctx, opened, ~N[2026-11-30 10:00:00])
+    file = Log.path(dir, "libera", "#elixir")
+    assert String.split(File.read!(file), "\n", trim: true) == [
+             "--- Log opened Sun Nov 29 14:02:00 2026",
+             "2026-11-29 14:02 <bob> hi all",
+             "2026-11-29 14:02 * amy waves",
+             "--- Day changed Mon Nov 30 2026",
+             "2026-11-30 14:02 -!- joe [j@h] has joined #elixir",
+             "--- Log closed Mon Nov 30 10:00:00 2026"
+           ]
+
+    assert Bitwise.band(File.stat!(file).mode, 0o777) == 0o600 and Bitwise.band(File.stat!(Path.dirname(file)).mode, 0o777) == 0o700
+    assert Log.tail(file, 2) == ["--- Day changed Mon Nov 30 2026", "2026-11-30 14:02 -!- joe [j@h] has joined #elixir"]
+    assert Log.tail(Path.join(dir, "none.log")) == []
+    assert ["libera/#elixir  2026-11-29 14:02 <bob> hi all" | _] = Log.all_lines(dir)
+  end
+
+  test "what's logged: channels and conversations, not the status window; /log off stops it" do
+    st = session()
+    {st, _} = ev(st, ":me!u@h JOIN #elixir")
+    {st, _} = ev(st, ":bob!b@h PRIVMSG #elixir :hello")
+    {st, _} = ev(st, ":friend!f@h PRIVMSG me :psst")
+    {entries, st} = Session.take_log(st)
+    assert Enum.map(entries, fn {net, name, l} -> {net, name, l.text} end) == [{"net", "#elixir", "You have joined #elixir"}, {"net", "#elixir", "hello"}, {"net", "friend", "psst"}]
+    assert st.pending_log == []
+    st = Session.switch(st, Session.find(st, "net", "#elixir"))
+    {st, [{:message, _}]} = Commands.run(st, "/log off")
+    {st, _} = ev(st, ":bob!b@h PRIVMSG #elixir :unlogged")
+    assert elem(Session.take_log(st), 0) == []
+    assert {_, [{:log_search, "foo bar"}]} = Commands.run(st, "/log search foo bar")
+    assert {_, [{:log_status}]} = Commands.run(st, "/log")
+    # log off in the settings: none
+    st2 = %{st | config: %{st.config | log: false}}
+    {st2, _} = ev(st2, ":friend!f@h PRIVMSG me :again")
+    assert elem(Session.take_log(st2), 0) == []
+  end
+
   test "windows: switching sees the activity and leaves a trackbar; /go; closing renumbers" do
     st = session()
     {st, _} = ev(st, ":me!u@h JOIN #a")
@@ -254,6 +321,11 @@ defmodule Lepton.IRCTest do
               nick
 
             %{command: "PING", params: [t]} -> put.(":srv PONG srv :" <> t); nick
+            %{command: "LIST"} ->
+              put.(":srv 321 #{nick} Channel :Users Name")
+              for {c, n, t} <- [{"#lepton", 12, "Lepton OS"}, {"#rust", 3000, "Rust talk"}, {"#tiny", 2, "shh"}], do: put.(":srv 322 #{nick} #{c} #{n} :#{t}")
+              put.(":srv 323 #{nick} :End of /LIST")
+              nick
             _ -> nick
           end
 
@@ -269,6 +341,9 @@ defmodule Lepton.IRCTest do
     home = tmp_dir("ircui")
     {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
     ctx = %Lepton.Ctx{cwd: home, env: %{"HOME" => home, "TERM" => "xterm", "NO_COLOR" => "1"}, user: nil, tty: tty, stdin: tty, stdout: tty, stderr: tty}
+    # (a log from before: shown, dimmed, when #lepton's window opens)
+    File.mkdir_p!(Path.join(home, "irclogs/127.0.0.1"))
+    File.write!(Path.join(home, "irclogs/127.0.0.1/#lepton.log"), "2026-11-01 10:00 <old> said before\n")
     task = Task.async(fn -> UI.run(ctx, ["127.0.0.1:#{port}"], nick: "tester", plain: true) end)
 
     shown = fn ->
@@ -292,13 +367,29 @@ defmodule Lepton.IRCTest do
     Lepton.TTY.input(tty, "\r")
     assert_receive {:server_got, "PRIVMSG #lepton :hello there"}, 5000
     assert eventually(fn -> shown.() =~ "<tester_> hello there" end, 50)
+    assert shown.() =~ "2026-11-01 10:00 <old> said before"
     # M-1: the status window
     Lepton.TTY.input(tty, "\e1")
     assert eventually(fn -> shown.() =~ "[1:(status)]" end, 50)
+    # /list: the channels in fzf, busiest first; Enter joins the one chosen
+    type.("/list -min 1")
+    Lepton.TTY.input(tty, "\r")
+    assert_receive {:server_got, "LIST >1"}, 5000
+    assert eventually(fn -> shown.() =~ "3 channels on 127.0.0.1" end, 50)
+    assert shown.() =~ ~r/#rust\s+3000\s+Rust talk/
+    type.("rust")
+    Process.sleep(200)
+    Lepton.TTY.input(tty, "\r")
+    assert_receive {:server_got, "JOIN #rust"}, 5000
+    assert eventually(fn -> shown.() =~ "[3:#rust]" end, 50)
     type.("/quit see you")
     Lepton.TTY.input(tty, "\r")
     assert_receive {:server_got, "QUIT :see you"}, 5000
     assert Task.await(task, 5000) == 0
+    # the log: what was said, after what was there
+    log = File.read!(Path.join(home, "irclogs/127.0.0.1/#lepton.log"))
+    assert log =~ ~r/\A2026-11-01 10:00 <old> said before\n--- Log opened /
+    assert log =~ ~r/\d{4}-\d\d-\d\d \d\d:\d\d <tester_> hello there\n/ and log =~ "<@alice> welcome tester_!" and log =~ "--- Log closed"
   end
 end
 
@@ -395,5 +486,108 @@ defmodule Lepton.IRCTLSTest do
     {:ok, c} = Client.start(self(), host: "irc.libera.chat", port: 6697, tls: true, nick: "lepton#{:rand.uniform(99999)}")
     assert_receive {:irc, ^c, {:registered, _}}, 30_000
     Client.quit(c, "test")
+  end
+end
+
+defmodule Lepton.IRCCertTest do
+  use ExUnit.Case
+  import Lepton.TestHelpers
+
+  alias Lepton.Certs
+  alias Lepton.IRC.{Cert, Client, Config}
+
+  test "irc cert: a key and certificate, yours only; the settings line; its fingerprints" do
+    home = tmp_dir("irccert")
+    env = [env: %{"HOME" => home}, cwd: home]
+    assert {out, 0} = sh("irc cert libera -n dan", env)
+    path = Path.join(home, ".config/lepton/irc-certs/libera.pem")
+    assert out =~ "Made #{path}" and out =~ ~r/SHA-512  [0-9a-f]{128}/ and out =~ "/msg NickServ CERT ADD"
+    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+    assert {:ok, [cert: der, key: {:ECPrivateKey, _}]} = Cert.ssl_opts(path)
+    assert out =~ Cert.fingerprints(der).sha512
+    # a client's certificate: clientAuth, the nick as its name
+    {:Certificate, tbs, _, _} = :public_key.der_decode(:Certificate, der)
+    assert inspect(tbs) =~ "dan"
+    c = Config.load(%Lepton.Ctx{env: %{"HOME" => home}, user: nil})
+    assert c.certs == %{"libera" => path}
+    assert Config.client_opts(c, Config.network(c, "libera"))[:cert] == path
+    # again: the same one (--new makes another)
+    assert {out, 0} = sh("irc cert libera", env)
+    assert out =~ "Using #{path}" and out =~ Cert.fingerprints(der).sha512
+    assert {_, 0} = sh("irc cert libera --new", env)
+    refute elem(Cert.ssl_opts(path), 1)[:cert] == der
+    assert {_, 2} = sh("irc cert 2>&1", env)
+    # files that won't do
+    bad = Path.join(home, "bad.pem")
+    File.write!(bad, Certs.cert_pem(der))
+    assert {:error, why} = Cert.ssl_opts(bad)
+    assert why =~ "no private key in it"
+    assert Config.parse("cert oftc ~/k.pem").certs == %{"oftc" => "~/k.pem"}
+    # a network that always goes through Tor
+    t = Config.parse("network libera-tor palladium.libera.chat 6697 tor")
+    n = Config.network(t, "libera-tor")
+    assert n.tor and n.tls and not n.insecure
+    assert Config.client_opts(t, n, %{"HOME" => "/h"})[:env]["all_proxy"] == "socks5h://127.0.0.1:9050"
+    refute Config.client_opts(t, Config.network(Config.parse(""), "libera"))[:env]["all_proxy"]
+    assert Config.client_opts(Config.parse("cert oftc ~/k.pem"), %{name: "oftc", host: "h", port: 1, tls: true, insecure: false}, %{"HOME" => "/home/x"})[:cert] == "/home/x/k.pem"
+  end
+
+  # A TLS server that asks for a client certificate, and SASL EXTERNAL.
+  defp certfp_server(test) do
+    ca_key = Certs.generate_key()
+    ca = {Certs.certificate(ca_key, "Test CA", [], nil, ca: true), ca_key}
+    key = Certs.generate_key()
+    der = Certs.certificate(key, "localhost", ["localhost"], ca)
+    accept_any = {fn _, _, s -> {:valid, s} end, nil}
+    opts = [:binary, packet: :line, active: false, reuseaddr: true, cert: der, key: {:ECPrivateKey, :public_key.der_encode(:ECPrivateKey, key)}, verify: :verify_peer, cacerts: [elem(ca, 0)], fail_if_no_peer_cert: true, verify_fun: accept_any]
+    {:ok, l} = :ssl.listen(0, opts)
+    {:ok, {_, port}} = :ssl.sockname(l)
+
+    spawn_link(fn ->
+      {:ok, s} = :ssl.transport_accept(l)
+      {:ok, s} = :ssl.handshake(s, 5000)
+      {:ok, peer} = :ssl.peercert(s)
+      send(test, {:peer_cert, peer})
+      serve(s, test)
+    end)
+
+    {port, elem(ca, 0)}
+  end
+
+  defp serve(s, test) do
+    case :ssl.recv(s, 0, 5000) do
+      {:ok, line} ->
+        line = String.trim(line)
+        send(test, {:got, line})
+        put = &:ssl.send(s, &1 <> "\r\n")
+
+        case line do
+          "CAP LS" <> _ -> put.(":srv CAP * LS :sasl=PLAIN,EXTERNAL")
+          "CAP REQ :sasl" -> put.(":srv CAP * ACK :sasl")
+          "CAP REQ sasl" -> put.(":srv CAP * ACK :sasl")
+          "AUTHENTICATE EXTERNAL" -> put.("AUTHENTICATE +")
+          "AUTHENTICATE +" -> put.(":srv 900 key key!u@h key :You are now logged in as key"); put.(":srv 903 key :SASL authentication successful")
+          "CAP END" -> put.(":srv 001 key :Welcome")
+          _ -> :ok
+        end
+
+        serve(s, test)
+
+      _ ->
+        :ok
+    end
+  end
+
+  test "SASL EXTERNAL: the certificate in the TLS connection, then AUTHENTICATE EXTERNAL and +" do
+    home = tmp_dir("irccertfp")
+    path = Path.join(home, "key.pem")
+    {:ok, der} = Cert.create(%Lepton.Ctx{env: %{"HOME" => home}, user: nil}, path, "key")
+    {port, ca} = certfp_server(self())
+    {:ok, c} = Client.start(self(), host: "localhost", port: port, tls: true, nick: "key", cert: path, cacerts: [ca])
+    assert_receive {:peer_cert, ^der}, 10_000
+    assert_receive {:got, "AUTHENTICATE EXTERNAL"}, 5000
+    assert_receive {:got, "AUTHENTICATE +"}, 5000
+    assert_receive {:irc, ^c, {:registered, "key"}}, 5000
+    refute_received {:irc, ^c, {:status, "SASL login failed" <> _}}
   end
 end

@@ -56,7 +56,7 @@ folder, or Tab marks several to play just those.
 In [Torrents](torrents.html), `/` finds a torrent by its name, and C-t
 in the prompt `a` opens picks a `.torrent` file from your home folder.
 
-In [IRC](irc.html), C-x b picks a window by its name, C-r a line you
-typed before, and C-s finds a line in the window and scrolls back to it.
+In [IRC](irc.html), `/list` picks a channel to join from the server's,
+C-x b picks a window by its name, C-r a line you typed before, and C-s finds a line in the window and scrolls back to it.
 
 <!-- commands: fzf -->

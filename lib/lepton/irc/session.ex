@@ -19,7 +19,8 @@ defmodule Lepton.IRC.Session do
 
   @max_lines 2000
 
-  defstruct config: nil, nets: %{}, windows: [], current: 0, last: 0, version: "?"
+  # (listing: a channel list being received, per network: /list asked for it)
+  defstruct config: nil, nets: %{}, windows: [], current: 0, last: 0, version: "?", listing: %{}, pending_log: []
 
   def new(config, version \\ "?") do
     %__MODULE__{config: config, windows: [window("(status)", nil, :status)], version: version}
@@ -27,7 +28,7 @@ defmodule Lepton.IRC.Session do
 
   @doc "A new window."
   def window(name, net, kind) do
-    %{name: name, net: net, kind: kind, lines: [], count: 0, activity: 0, topic: nil, names: %{}, modes: "", joined: false, scroll: 0, mark: nil, loading_names: false, names_shown: false}
+    %{name: name, net: net, kind: kind, lines: [], count: 0, activity: 0, topic: nil, names: %{}, modes: "", joined: false, scroll: 0, mark: nil, loading_names: false, names_shown: false, log: nil, loaded: false}
   end
 
   # -- windows ------------------------------------------------------------
@@ -114,7 +115,20 @@ defmodule Lepton.IRC.Session do
       scroll = if w.scroll > 0, do: w.scroll + 1, else: 0
       %{w | lines: lines, count: w.count + 1, activity: act, scroll: min(scroll, length(lines))}
     end)
+    |> log_line(i, line)
   end
+
+  # Channels' and conversations' lines, for the log (the program writes them).
+  defp log_line(st, i, line) do
+    w = Enum.at(st.windows, i)
+    if w.kind in [:channel, :query] and logging?(st, w), do: %{st | pending_log: [{w.net, w.name, line} | st.pending_log]}, else: st
+  end
+
+  @doc "Whether window `w` is logged: its own /log on|off, else the settings'."
+  def logging?(st, w), do: if(w.log == nil, do: st.config.log != false, else: w.log)
+
+  @doc "The lines to log since last time (oldest first), and the session without them."
+  def take_log(st), do: {Enum.reverse(st.pending_log), %{st | pending_log: []}}
 
   @doc "A line in the status window."
   def status(st, net, text, kind \\ :info), do: add(st, 0, %{text: text, kind: kind, net: net}, 1)
@@ -203,6 +217,30 @@ defmodule Lepton.IRC.Session do
   end
 
   defp handle("PING", _m, _c, st), do: {st, []}
+
+  # The channel list (/list asked for it: else as any reply, in the status window).
+  defp handle("321", _m, c, st) when is_map_key(st.listing, c.net), do: {st, []}
+
+  defp handle("322", m, c, st) when is_map_key(st.listing, c.net) do
+    case m.params do
+      [_, chan, users | rest] ->
+        n = case Integer.parse(users) do
+          {n, _} -> n
+          _ -> 0
+        end
+
+        entry = %{name: chan, users: n, topic: Message.strip(List.first(rest) || "")}
+        {%{st | listing: Map.update!(st.listing, c.net, &[entry | &1])}, []}
+
+      _ ->
+        {st, []}
+    end
+  end
+
+  defp handle("323", _m, c, st) when is_map_key(st.listing, c.net) do
+    entries = st.listing[c.net] |> Enum.sort_by(&{-&1.users, String.downcase(&1.name)})
+    {%{st | listing: Map.delete(st.listing, c.net)}, [{:channel_list, c.net, entries}]}
+  end
 
   defp handle("JOIN", m, c, st) do
     chan = hd(m.params)

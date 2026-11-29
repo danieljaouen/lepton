@@ -16,7 +16,7 @@ defmodule Lepton.IRC.UI do
   """
 
   alias Lepton.{Fzf, TTY, Width}
-  alias Lepton.IRC.{Client, Commands, Config, Input, Message, Session}
+  alias Lepton.IRC.{Client, Commands, Config, Input, Log, Message, Session}
 
   @list_width 20
 
@@ -63,7 +63,7 @@ defmodule Lepton.IRC.UI do
         st
       end
 
-    ui = %{ctx: ctx, tty: tty, input: %Input{}, message: nil, list: :auto, color: Lepton.Style.color?(ctx), key_ref: nil, last_click: nil, prefix: nil, plain: opts[:plain] == true}
+    ui = %{ctx: ctx, tty: tty, input: %Input{}, message: nil, list: :auto, color: Lepton.Style.color?(ctx), key_ref: nil, last_click: nil, prefix: nil, plain: opts[:plain] == true, log_dir: Log.dir(ctx, config), opened: %{}}
 
     TTY.set_mode(tty, :raw)
     TTY.write(tty, "\e[?1049h\e[?25l\e[?2004h" <> Lepton.ListMouse.on())
@@ -78,6 +78,7 @@ defmodule Lepton.IRC.UI do
   end
 
   defp loop(st, ui) do
+    {st, ui} = logs(st, ui)
     ui = Lepton.StatusMessage.expire(ui)
     size = TTY.size(ui.tty)
     draw(st, ui, size)
@@ -118,9 +119,33 @@ defmodule Lepton.IRC.UI do
   end
 
   defp quit(st, ui) do
+    {_st, ui} = logs(st, ui)
+    Log.close(ui.ctx, ui.opened)
     if ui.key_ref, do: GenServer.cast(ui.tty, {:cancel_key, ui.key_ref})
     for {_, %{client: c}} <- st.nets, c != nil, do: Client.quit(c, Map.get(ui, :quit_message, "Leaving"))
     0
+  end
+
+  # -- logs ------------------------------------------------------------------------
+
+  # A window just made shows the end of its log (dimmed: what was said
+  # before); then what's new goes into the logs.
+  defp logs(st, ui) do
+    st =
+      st.windows
+      |> Enum.with_index()
+      |> Enum.reduce(st, fn {w, i}, st ->
+        if w.loaded or w.kind not in [:channel, :query] do
+          st
+        else
+          old = ui.log_dir |> Log.path(w.net, w.name) |> Log.tail(100) |> Enum.map(&%{time: "", kind: :backlog, nick: nil, prefix: "", text: &1, hl: false, own: false, net: nil})
+          Session.update_window(st, i, &%{&1 | loaded: true, lines: &1.lines ++ Enum.reverse(old)})
+        end
+      end)
+
+    {entries, st} = Session.take_log(st)
+    opened = if entries == [], do: ui.opened, else: Log.write(ui.ctx, ui.log_dir, entries, ui.opened)
+    {st, %{ui | opened: opened}}
   end
 
   # -- what the connections say ----------------------------------------------
@@ -155,7 +180,8 @@ defmodule Lepton.IRC.UI do
   defp effect({:connect, n}, st, ui) do
     {:ok, pid} = Client.start(self(), Config.client_opts(st.config, n, ui.ctx.env))
     st = Session.connecting(st, n, pid)
-    {Session.status(st, n.name, "Connecting to #{n.name} (#{n.host}:#{n.port}#{if n.tls, do: ", TLS", else: ", not encrypted"})"), ui}
+    via = if Map.get(n, :tor), do: ", through Tor", else: ""
+    {Session.status(st, n.name, "Connecting to #{n.name} (#{n.host}:#{n.port}#{if n.tls, do: ", TLS", else: ", not encrypted"}#{via})"), ui}
   end
 
   defp effect({:disconnect, net, msg}, st, ui) do
@@ -174,6 +200,74 @@ defmodule Lepton.IRC.UI do
   end
 
   defp effect({:message, text}, st, ui), do: {st, %{ui | message: text}}
+
+  defp effect({:log_status}, st, ui) do
+    w = Session.current(st)
+
+    text =
+      cond do
+        w.kind not in [:channel, :query] -> "Logs: #{ui.log_dir} (a file per channel and person; /log search WORDS searches them)"
+        Session.logging?(st, w) -> "#{w.name} is logged in #{Log.path(ui.log_dir, w.net, w.name)} (/log off stops)"
+        true -> "#{w.name} isn't logged (/log on starts)"
+      end
+
+    {st, %{ui | message: text}}
+  end
+
+  # /log search: every log's lines in fzf; Enter goes to that window (if it's open) and says where the line is.
+  defp effect({:log_search, words}, st, ui) do
+    {st, ui} = logs(st, ui)
+
+    case Log.all_lines(ui.log_dir) do
+      [] ->
+        {st, %{ui | message: "No logs yet in #{ui.log_dir}"}}
+
+      lines ->
+        result = fzf(ui, Enum.reverse(lines), prompt: "Logs: ", query: words, tiebreak: :index, header: "Every log, newest first: NETWORK/WINDOW  date time line. Enter goes there")
+        ui = %{ui | key_ref: nil}
+
+        case result do
+          {:ok, [line], _} ->
+            [where | _] = String.split(line, "  ", parts: 2)
+            [net, name] = String.split(where, "/", parts: 2)
+            st = case Session.find(st, net, name) do
+              nil -> st
+              i -> Session.switch(st, i)
+            end
+
+            {st, %{ui | message: "In #{Path.join(ui.log_dir, where)}.log: #{line |> String.split("  ", parts: 2) |> List.last()}"}}
+
+          _ ->
+            {st, ui}
+        end
+    end
+  end
+
+  # The channel list is in: pick one with fzf (busiest first); Enter joins it.
+  defp effect({:channel_list, net, []}, st, ui), do: {st, %{ui | message: "#{net} listed no channels (for those filters)"}}
+
+  defp effect({:channel_list, net, entries}, st, ui) do
+    width = entries |> Enum.map(&String.length(&1.name)) |> Enum.max() |> min(30)
+    lines = Enum.map(entries, fn e -> String.pad_trailing(e.name, width) <> String.pad_leading(Integer.to_string(e.users), 7) <> "  " <> e.topic end)
+    header = "#{length(entries)} channels on #{net}, busiest first. Type parts of a name or topic; Enter joins, Esc goes back"
+
+    result = fzf(ui, lines, prompt: "Join: ", header: header, tiebreak: :index)
+    # (fzf took the key the loop was waiting for: it asks again)
+    ui = %{ui | key_ref: nil}
+
+    case result do
+      {:ok, [line], _} ->
+        chan = line |> String.split(" ", parts: 2) |> hd()
+
+        case Session.find(st, net, chan) do
+          i when is_integer(i) -> if Enum.at(st.windows, i).joined, do: {Session.switch(st, i), ui}, else: effect({:send, net, Message.build("JOIN", [chan])}, st, ui)
+          nil -> effect({:send, net, Message.build("JOIN", [chan])}, st, ui)
+        end
+
+      _ ->
+        {st, %{ui | message: "#{length(entries)} channels on #{net} (/list shows them again)"}}
+    end
+  end
 
   defp effect({:config, fun}, st, ui) do
     Config.edit(ui.ctx, fun)
@@ -448,7 +542,9 @@ defmodule Lepton.IRC.UI do
 
     parts = [br.(Calendar.strftime(local_now(), "%H:%M")), br.(nick), br.(where)] ++
       if(act != [], do: [br.("Act: " <> Enum.join(act, ","))], else: []) ++
-      if(w.scroll > 0, do: [style(ui, "-- more --", :act3) <> sgr(ui, :bar)], else: [])
+      if(w.scroll > 0, do: [style(ui, "-- more --", :act3) <> sgr(ui, :bar)], else: []) ++
+      # (a /list coming in: how many so far)
+      for({net, got} <- st.listing, do: br.("listing #{net}: #{length(got)} channels"))
 
     line = if ui.message, do: " " <> ui.message, else: " " <> Enum.join(parts, " ")
     sgr(ui, :bar) <> fit(line, cols) <> sgr(ui, :bar) <> reset(ui)
@@ -510,6 +606,8 @@ defmodule Lepton.IRC.UI do
 
   @doc false
   # One line as screen rows: `HH:MM <@nick> text`, wrapped under the text's start.
+  def render_line(%{kind: :backlog} = l, ui, width, _me, _kind), do: wrap(style(ui, l.text, :trackbar), width, 17)
+
   def render_line(l, ui, width, me, _kind) do
     time = style(ui, l.time, :time) <> " "
     nick_part = nick_part(l, ui, me)
@@ -551,6 +649,7 @@ defmodule Lepton.IRC.UI do
   defp body(%{kind: :error} = l, ui), do: style(ui, Message.strip(l.text), :error)
   defp body(l, ui), do: Message.format(l.text, ui.color)
 
+  defp plain_line(%{kind: :backlog} = l), do: l.text
   defp plain_line(%{kind: :msg} = l), do: "<#{l.prefix}#{l.nick}> #{Message.strip(l.text)}"
   defp plain_line(%{kind: :action} = l), do: "* #{l.nick} #{Message.strip(l.text)}"
   defp plain_line(%{kind: :notice} = l), do: "-#{l.nick}- #{Message.strip(l.text)}"
