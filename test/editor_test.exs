@@ -1067,6 +1067,21 @@ defmodule Lepton.EditorTest do
       # go: byte 24 is the second line's "b" (lines end in one newline)
       st = keys(st, "2 4 g o")
       assert cursor(st) == {1, 1}
+      # go alone: the first byte; also with the whole file selected (it crashed)
+      st = keys(st, "g o")
+      assert cursor(st) == {0, 0}
+      st = keys(st, "g g V G g o")
+      assert st.mode == :visual_line and cursor(st) == {0, 0}
+      # C-o, like o: the selection's other end
+      {st, _} = editor("one two three\nfour\n")
+      st = keys(st, "w v e")
+      assert cursor(st) == {0, 6}
+      st = keys(st, "C-o")
+      assert cursor(st) == {0, 4} and st.mode == :visual
+      st = keys(st, "C-o")
+      assert cursor(st) == {0, 6}
+      st = keys(st, "ESC g g V j C-o")
+      assert cursor(st) == {0, 0} and st.mode == :visual_line
       # d with gj is characterwise: from the cursor to the same column below
       {st, _} = editor("abcdef\nghijkl\n")
       st = keys(st, "l l d g j")

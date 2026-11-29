@@ -225,7 +225,7 @@ defmodule Lepton.Editor.Keymap do
 
   @visual [
     {"ESC", :normal_state}, {"C-g", :normal_state}, {"v", :visual_toggle_char}, {"V", :visual_toggle_line},
-    {"C-v", :visual_toggle_block}, {"\"", :select_register}, {"o", :visual_other_end}, {"O", :visual_other_side}, {"r", :replace_char}, {"d", :visual_delete}, {"x", :visual_delete}, {"y", :visual_yank},
+    {"C-v", :visual_toggle_block}, {"\"", :select_register}, {"o", :visual_other_end}, {"C-o", :visual_other_end}, {"O", :visual_other_side}, {"r", :replace_char}, {"d", :visual_delete}, {"x", :visual_delete}, {"y", :visual_yank},
     {"c", :visual_change}, {"s", :visual_change}, {">", :visual_indent}, {"<", :visual_dedent},
     {"J", :visual_join}, {"u", :visual_downcase}, {"U", :visual_upcase}, {"~", :visual_toggle_case}, {"g ?", :visual_rot13},
     {"p", :visual_paste}, {":", :ex}, {"I", :visual_insert}, {"A", :visual_append}, {"C-l", :redraw}

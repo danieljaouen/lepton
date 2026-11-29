@@ -105,7 +105,8 @@ defmodule Lepton.Editor.Motion do
 
       cond do
         left < size or l == last ->
-          prefix = binary_part(line, 0, min(left, byte_size(line))) |> String.chunk(:valid) |> hd()
+          # (the bytes before it, up to a whole character; none for byte 0)
+          prefix = line |> binary_part(0, min(left, byte_size(line))) |> String.chunk(:valid) |> List.first("")
           {:halt, {{l, min(String.length(prefix), max_col(buf, l))}, :exclusive}}
 
         true ->

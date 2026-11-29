@@ -33,7 +33,8 @@ Vim's `g` commands work too: `g~`, `gu` and `gU` change case, `g?` is
 ROT13 (`g?w`, `g??` the line, `g?` on a selection), `gq` and `gw` fill
 lines to `fill-column`, and `gj` `gk` `gm` `gM` `go` `gI` `gp` `gP` `gn`
 `gN` (`cgn`, then `.`) `g*` `g#` `g;` `g,` `g&` `gf` `gF` `gx` `ga` `g8`
-`g C-g` `g<` `g-` `g+` `gr` `gR` do what they do in Vim.
+`g C-g` `g<` `g-` `g+` `gr` `gR` do what they do in Vim. In visual
+modes, `o` or `C-o` goes to the selection's other end.
 
 Some Spacemacs leader keys:
 

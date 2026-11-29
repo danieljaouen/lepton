@@ -49,7 +49,7 @@ The full list of what was loaded is on the
   align, `SPC q q` quit, `SPC SPC` M-x, `SPC ?` bindings;
 - helm-style candidate lists;
 - evil operators, motions and text objects with counts and `.`, visual
-  modes, undo/redo, yank and paste, and splits; the case operators
+  modes (`o` or `C-o` goes to the selection's other end), undo/redo, yank and paste, and splits; the case operators
   `g~`, `gu` and `gU`, and `g?`, ROT13 (`g?w` a word, `g??` the line, `g?`
   on a selection; twice gives the text back);
 - keyboard macros: `q` and a register (`a`–`z`, `0`–`9`) records what you
