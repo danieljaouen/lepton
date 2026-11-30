@@ -539,66 +539,11 @@ defmodule Lepton.Commands.Text do
   defp sed_addr?("/" <> re, line, _, _), do: Regex.match?(Regex.compile!(String.trim_trailing(re, "/")), line)
   defp sed_addr?(num, _, n, _), do: String.to_integer(num) == n
 
-  # -- awk (print fields, -F, simple /regex/ filters, NR, NF) ---------------------------------
+  # -- awk (Lepton.Awk) ---------------------------------------------------------------------------
 
-  defcmd "awk", "pattern scanning (subset: print fields, -F, /re/, NR, NF)", usage: "awk [-F SEP] 'PROGRAM' [FILE...]" do
-    {opts, operands} = getopt(args, "F:")
-
-    case operands do
-      [prog | files] ->
-        sep = opts["F"]
-        {filter, action} = parse_awk(prog)
-
-        each_input(ctx, "awk", files, fn _f, lines ->
-          lines
-          |> Stream.with_index(1)
-          |> Enum.each(fn {line, nr} ->
-            text = chomp(line)
-            fields = if sep, do: String.split(text, sep), else: String.split(text)
-
-            if filter == nil or Regex.match?(filter, text) do
-              IO.puts(ctx, awk_action(action, text, fields, nr))
-            end
-          end)
-        end)
-
-      [] ->
-        IO.err(ctx, "usage: awk [-F SEP] 'PROGRAM' [FILE...]")
-        2
-    end
-  end
-
-  defp parse_awk(prog) do
-    prog = String.trim(prog)
-
-    {filter, rest} =
-      case Regex.run(~r/^\/(.*?)\/\s*(.*)$/s, prog) do
-        [_, re, rest] -> {Regex.compile!(re), rest}
-        nil -> {nil, prog}
-      end
-
-    action =
-      case Regex.run(~r/^\{\s*print\s*(.*?)\s*;?\s*\}$/s, String.trim(rest)) do
-        [_, ""] -> :line
-        [_, expr] -> {:print, String.split(expr, ",") |> Enum.map(&String.trim/1)}
-        nil -> :line
-      end
-
-    {filter, action}
-  end
-
-  defp awk_action(:line, text, _, _), do: text
-
-  defp awk_action({:print, exprs}, text, fields, nr) do
-    Enum.map_join(exprs, " ", fn
-      "$0" -> text
-      "NR" -> to_string(nr)
-      "NF" -> to_string(length(fields))
-      "$NF" -> List.last(fields) || ""
-      "$" <> n -> Enum.at(fields, String.to_integer(n) - 1, "")
-      "\"" <> s -> String.trim_trailing(s, "\"")
-      other -> other
-    end)
+  defcmd "awk", "pattern scanning and processing language",
+    usage: "awk [-F SEP] [-v VAR=VALUE] 'PROGRAM' | -f FILE [FILE | VAR=VALUE ...]" do
+    Lepton.Awk.main(args, ctx)
   end
 
   # -- diff ---------------------------------------------------------------------------------

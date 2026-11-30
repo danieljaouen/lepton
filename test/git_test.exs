@@ -70,6 +70,38 @@ defmodule Lepton.GitTest do
     assert File.read!(Path.join(dir, "f")) == "changed\n"
   end
 
+  test "git checkout . (and restore): every tracked file from here down back as committed" do
+    dir = tmp_dir("gitco")
+    sh("git init && mkdir -p sub/deep && echo a > a && echo b > sub/b && echo c > sub/deep/c && git add . && git commit -m one", cwd: dir)
+    File.write!(Path.join(dir, "a"), "changed\n")
+    File.write!(Path.join(dir, "sub/b"), "changed\n")
+    File.rm!(Path.join(dir, "sub/deep/c"))
+    File.write!(Path.join(dir, "sub/new"), "untracked\n")
+
+    # (from a subdirectory: only what's under it)
+    assert {_, 0} = sh("cd sub && git checkout .", cwd: dir)
+    assert File.read!(Path.join(dir, "sub/b")) == "b\n"
+    assert File.read!(Path.join(dir, "sub/deep/c")) == "c\n"
+    assert File.read!(Path.join(dir, "a")) == "changed\n"
+    # (untracked files stay, as with git)
+    assert File.read!(Path.join(dir, "sub/new")) == "untracked\n"
+
+    assert {_, 0} = sh("git checkout .", cwd: dir)
+    assert File.read!(Path.join(dir, "a")) == "a\n"
+    assert {out, 0} = sh("git status --short", cwd: dir)
+    refute out =~ " M "
+    refute out =~ " D "
+
+    File.write!(Path.join(dir, "a"), "x\n")
+    File.write!(Path.join(dir, "sub/b"), "x\n")
+    assert {_, 0} = sh("git checkout a sub/b", cwd: dir)
+    assert {File.read!(Path.join(dir, "a")), File.read!(Path.join(dir, "sub/b"))} == {"a\n", "b\n"}
+    File.rm!(Path.join(dir, "a"))
+    assert {_, 0} = sh("git restore a", cwd: dir)
+    assert File.read!(Path.join(dir, "a")) == "a\n"
+    assert {_, 1} = sh("git checkout -- nothing-here", cwd: dir)
+  end
+
   # The lepton repository's site/ is a submodule: its tree entry is the
   # site repository's commit, which a clone of lepton doesn't have.
   test "a submodule checks out as an empty directory, and stays in the index, status, diffs and new trees" do

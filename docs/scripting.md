@@ -146,4 +146,23 @@ lsh -x script.sh        # run it, printing each command first
 `mktemp` makes the scratch files and folders a script cleans up with
 `trap`.
 
-<!-- commands: lsh mktemp -->
+## awk: fields, patterns and totals
+
+`awk` runs a small program on each line of its input, split into
+fields (`$1`, `$2`, ... `$NF`; `-F` sets the separator). A rule is a
+pattern and an action; the full language (POSIX awk) is there:
+comparisons (`==`, `!=`, `<`, `>=` ...), regex matches (`~`, `!~`),
+`&&`, `||` and `!`, variables and associative arrays, `if`/`while`/`for`,
+`printf`, functions, `getline` and `BEGIN`/`END`.
+
+```sh
+awk -F : '$3 >= 1000 && $7 ~ /sh$/ { print $1 }' /etc/passwd   # users with a shell
+ps | awk '$1 == "root" || $NF ~ /beam/'                    # whole lines that match
+awk '{ s += $2 } END { printf "%.1f average\n", s / NR }' data.txt
+awk '{ n[$1]++ } END { for (w in n) print n[w], w }' words | sort -rn
+awk -v limit=100 '$2 > limit { print $1 }' sizes.txt
+```
+
+See `man awk` for the whole language.
+
+<!-- commands: lsh mktemp awk -->

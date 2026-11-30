@@ -494,29 +494,54 @@ defmodule Lepton.Git do
     Index.write(repo, index)
   end
 
-  @doc "Discard worktree changes (git restore PATH)."
+  @doc """
+  Discard worktree changes (git restore PATH, git checkout -- PATH): each
+  tracked file under PATH (a file or a directory: `.` is all of them, from
+  there down) back as the index has it, deleted ones too. Untracked
+  files are left alone, as git does. `{:error, path}` for a path that
+  matches nothing git knows.
+  """
   def restore(repo, paths) do
     index = Index.read(repo)
+    rels = Enum.map(paths, &normalize_path(repo, &1))
 
-    for p <- paths do
-      rel = normalize_path(repo, p)
+    case Enum.find(Enum.zip(paths, rels), fn {_, rel} -> matching(index, rel) == [] end) do
+      {p, _} ->
+        {:error, "pathspec '#{p}' did not match any file(s) known to git"}
 
-      case index[rel] do
-        nil -> :ok
-        e ->
-          {:blob, content} = Object.read!(repo, e.sha)
-          File.write!(Path.join(repo.root, rel), content)
-      end
+      nil ->
+        chosen = rels |> Enum.flat_map(&matching(index, &1)) |> Enum.uniq()
+
+        refreshed =
+          # (not over a directory that has taken a file's place: that's the user's)
+          for rel <- chosen, e = index[rel], e.mode != 0o160000, not real_dir?(Path.join(repo.root, rel)), into: %{} do
+            full = Path.join(repo.root, rel)
+            {:blob, content} = Object.read!(repo, e.sha)
+            File.mkdir_p!(Path.dirname(full))
+
+            if e.mode == 0o120000 do
+              File.rm(full)
+              File.ln_s!(content, full)
+            else
+              File.rm(full)
+              File.write!(full, content)
+              File.chmod(full, if(e.mode == 0o100755, do: 0o755, else: 0o644))
+            end
+
+            # (fresh stat info, so status is fast and accurate)
+            {rel, %{Index.entry_for(full, rel, e.sha) | mode: e.mode}}
+          end
+
+        Index.write(repo, Map.merge(index, refreshed))
+        :ok
     end
-
-    # Refresh stat info so status is fast and accurate.
-    index = Map.new(index, fn {rel, e} ->
-      full = Path.join(repo.root, rel)
-      if rel in Enum.map(paths, &normalize_path(repo, &1)) and present?(full), do: {rel, Index.entry_for(full, rel, e.sha)}, else: {rel, e}
-    end)
-
-    Index.write(repo, index)
   end
+
+  # The index's paths at or under `rel` ("" is the whole tree).
+  defp matching(index, ""), do: Map.keys(index)
+  defp matching(index, rel), do: for(p <- Map.keys(index), p == rel or String.starts_with?(p, rel <> "/"), do: p)
+
+  defp real_dir?(path), do: match?({:ok, %{type: :directory}}, File.lstat(path))
 
   # -- commits ---------------------------------------------------------------------------------
 

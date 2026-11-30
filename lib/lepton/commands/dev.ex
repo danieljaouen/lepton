@@ -417,9 +417,13 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd("restore", rest, ctx) do
     repo = repo!(ctx)
     {opts, paths} = getopt(rest, "S")
-    paths = Enum.map(paths, &Ctx.path(ctx, &1))
-    if opts["staged"] || opts["S"], do: Git.unstage(repo, paths), else: Git.restore(repo, paths)
-    0
+    full = Enum.map(paths, &Ctx.path(ctx, &1))
+
+    cond do
+      paths == [] -> IO.err(ctx, "fatal: you must specify path(s) to restore"); 128
+      opts["staged"] || opts["S"] -> Git.unstage(repo, full); 0
+      true -> restore_paths(repo, paths, ctx)
+    end
   end
 
   defp git_cmd("reset", rest, ctx) do
@@ -690,22 +694,39 @@ defmodule Lepton.Commands.Dev do
     0
   end
 
+  defp branch_or_rev?(repo, target, ctx) do
+    target not in [".", "..", "/"] and
+      (Git.resolve_ref(repo, "refs/heads/" <> target) != nil or Git.resolve_ref(repo, "refs/remotes/origin/" <> target) != nil or
+         (not File.exists?(Ctx.path(ctx, target)) and Git.rev_parse(repo, target) != nil))
+  end
+
+  defp restore_paths(repo, paths, ctx) do
+    case Git.restore(repo, Enum.map(paths, &Ctx.path(ctx, &1))) do
+      :ok -> 0
+      {:error, e} -> IO.err(ctx, "error: #{e}"); 1
+    end
+  end
+
   defp checkout_args(repo, cmd, args, ctx) do
+
     case args do
-      ["--" | paths] ->
-        Git.restore(repo, Enum.map(paths, &Ctx.path(ctx, &1)))
-        0
+      ["--" | paths] when paths != [] ->
+        restore_paths(repo, paths, ctx)
 
       [target] ->
-        if File.exists?(Ctx.path(ctx, target)) and not Git.resolve_ref(repo, "refs/heads/" <> target) do
-          Git.restore(repo, [Ctx.path(ctx, target)])
-          0
-        else
+        # A branch (or commit) first, as git does; else files: `git
+        # checkout .` puts back every changed file from here down.
+        if branch_or_rev?(repo, target, ctx) do
           case Git.checkout(repo, target) do
             :ok -> IO.puts(ctx, "Switched to branch '#{target}'"); 0
             {:error, e} -> IO.err(ctx, "error: #{e}"); 1
           end
+        else
+          restore_paths(repo, [target], ctx)
         end
+
+      [_, _ | _] = paths when cmd == "checkout" ->
+        restore_paths(repo, paths, ctx)
 
       _ ->
         IO.err(ctx, "usage: git #{cmd} [-b NEW] BRANCH")

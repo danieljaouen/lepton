@@ -26,8 +26,11 @@ aliases), `user.name` and `user.email`, `[include]`, `core.excludesfile`,
   PATH).
 - `rm [--cached] PATH...`: remove files from the index (and from the
   working tree unless `--cached`).
-- `restore [--staged | -S] PATH...`: discard changes to PATHs, or
-  unstage them.
+- `restore [--staged | -S] PATH...`: discard changes to PATHs (put
+  back, deleted ones too, as last added or committed), or unstage
+  them. A directory is every tracked file under it: `git restore .`
+  undoes every change from the current directory down. Untracked files
+  are left alone.
 - `reset [--soft | --mixed | --hard] [COMMIT]`: move the branch to
   COMMIT (HEAD by default); `--mixed` (the default) also resets the
   index, `--hard` the working tree too. `reset PATH` unstages PATH.
@@ -43,8 +46,9 @@ aliases), `user.name` and `user.email`, `[include]`, `core.excludesfile`,
 - `branch [-a | -r] [-v]`: list branches; `branch NAME [START]` creates
   one; `branch -d NAME` deletes one.
 - `checkout BRANCH`, `switch BRANCH`: switch branches; `-b NAME` (or
-  `switch -c NAME`) creates it first. `checkout -- PATH` discards
-  changes to PATH.
+  `switch -c NAME`) creates it first. `checkout PATH...` (or `checkout
+  -- PATH...`) discards changes to PATHs, as `restore` does: `git
+  checkout .` returns the current directory to its committed state.
 - `merge REV`: merge by fast-forward.
 - `stash`, `stash pop`: put changes aside and bring them back.
 - `tag [NAME [REV]]`: list tags or create a lightweight tag.
