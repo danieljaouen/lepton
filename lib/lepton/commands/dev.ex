@@ -192,7 +192,11 @@ defmodule Lepton.Commands.Dev do
     end
   end
 
-  defp color(ctx, code, text), do: if(Lepton.Style.color?(ctx) and Lepton.TTY.tty?(ctx.stdout), do: "\e[#{code}m#{text}\e[0m", else: text)
+  defp color(ctx, code, text), do: if(colors?(ctx), do: "\e[#{code}m#{text}\e[0m", else: text)
+
+  # Colour only for a terminal (not a pipe or a file, or through `lepton`),
+  # and not with NO_COLOR, as git does by default.
+  defp colors?(ctx), do: Lepton.Style.color?(ctx) and Lepton.TTY.tty?(ctx.stdout)
 
   # Git writes as root: what a command wrote in the repository (objects,
   # the index, checked-out files) is the user's. Commands that only read
@@ -361,7 +365,7 @@ defmodule Lepton.Commands.Dev do
       lines = String.split(text, "\n")
       body = [prefix <> hd(lines) | Enum.map(tl(lines), &((if graph, do: color(ctx, "31", "| "), else: "") <> &1))] |> Enum.join("\n")
       IO.puts(ctx, body)
-      if patch, do: IO.write(ctx, Lepton.Diff.colorize(Git.commit_diff(repo, c.sha), Lepton.Style.color?(ctx)) <> "\n")
+      if patch, do: IO.write(ctx, Lepton.Diff.colorize(Git.commit_diff(repo, c.sha), colors?(ctx)) <> "\n")
     end
 
     0
@@ -371,7 +375,7 @@ defmodule Lepton.Commands.Dev do
     repo = repo!(ctx)
     sha = Git.rev_parse(repo, List.first(rest) || "HEAD") || raise "bad revision"
     git_cmd("log", ["-n", "1", sha], ctx)
-    IO.write(ctx, "\n" <> Lepton.Diff.colorize(Git.commit_diff(repo, sha), Lepton.Style.color?(ctx) and Lepton.TTY.tty?(ctx.stdout)))
+    IO.write(ctx, "\n" <> Lepton.Diff.colorize(Git.commit_diff(repo, sha), colors?(ctx)))
     0
   end
 
@@ -380,7 +384,7 @@ defmodule Lepton.Commands.Dev do
     {opts, paths} = getopt(rest, "")
     kind = if opts["cached"] || opts["staged"], do: :staged, else: :unstaged
     paths = Enum.map(paths, &Path.relative_to(Ctx.path(ctx, &1), repo.root))
-    IO.write(ctx, Lepton.Diff.colorize(Git.diff_text(repo, kind, paths), Lepton.Style.color?(ctx) and Lepton.TTY.tty?(ctx.stdout)))
+    IO.write(ctx, Lepton.Diff.colorize(Git.diff_text(repo, kind, paths), colors?(ctx)))
     0
   end
 
@@ -918,8 +922,8 @@ defmodule Lepton.Commands.Dev do
         "ad" -> DateTime.from_unix!(c.time) |> DateTime.to_string()
         "d" -> if decos, do: " (" <> Enum.join(decos, ", ") <> ")", else: ""
         "D" -> if decos, do: Enum.join(decos, ", "), else: ""
-        "Creset" -> if Lepton.Style.color?(ctx), do: "\e[0m", else: ""
-        "C(" <> name -> if Lepton.Style.color?(ctx), do: "\e[#{color_code(String.trim_trailing(name, ")"))}m", else: ""
+        "Creset" -> if colors?(ctx), do: "\e[0m", else: ""
+        "C(" <> name -> if colors?(ctx), do: "\e[#{color_code(String.trim_trailing(name, ")"))}m", else: ""
         other -> "%" <> other
       end
     end)

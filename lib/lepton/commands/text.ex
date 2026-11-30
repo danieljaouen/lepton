@@ -448,7 +448,7 @@ defmodule Lepton.Commands.Text do
 
   # -- sed (Lepton.Sed: s///, p, d, q; addresses and ranges) ------------------------------------
 
-  defcmd "sed", "stream editor (s, d, p, q; addresses and ranges)",
+  defcmd "sed", "stream editor (s, y, d, p, a, i, c, q; addresses and ranges)",
     usage: "sed [-n] [-i] [-E] [-e SCRIPT]... [-f FILE] [SCRIPT] [FILE...]" do
     with {:ok, opts, scripts, files} <- sed_options(args, %{}, [], ctx),
          {scripts, files} = if(scripts == [] and files != [], do: {[hd(files)], tl(files)}, else: {scripts, files}),
@@ -481,8 +481,9 @@ defmodule Lepton.Commands.Text do
     end
   end
 
-  # -n -i -E/-r, -e SCRIPT (any number), -f FILE; bundled (-ne SCRIPT).
-  defp sed_options(["--" | rest], opts, scripts, _), do: {:ok, opts, scripts, rest}
+  # -n -i -E/-r, -e SCRIPT (any number), -f FILE; bundled (-ne SCRIPT);
+  # `{:ok, opts, scripts, operands}`.
+  defp sed_options(["--" | rest], opts, scripts, _), do: {:ok, Map.delete(opts, :operands), scripts, Map.get(opts, :operands, []) ++ rest}
   defp sed_options(["-e", s | rest], opts, scripts, ctx), do: sed_options(rest, opts, scripts ++ [s], ctx)
   defp sed_options(["--expression=" <> s | rest], opts, scripts, ctx), do: sed_options(rest, opts, scripts ++ [s], ctx)
 
@@ -497,7 +498,7 @@ defmodule Lepton.Commands.Text do
   defp sed_options(["--in-place" | rest], opts, scripts, ctx), do: sed_options(rest, Map.put(opts, "i", true), scripts, ctx)
   defp sed_options(["--regexp-extended" | rest], opts, scripts, ctx), do: sed_options(rest, Map.put(opts, "E", true), scripts, ctx)
 
-  defp sed_options(["-" <> flags | rest] = all, opts, scripts, ctx) when flags != "" do
+  defp sed_options(["-" <> flags | rest], opts, scripts, ctx) when flags != "" do
     case flags do
       <<c, more::binary>> when c in [?n, ?i, ?E, ?r, ?s, ?u] ->
         key = %{?n => "n", ?i => "i", ?E => "E", ?r => "E", ?s => "s", ?u => "u"}[c]
@@ -509,11 +510,13 @@ defmodule Lepton.Commands.Text do
         sed_options(["-" <> <<c>>, value | rest], opts, scripts, ctx)
 
       _ ->
-        {:ok, opts, scripts, all}
+        {:error, "usage: sed: invalid option -#{flags}"}
     end
   end
 
-  defp sed_options(rest, opts, scripts, _), do: {:ok, opts, scripts, rest}
+  # (options anywhere, as GNU sed takes them: sed s/a/b/ -i FILE)
+  defp sed_options([], opts, scripts, _), do: {:ok, Map.delete(opts, :operands), scripts, Map.get(opts, :operands, [])}
+  defp sed_options([arg | rest], opts, scripts, ctx), do: sed_options(rest, Map.update(opts, :operands, [arg], &(&1 ++ [arg])), scripts, ctx)
 
   defp run_sed(lines, cmds, opts) do
     total = length(lines)
@@ -524,8 +527,9 @@ defmodule Lepton.Commands.Text do
     lines
     |> Enum.with_index(1)
     |> Enum.reduce_while({[], ranges}, fn {line, n}, {out, ranges} ->
-      {line, out, action, ranges} =
-        Enum.reduce_while(cmds, {line, out, :print, ranges}, fn {{addr, cmd}, i}, {line, out, _, ranges} ->
+      # (appends: a's text, printed after the line, even with -n)
+      {line, out, action, ranges, appends} =
+        Enum.reduce_while(cmds, {line, out, :print, ranges, []}, fn {{addr, cmd}, i}, {line, out, _, ranges, appends} ->
           {hit, state} = sed_match(addr, line, n, total, Map.get(ranges, i))
           ranges = Map.put(ranges, i, state)
 
@@ -534,20 +538,28 @@ defmodule Lepton.Commands.Text do
               {:s, re, parts, which, p} ->
                 {new, replaced} = Lepton.Sed.substitute(line, re, parts, which)
                 out = if p and replaced, do: [new | out], else: out
-                {:cont, {new, out, :print, ranges}}
+                {:cont, {new, out, :print, ranges, appends}}
 
-              {:y, map} -> {:cont, {Lepton.Sed.translate(line, map), out, :print, ranges}}
-              :d -> {:halt, {line, out, :delete, ranges}}
-              :p -> {:cont, {line, [line | out], :print, ranges}}
-              :q -> {:halt, {line, out, :quit, ranges}}
-              _ -> {:cont, {line, out, :print, ranges}}
+              {:y, map} -> {:cont, {Lepton.Sed.translate(line, map), out, :print, ranges, appends}}
+              {:a, text} -> {:cont, {line, out, :print, ranges, [text | appends]}}
+              {:i, text} -> {:cont, {line, [text | out], :print, ranges, appends}}
+              # (over a range, its text once, at the end; with !, for each line)
+              {:c, text} ->
+                last = not match?({:range, _, _}, addr) or state == nil
+                {:halt, {line, if(last, do: [text | out], else: out), :delete, ranges, appends}}
+
+              :d -> {:halt, {line, out, :delete, ranges, appends}}
+              :p -> {:cont, {line, [line | out], :print, ranges, appends}}
+              :q -> {:halt, {line, out, :quit, ranges, appends}}
+              _ -> {:cont, {line, out, :print, ranges, appends}}
             end
           else
-            {:cont, {line, out, :print, ranges}}
+            {:cont, {line, out, :print, ranges, appends}}
           end
         end)
 
       out = if action in [:print, :quit] && !opts["n"], do: [line | out], else: out
+      out = Enum.reverse(appends) |> Enum.reduce(out, &[&1 | &2])
       if action == :quit, do: {:halt, {out, ranges}}, else: {:cont, {out, ranges}}
     end)
     |> elem(0)

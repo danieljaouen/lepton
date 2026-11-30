@@ -134,8 +134,35 @@ defmodule Lepton.CoreutilsTest do
     assert {"/opt/bin\n", 0} = sed.(~S"'s|/usr|/opt|'", "/usr/bin\\n")
     assert {"fo0 boo\n", 0} = sed.(~S"'s/o/0/2'", "foo boo\\n")
     assert {"THE other THE\n", 0} = sed.(~S"'s/\<the\>/THE/g'", "the other the\\n")
+    # (in a basic regex, ^ and $ anchor only at its ends: a^b and a$b are text)
+    assert {"X X\n", 0} = sed.(~S"'s/a^b/X/;s/a\$b/X/'", "a^b a$b\\n")
     assert {"xxyyzz\n", 0} = sed.(~S"y/abc/xyz/", "aabbcc\\n")
+    # (in a basic regex, ^ and $ anchor only at its ends: in a^b and a$b they're text)
+    assert {"X X\n", 0} = sed.(~S"'s/a^b/X/;s/a$b/X/'", "a^b a$b\\n")
     assert {_, 1} = sed.(~S"'k' 2>&1", "a\\n")
+  end
+
+  test "sed a, i and c; options after the script", %{dir: dir} do
+    sed = fn script, input -> sh("printf '#{input}' | sed #{script}", cwd: dir) end
+    assert {"1\n2\nafter two\n3\n", 0} = sed.(~S"'2a after two'", "1\\n2\\n3\\n")
+    assert {"1\nbefore two\n2\n3\n", 0} = sed.(~S"'2i before two'", "1\\n2\\n3\\n")
+    assert {"1\nchanged\n3\n", 0} = sed.(~S"'2c changed'", "1\\n2\\n3\\n")
+    # (the text runs to the line's end, ; and all; a\ and continued lines)
+    assert {"1\n2\nthe end; really\n", 0} = sed.(~S"'$a the end; really'", "1\\n2\\n")
+    File.write!(Path.join(dir, "two-lines.sed"), "1a\\\nfirst\\\nsecond\n")
+    assert {"x\nfirst\nsecond\ny\n", 0} = sed.("-f two-lines.sed", "x\\ny\\n")
+    assert {"x\n   indented\n", 0} = sed.(~S"'1a\   indented'", "x\\n")
+    # (c over a range: the text once, at its end; a's text even with -n)
+    assert {"a\ngone\nd\n", 0} = sed.(~S"'/b/,/c/c gone'", "a\\nb\\nc\\nd\\n")
+    assert {"shown\n", 0} = sed.(~S"-n '2a shown'", "1\\n2\\n")
+    assert {"top\nX\n", 0} = sed.(~S"-e '1i top' -e 's/x/X/'", "x\\n")
+    assert {"2\n", 0} = sed.(~S"'1d;1a never'", "1\\n2\\n")
+    assert {_, 1} = sed.(~S"a 2>&1", "x\\n")
+
+    File.write!(Path.join(dir, "edit-me"), "abc\n")
+    assert {"", 0} = sh("sed s/b/B/ -i edit-me", cwd: dir)
+    assert File.read!(Path.join(dir, "edit-me")) == "aBc\n"
+    assert {"x\n", 0} = sed.(~S"p -n", "x\\n")
   end
 
   test "sed addresses: ranges (N,M  /a/,/b/  N,$  /a/,+N  0,/a/) and !", %{dir: dir} do

@@ -27,6 +27,11 @@ defmodule Lepton.GitTest do
     assert {_, 0} = sh("git commit -a -m second", cwd: dir, env: env)
     assert {out, 0} = sh("git log --oneline", cwd: dir, env: env)
     assert out =~ "second" and out =~ "first commit"
+    # (colour on, but output to a pipe: none, as git does; nor in log -p, show, diff, status)
+    for cmd <- ["git log --oneline", "git log -p -1", "git log '--pretty=format:%C(red)%h%Creset'", "git show", "git status", "git branch"] do
+      assert {out, 0} = sh(cmd, cwd: dir, env: env, color: true)
+      refute out =~ "\e[", "colour codes from #{cmd}"
+    end
 
     repo = Repo.open(dir)
     head = Git.head_sha(repo)

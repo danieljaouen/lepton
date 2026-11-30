@@ -9,6 +9,10 @@ Your `~/.gitconfig` is honoured: its aliases (including `!` shell
 aliases), `user.name` and `user.email`, `[include]`, `core.excludesfile`,
 `http.sslVerify` and `url.BASE.insteadOf` and `pushInsteadOf`.
 
+Output is coloured only on a terminal (and not with `NO_COLOR` set):
+piped, redirected to a file, or run through `lepton`, it is plain text,
+`%C(...)` placeholders in `--pretty` formats included.
+
 ## GLOBAL OPTIONS
 
 - `-C DIR`: run as if started in DIR.

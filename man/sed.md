@@ -29,6 +29,11 @@ The commands are:
   the line if a replacement was made, `I` ignore case.
 - `y/ABC/XYZ/`: change each character of ABC to the one at its place in
   XYZ.
+- `a TEXT`: print TEXT after the line (even with `-n`). `i TEXT`: print
+  it before the line. `c TEXT`: print it instead of the line (over a
+  range, once, at its end). TEXT runs to the end of the line, `;` and
+  all; a `\` at a line's end continues it on the next, and `a\` with
+  TEXT on the next line works too, as in POSIX sed.
 - `d`: delete the line (do not print it).
 - `p`: print the line (again).
 - `q`: print the line and stop.
@@ -60,6 +65,8 @@ way `[[:digit:]]`-style classes, `\<` and `\>` (word boundaries), and
     sed -n '/error/,+3p' build.log
     sed -E 's/([0-9]+)-([0-9]+)/\2-\1/' dates.txt
     sed -e 's/a/b/' -e '/^$/d' list.txt
+    sed '$a the last line' notes.txt
+    sed '/^server/i # added by setup' config.ini
 
 ## SEE ALSO
 

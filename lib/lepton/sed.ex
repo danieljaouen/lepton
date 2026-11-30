@@ -119,6 +119,24 @@ defmodule Lepton.Sed do
     {{:y, Map.new(Enum.zip(from, to))}, finish(r)}
   end
 
+  # a, i, c TEXT: append after the line, insert before it, change it.
+  # TEXT runs to the end of the line (a ; is part of it); a \ at a line's
+  # end continues it on the next. `a\` + newline + TEXT, or GNU's
+  # one-liners `a TEXT` and `a\TEXT`.
+  defp verb(<<c, r::binary>>, _) when c in [?a, ?i, ?c] do
+    text =
+      case blanks(r) do
+        "\\\n" <> t -> t
+        "\\" <> t -> t
+        "" -> fail("expected \\ after `a', `c' or `i'")
+        "\n" <> _ -> fail("expected \\ after `a', `c' or `i'")
+        t -> t
+      end
+
+    {text, rest} = text_line(text, [])
+    {{List.to_atom([c]), text}, rest}
+  end
+
   defp verb("", _), do: fail("missing command")
   defp verb(<<c::utf8, _::binary>>, _), do: fail("unknown command: `#{<<c::utf8>>}'")
 
@@ -131,6 +149,14 @@ defmodule Lepton.Sed do
 
   @doc "Transliterate `line` by `map` (a y command)."
   def translate(line, map), do: line |> String.codepoints() |> Enum.map_join(&Map.get(map, &1, &1))
+
+  # The text of a, i or c: to an unescaped newline (\ newline: a newline
+  # in the text; \c: c), `{text, rest}`.
+  defp text_line(<<>>, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), ""}
+  defp text_line(<<"\n", r::binary>>, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), r}
+  defp text_line(<<"\\\n", r::binary>>, acc), do: text_line(r, ["\n" | acc])
+  defp text_line(<<"\\", c::utf8, r::binary>>, acc), do: text_line(r, [<<c::utf8>> | acc])
+  defp text_line(<<c::utf8, r::binary>>, acc), do: text_line(r, [<<c::utf8>> | acc])
 
   # s's flags: g, p, I/i, a number (the Nth match).
   defp flags(<<c, r::binary>>, acc) when c in [?g, ?p, ?I, ?i], do: flags(r, [c | acc])
@@ -216,7 +242,15 @@ defmodule Lepton.Sed do
   defp bre(<<c, r::binary>>, acc, _) when c in ~c"(){}|+?", do: bre(r, [<<?\\, c>> | acc], false)
   # (a * at the start, or after \( or ^, is itself)
   defp bre(<<"*", r::binary>>, acc, true), do: bre(r, ["\\*" | acc], false)
-  defp bre(<<"^", r::binary>>, acc, start), do: bre(r, ["^" | acc], start)
+  # (^ anchors only at the start, or after \( or \|; $ only at the end, or
+  # before \) or \|: elsewhere, in a basic regex, they're themselves)
+  defp bre(<<"^", r::binary>>, acc, true), do: bre(r, ["^" | acc], true)
+  defp bre(<<"^", r::binary>>, acc, false), do: bre(r, ["\\^" | acc], false)
+
+  defp bre(<<"$", r::binary>>, acc, _) do
+    anchor = r == "" or String.starts_with?(r, ["\\)", "\\|"])
+    bre(r, [if(anchor, do: "$", else: "\\$") | acc], false)
+  end
   defp bre(<<"[", r::binary>>, acc, _), do: brackets(r, acc, &bre(&1, &2, false))
   defp bre(<<c::utf8, r::binary>>, acc, _), do: bre(r, [<<c::utf8>> | acc], false)
 
