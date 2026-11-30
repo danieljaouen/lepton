@@ -127,6 +127,52 @@ defmodule Lepton.GitTest do
     assert {_, 128} = run.("git reset --hard HEAD~9")
   end
 
+  test "a push sends what the server lacks, and only that, walking only the new commits" do
+    dir = tmp_dir("gitpush")
+    run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end
+    run.("git init && mkdir -p docs/deep && echo a > a && echo b > docs/b && echo c > docs/deep/c && git add . && git commit -m one")
+    for i <- 1..30, do: run.("echo #{i} >> a && git commit -qam c#{i}")
+    repo = Repo.open(dir)
+    sha = fn rev -> Git.rev_parse(repo, rev) end
+
+    # Everything reachable from a commit, the slow way, to check against.
+    tree_objects = fn tree_objects, t ->
+      {:tree, content} = Lepton.Git.Object.read!(repo, t)
+
+      [t | Enum.flat_map(Lepton.Git.Object.parse_tree(content), fn
+        {"40000", _, s} -> tree_objects.(tree_objects, s)
+        {_, _, s} -> [s]
+      end)]
+    end
+
+    all = fn tip ->
+      Git.log(repo, 1000, tip) |> Enum.flat_map(&[&1.sha | tree_objects.(tree_objects, &1.tree)]) |> MapSet.new()
+    end
+
+    sent = fn local, haves -> Git.Remote.objects_to_send(repo, local, haves) |> Enum.map(fn {t, c} -> Lepton.Git.Object.hash(t, c) end) |> MapSet.new() end
+
+    # one new commit changing a: the commit, the root tree, the new a; docs/ is skipped whole
+    s = sent.(sha.("HEAD"), [sha.("HEAD~1")])
+    assert MapSet.size(s) == 3
+
+    # a change deep down: the trees on the way, and the file
+    run.("echo cc >> docs/deep/c && git commit -qam deep")
+    s = sent.(sha.("HEAD"), [sha.("HEAD~1")])
+    assert MapSet.size(s) == 5
+
+    # several commits, a file back to an old content: what the server lacks is all there
+    run.("echo b > a && echo bb > docs/b && git commit -qam back && echo x > new && git add new && git commit -qm new")
+    for {local, have} <- [{"HEAD", "HEAD~3"}, {"HEAD", "HEAD~20"}, {"HEAD~1", "HEAD~2"}] do
+      missing = MapSet.difference(all.(sha.(local)), all.(sha.(have)))
+      s = sent.(sha.(local), [sha.(have)])
+      assert MapSet.subset?(missing, s), "#{local} over #{have}: #{MapSet.size(MapSet.difference(missing, s))} objects missing"
+    end
+
+    # a new branch: the server's other refs count as what it has
+    run.("git checkout -b feature && echo f > f && git add f && git commit -qm feature")
+    assert MapSet.size(sent.(sha.("HEAD"), ["0000000000000000000000000000000000000000", sha.("main")])) == 3
+  end
+
   test "ahead and behind count right however long the history (not just the last 200 commits)" do
     repo = Repo.init(tmp_dir("gitcount"))
     tree = Lepton.Git.Object.write(repo, :tree, "")

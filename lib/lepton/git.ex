@@ -638,9 +638,21 @@ defmodule Lepton.Git do
   history.
   """
   def count_apart(repo, a, b) do
-    marks = %{a => 1, b => 2}
-    queue = Enum.reduce(Enum.uniq([a, b]), :gb_sets.empty(), &:gb_sets.add({-commit_time(repo, &1), &1}, &2))
-    walk_apart(repo, queue, marks, {0, 0})
+    {ahead, behind} = commits_apart(repo, [a], [b])
+    {length(ahead), length(behind)}
+  end
+
+  @doc """
+  The commits reachable from any of `as` but none of `bs`, and the other
+  way round: `{only_as, only_bs}` (shas, newest first). The walk stops
+  where the histories meet, so it reads only the commits that differ
+  (and a few shared ones), however long the history.
+  """
+  def commits_apart(repo, as, bs) do
+    marks = Enum.reduce(bs, Map.new(as, &{&1, 1}), fn b, m -> Map.update(m, b, 2, &Bitwise.bor(&1, 2)) end)
+    queue = Enum.reduce(Map.keys(marks), :gb_sets.empty(), &:gb_sets.add({-commit_time(repo, &1), &1}, &2))
+    {a, b} = walk_apart(repo, queue, marks, {[], []})
+    {Enum.reverse(a), Enum.reverse(b)}
   end
 
   defp walk_apart(repo, queue, marks, {ahead, behind} = acc) do
@@ -648,7 +660,7 @@ defmodule Lepton.Git do
       :gb_sets.is_empty(queue) ->
         acc
 
-      # (only shared history left: nothing more to count)
+      # (only shared history left: nothing more to find)
       Enum.all?(:gb_sets.to_list(queue), fn {_, sha} -> marks[sha] == 3 end) ->
         acc
 
@@ -656,8 +668,8 @@ defmodule Lepton.Git do
         {{_, sha}, queue} = :gb_sets.take_smallest(queue)
         mark = marks[sha]
         acc = case mark do
-          1 -> {ahead + 1, behind}
-          2 -> {ahead, behind + 1}
+          1 -> {[sha | ahead], behind}
+          2 -> {ahead, [sha | behind]}
           _ -> acc
         end
 

@@ -491,7 +491,8 @@ defmodule Lepton.Git.Remote do
         {:error, "Updates were rejected because the remote contains work that you do not have locally. Pull first."}
 
       true ->
-        objects = objects_to_send(repo, local, remote_sha)
+        # (what the server has: this branch, and its other refs we have too)
+        objects = objects_to_send(repo, local, [remote_sha | Enum.map(refs, &elem(&1, 1))])
         pack = Pack.encode(objects)
         cmd = "#{remote_sha} #{local} #{ref}\0report-status side-band-64k #{@agent}\n"
         body = pkt(cmd) <> flush() <> pack
@@ -524,37 +525,69 @@ defmodule Lepton.Git.Remote do
     _ -> [data]
   end
 
-  # Every object reachable from `local` but not from `remote_sha`.
-  defp objects_to_send(repo, local, remote_sha) do
-    have =
-      if Object.exists?(repo, remote_sha),
-        do: reachable(repo, [remote_sha], MapSet.new()),
-        else: MapSet.new()
+  @doc """
+  The objects to send so the server, which has the commits `haves` (its
+  refs, those we have too), gets `local`: as git does it, only the new
+  commits are walked (Git.commits_apart), and only their trees, minus
+  every tree and file the commits they build on already have. Files are
+  read only to be sent, never to find what to send. Returns `{type,
+  content}` objects.
+  """
+  @zero String.duplicate("0", 40)
 
-    repo |> reachable([local], MapSet.new()) |> MapSet.difference(have) |> Enum.map(&Object.read!(repo, &1))
+  def objects_to_send(repo, local, haves) do
+    haves = haves |> Enum.uniq() |> Enum.filter(&(&1 != @zero and Object.exists?(repo, &1)))
+    {new, _} = Git.commits_apart(repo, [local], haves)
+    new_set = MapSet.new(new)
+    commits = Map.new(new, &{&1, Git.read_commit(repo, &1)})
+
+    # What the server has: the trees (and all in them) of the commits the
+    # new ones build on, and of its own tips.
+    edges = for {_, c} <- commits, p <- c.parents, not MapSet.member?(new_set, p), uniq: true, do: p
+    have = Enum.reduce(Enum.uniq(edges ++ haves), MapSet.new(), &mark_tree(repo, Git.read_commit(repo, &1).tree, &2))
+
+    {shas, _} =
+      Enum.reduce(new, {[], have}, fn sha, {acc, seen} ->
+        {acc, seen} = new_tree(repo, commits[sha].tree, acc, seen)
+        {[sha | acc], seen}
+      end)
+
+    shas |> Enum.reverse() |> Enum.map(&Object.read!(repo, &1))
   end
 
-  defp reachable(_repo, [], acc), do: acc
 
-  defp reachable(repo, [sha | rest], acc) do
-    if MapSet.member?(acc, sha) do
-      reachable(repo, rest, acc)
+  # Every tree and file under tree `sha`, into `seen` (trees are read;
+  # files only named).
+  defp mark_tree(repo, sha, seen) do
+    if MapSet.member?(seen, sha) do
+      seen
     else
-      acc = MapSet.put(acc, sha)
+      Enum.reduce(tree_entries(repo, sha), MapSet.put(seen, sha), fn
+        {:tree, s}, acc -> mark_tree(repo, s, acc)
+        {:blob, s}, acc -> MapSet.put(acc, s)
+      end)
+    end
+  end
 
-      case Object.read!(repo, sha) do
-        {:commit, content} ->
-          c = Object.parse_commit(content)
-          reachable(repo, [c.tree | c.parents] ++ rest, acc)
+  # The trees and files under tree `sha` the server hasn't got (not in
+  # `seen`), added to `acc`; a tree it has is skipped whole.
+  defp new_tree(repo, sha, acc, seen) do
+    if MapSet.member?(seen, sha) do
+      {acc, seen}
+    else
+      Enum.reduce(tree_entries(repo, sha), {[sha | acc], MapSet.put(seen, sha)}, fn
+        {:tree, s}, {acc, seen} -> new_tree(repo, s, acc, seen)
+        {:blob, s}, {acc, seen} -> if MapSet.member?(seen, s), do: {acc, seen}, else: {[s | acc], MapSet.put(seen, s)}
+      end)
+    end
+  end
 
-        {:tree, content} ->
-          # (a submodule's commit is another repository's: not sent)
-          children = for {mode, _name, s} <- Object.parse_tree(content), not Git.gitlink?(mode), do: s
-          reachable(repo, children ++ rest, acc)
+  # (a submodule's commit is another repository's: not sent)
+  defp tree_entries(repo, sha) do
+    {:tree, content} = Object.read!(repo, sha)
 
-        _ ->
-          reachable(repo, rest, acc)
-      end
+    for {mode, _name, s} <- Object.parse_tree(content), not Git.gitlink?(mode) do
+      if mode in ["40000", "040000"], do: {:tree, s}, else: {:blob, s}
     end
   end
 end
