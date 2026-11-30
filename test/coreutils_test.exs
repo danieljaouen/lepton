@@ -109,6 +109,27 @@ defmodule Lepton.CoreutilsTest do
     assert {"apple\napple\n", 0} = sh("awk '/app/' fruits.txt", cwd: dir)
   end
 
+  test "sed addresses: ranges (N,M  /a/,/b/  N,$  /a/,+N  0,/a/) and !", %{dir: dir} do
+    File.write!(Path.join(dir, "six"), "a\nb\nc\nd\ne\nf\n")
+    sed = fn script -> sh("sed #{script} six", cwd: dir) end
+    assert {"a\nb\nc\n", 0} = sed.("-n 1,3p")
+    assert {"d\ne\nf\n", 0} = sed.("-n '4,$p'")
+    assert {"a\ne\nf\n", 0} = sed.("2,4d")
+    assert {"c\nd\ne\n", 0} = sed.("-n /c/,/e/p")
+    assert {"b\nc\n", 0} = sed.("-n /b/,+1p")
+    # (the end regex is looked for from the next line; 0,/re/ from the first)
+    assert {"a\nb\nc\nd\ne\nf\n", 0} = sed.("-n 1,/a/p")
+    assert {"a\n", 0} = sed.("-n 0,/a/p")
+    assert {"c\n", 0} = sed.("'3!d'")
+    assert {"a\ne\nf\n", 0} = sed.("-n '2,4!p'")
+    # (an end before the start: just the start line)
+    assert {"a\nb\nc\nd\nf\n", 0} = sed.("5,2d")
+    assert {"a\nX\nX\nd\ne\nf\n", 0} = sed.("2,3s/./X/")
+    assert {"b\nd\ne\n", 0} = sed.("-n '2p;4,5p'")
+    # (a range runs again when its start matches again)
+    assert {"a\nb\na\nd\ne\n", 0} = sh("printf 'a\\nb\\nx\\na\\nd\\ne\\n' | sed /x/,+0d | sed -n /a/,/[be]/p", cwd: dir)
+  end
+
   test "find and tree", %{dir: dir} do
     assert {"./d/e/deep.ex\n", 0} = sh("find . -name '*.ex'", cwd: dir)
     # -user and -group: by name or number; nothing of a user who owns none.

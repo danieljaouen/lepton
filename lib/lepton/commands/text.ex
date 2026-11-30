@@ -477,12 +477,30 @@ defmodule Lepton.Commands.Text do
   end
 
   defp parse_sed(cmd) do
-    {addr, rest} =
-      case Regex.run(~r/^(\d+|\$|\/[^\/]*\/)?(.*)$/s, String.trim(cmd)) do
-        [_, "", rest] -> {nil, rest}
-        [_, a, rest] -> {a, rest}
+    # ADDR, ADDR1,ADDR2 (a range; ADDR2 may be +N: N more lines), each a
+    # line number, $ or /REGEX/; a ! after them: the lines that don't match.
+    a = ~S"\d+|\$|/(?:[^/\\]|\\.)*/"
+    [_, a1, a2, bang, rest] = Regex.run(~r/^(#{a})?(?:\s*,\s*(#{a}|\+\d+))?\s*(!?)\s*(.*)$/s, String.trim(cmd))
+
+    addr =
+      cond do
+        a1 == "" -> nil
+        a2 == "" -> {:one, sed_address(a1)}
+        true -> {:range, sed_address(a1), sed_address(a2)}
       end
 
+    addr = if bang == "!", do: {:not, addr}, else: addr
+
+    {addr, cmd} = parse_sed_cmd(rest, addr)
+    {addr, cmd}
+  end
+
+  defp sed_address("$"), do: :last
+  defp sed_address("+" <> n), do: {:plus, String.to_integer(n)}
+  defp sed_address("/" <> re), do: {:re, Regex.compile!(String.slice(re, 0..-2//1) |> String.replace("\\/", "/"), "u")}
+  defp sed_address(n), do: {:line, String.to_integer(n)}
+
+  defp parse_sed_cmd(rest, addr) do
     case rest do
       "s" <> <<sep::utf8, body::binary>> ->
         [pat, rep, flags] =
@@ -505,39 +523,77 @@ defmodule Lepton.Commands.Text do
 
   defp run_sed(lines, cmds, opts) do
     total = length(lines)
+    cmds = Enum.with_index(cmds)
+    # (each range's state: nil, :active, or {:until, line}; 0,/RE/ starts active)
+    ranges = for {{a, _}, i} <- cmds, match?({:range, {:line, 0}, {:re, _}}, unnot(a)), into: %{}, do: {i, :active}
 
     lines
     |> Enum.with_index(1)
-    |> Enum.reduce_while([], fn {line, n}, out ->
-      {line, out, action} =
-        Enum.reduce_while(cmds, {line, out, :print}, fn {addr, cmd}, {line, out, _} ->
-          if sed_addr?(addr, line, n, total) do
+    |> Enum.reduce_while({[], ranges}, fn {line, n}, {out, ranges} ->
+      {line, out, action, ranges} =
+        Enum.reduce_while(cmds, {line, out, :print, ranges}, fn {{addr, cmd}, i}, {line, out, _, ranges} ->
+          {hit, state} = sed_match(addr, line, n, total, Map.get(ranges, i))
+          ranges = Map.put(ranges, i, state)
+
+          if hit do
             case cmd do
               {:s, re, rep, global, p} ->
                 new = Regex.replace(re, line, rep, global: global)
                 out = if p and new != line, do: [new | out], else: out
-                {:cont, {new, out, :print}}
+                {:cont, {new, out, :print, ranges}}
 
-              :d -> {:halt, {line, out, :delete}}
-              :p -> {:cont, {line, [line | out], :print}}
-              :q -> {:halt, {line, out, :quit}}
-              _ -> {:cont, {line, out, :print}}
+              :d -> {:halt, {line, out, :delete, ranges}}
+              :p -> {:cont, {line, [line | out], :print, ranges}}
+              :q -> {:halt, {line, out, :quit, ranges}}
+              _ -> {:cont, {line, out, :print, ranges}}
             end
           else
-            {:cont, {line, out, :print}}
+            {:cont, {line, out, :print, ranges}}
           end
         end)
 
       out = if action in [:print, :quit] && !opts["n"], do: [line | out], else: out
-      if action == :quit, do: {:halt, out}, else: {:cont, out}
+      if action == :quit, do: {:halt, {out, ranges}}, else: {:cont, {out, ranges}}
     end)
+    |> elem(0)
     |> Enum.reverse()
   end
 
-  defp sed_addr?(nil, _, _, _), do: true
-  defp sed_addr?("$", _, n, total), do: n == total
-  defp sed_addr?("/" <> re, line, _, _), do: Regex.match?(Regex.compile!(String.trim_trailing(re, "/")), line)
-  defp sed_addr?(num, _, n, _), do: String.to_integer(num) == n
+  defp unnot({:not, a}), do: a
+  defp unnot(a), do: a
+
+  # Does the address select line n? {hit?, the range's new state}.
+  defp sed_match(nil, _, _, _, _), do: {true, nil}
+
+  defp sed_match({:not, a}, line, n, total, state) do
+    {hit, state} = sed_match(a, line, n, total, state)
+    {not hit, state}
+  end
+
+  defp sed_match({:one, a}, line, n, total, _), do: {sed_at?(a, line, n, total), nil}
+
+  # A range: from a line ADDR1 selects, to (and including) the next one
+  # ADDR2 selects (a line number at or before the start: just that line).
+  defp sed_match({:range, a, b}, line, n, total, nil) do
+    if sed_at?(a, line, n, total) do
+      case b do
+        {:plus, 0} -> {true, nil}
+        {:plus, m} -> {true, {:until, n + m}}
+        {:line, e} when e <= n -> {true, nil}
+        :last when n == total -> {true, nil}
+        _ -> {true, :active}
+      end
+    else
+      {false, nil}
+    end
+  end
+
+  defp sed_match({:range, _, _}, _, n, _, {:until, e}), do: {true, if(n >= e, do: nil, else: {:until, e})}
+  defp sed_match({:range, _, b}, line, n, total, :active), do: {true, if(sed_at?(b, line, n, total) or match?({:line, e} when e < n, b), do: nil, else: :active)}
+
+  defp sed_at?(:last, _, n, total), do: n == total
+  defp sed_at?({:line, l}, _, n, _), do: l == n
+  defp sed_at?({:re, re}, line, _, _), do: Regex.match?(re, line)
 
   # -- awk (Lepton.Awk) ---------------------------------------------------------------------------
 

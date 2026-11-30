@@ -8,6 +8,15 @@ only to the matching lines:
 - `N`: line number N.
 - `$`: the last line.
 - `/REGEX/`: lines matching REGEX.
+- `ADDR1,ADDR2`: a range: from a line ADDR1 selects through the next
+  line ADDR2 selects, inclusive (`1,6`, `/start/,/end/`, `5,$`).
+  ADDR2's regex is looked for from the line after the start; a line
+  number at or before the start ends the range there. After a range
+  ends, it starts again at the next line ADDR1 selects.
+- `ADDR,+N`: a line ADDR selects and the N after it.
+- `0,/REGEX/`: from the first line through the first line matching
+  REGEX, even if that's line 1.
+- `ADDR!`: the lines ADDR doesn't select (`3!d` keeps only line 3).
 
 The commands are:
 
@@ -35,6 +44,9 @@ are operators, and `\d`, `\w`, `\s` and `\b` work.
     sed -i 's/^#\s*//' config.toml
     sed -n '/error/p' build.log
     sed '1d;$d' table.txt
+    sed -n '10,20p' log.txt
+    sed '/^BEGIN/,/^END/d' notes.txt
+    sed -n '/error/,+3p' build.log
 
 ## SEE ALSO
 
