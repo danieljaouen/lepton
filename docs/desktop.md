@@ -68,6 +68,13 @@ Programs that ask for the mouse get it: in `le`, a click moves the
 cursor, a drag selects and the wheel scrolls. New terminal windows
 open at the size you chose last, until Lepton restarts.
 
+Programs that ask the terminal about itself get answers, as other
+terminals give them: what kind of terminal it is (`ESC [ c`, a VT220
+with colour; `ESC [ > q`, Lepton), where the cursor is (`ESC [ 6 n`),
+and its colours (`ESC ] 11 ; ?`, the background, and 10 and 4): Claude
+Code, for one, asks for these to choose its look. `tmux` panes answer
+them too.
+
 ## Opening files
 
 `open` (also `xdg-open`, as your dotfiles call it on Linux) opens files,

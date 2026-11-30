@@ -98,6 +98,26 @@ defmodule Lepton.MuxTest do
       s = Screen.new(2, 20) |> Screen.feed("\ePtmux;\e\e]2;hello\e\e\\\e\\Z")
       assert s.title == "hello" and Screen.text(s) |> String.trim() == "Z"
     end
+
+    test "queries answered as a terminal answers them: attributes, version, cursor, colours" do
+      answer = fn bytes -> Screen.new(5, 20) |> Screen.feed(bytes) |> Screen.take_replies() |> elem(0) end
+      assert answer.("\e[c") == "\e[?62;22c"
+      assert answer.("\e[0c") == "\e[?62;22c"
+      assert answer.("\e[>c") == "\e[>1;10;0c"
+      assert answer.("\e[>0q") == "\eP>|Lepton\e\\"
+      assert answer.("\e[5n") == "\e[0n"
+      assert answer.("ab\r\n\e[3C\e[6n") == "\e[2;4R"
+      assert answer.("\e[3;5H\e[?6n") == "\e[?3;5R"
+      # (colours: in the question's own ending, BEL or ST)
+      assert answer.("\e]11;?\a") == "\e]11;rgb:2727/2828/2222\a"
+      assert answer.("\e]10;?\e\\") == "\e]10;rgb:f8f8/f8f8/f2f2\e\\"
+      assert answer.("\e]4;1;?;196;?\a") == "\e]4;1;rgb:f9f9/2626/7272\a\e]4;196;rgb:ffff/0000/0000\a"
+      # (several in a row, in order: as Claude Code asks; the kitty keyboard query has no answer)
+      assert answer.("\e]11;?\a\e[c\e[>0q\e[?u") == "\e]11;rgb:2727/2828/2222\a\e[?62;22c\eP>|Lepton\e\\"
+      assert answer.("plain text\e[1m") == ""
+      s = Screen.new(2, 10, colors: %{fg: "000000", bg: "ffffff", palette: List.duplicate("000000", 16)}) |> Screen.feed("\e]11;?\a")
+      assert {"\e]11;rgb:ffff/ffff/ffff\a", %{replies: []}} = Screen.take_replies(s)
+    end
   end
 
   describe "copy mode" do

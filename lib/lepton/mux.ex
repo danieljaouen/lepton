@@ -276,7 +276,9 @@ defmodule Lepton.Mux.Server do
         {:noreply, st}
 
       p ->
-        screen = Screen.feed(p.screen, data)
+        # (what the program asked its terminal, answered by the pane, as tmux does)
+        {replies, screen} = p.screen |> Screen.feed(data) |> Screen.take_replies()
+        if replies != "", do: Lepton.TTY.input(p.tty, replies)
         st = put_in(st.panes[id], %{p | screen: screen})
         st = mark_activity(st, id) |> rename_from_title(id, screen)
         {:noreply, schedule_notify(st)}

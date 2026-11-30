@@ -148,7 +148,10 @@ defmodule Lepton.Photon.Term do
   def handle_info({:wl_closed, _}, st), do: {:stop, :normal, st}
 
   def handle_info({:term_output, data}, st) do
-    {:noreply, maybe_draw(%{st | screen: Screen.feed(st.screen, data)})}
+    # (what the program asked the terminal, answered: TTY input, as typed keys)
+    {replies, screen} = st.screen |> Screen.feed(data) |> Screen.take_replies()
+    if replies != "", do: TTY.input(st.tty, replies)
+    {:noreply, maybe_draw(%{st | screen: screen})}
   end
 
   def handle_info({:DOWN, _, :process, pid, _}, %{shell: {_, pid}} = st), do: {:stop, :normal, st}

@@ -35,10 +35,16 @@ defmodule Lepton.Screen do
             pending: "",
             wrap_next: false,
             title: nil,
+            # Answers to the program's queries (device attributes, the cursor's
+            # position, the colours), for whoever runs it to send back (take_replies/1).
+            replies: [],
+            # The colours shown, as OSC 10, 11 and 4 report them (hex).
+            colors: %{fg: "f8f8f2", bg: "272822", palette: ~w(272822 f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f8f8f2 75715e f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f9f8f5)},
             dirty: true
 
   def new(rows, cols, opts \\ []) do
-    %__MODULE__{rows: rows, cols: cols, bottom: rows - 1, history_limit: opts[:history_limit] || 100_000}
+    s = %__MODULE__{rows: rows, cols: cols, bottom: rows - 1, history_limit: opts[:history_limit] || 100_000}
+    if opts[:colors], do: %{s | colors: opts[:colors]}, else: s
   end
 
   @blank {" ", ""}
@@ -85,7 +91,7 @@ defmodule Lepton.Screen do
     case escape(rest) do
       {:incomplete} -> %{s | pending: all}
       {:csi, params, inter, final, rest} -> s |> csi(params, inter, final) |> parse(rest)
-      {:osc, body, rest} -> s |> osc(body) |> parse(rest)
+      {:osc, body, term, rest} -> s |> osc(body, term) |> parse(rest)
       {:string, body, rest} -> s |> string(body) |> parse(rest)
       {:esc, c, rest} -> s |> esc(c) |> parse(rest)
     end
@@ -142,7 +148,7 @@ defmodule Lepton.Screen do
 
   defp escape(<<"]", rest::binary>>) do
     case Regex.run(~r/^(.*?)(\a|\e\\)/s, rest) do
-      [whole, body, _] -> {:osc, body, binary_part(rest, byte_size(whole), byte_size(rest) - byte_size(whole))}
+      [whole, body, term] -> {:osc, body, term, binary_part(rest, byte_size(whole), byte_size(rest) - byte_size(whole))}
       nil -> if byte_size(rest) > 4096, do: {:esc, "?", ""}, else: {:incomplete}
     end
   end
@@ -241,7 +247,7 @@ defmodule Lepton.Screen do
   defp esc(s, "D"), do: linefeed(s)
   defp esc(s, "E"), do: linefeed(%{s | x: 0})
   defp esc(s, "M"), do: if(s.y == s.top, do: scroll_down(s, 1), else: %{s | y: max(s.y - 1, 0)})
-  defp esc(s, "c"), do: new(s.rows, s.cols, history_limit: s.history_limit)
+  defp esc(s, "c"), do: new(s.rows, s.cols, history_limit: s.history_limit, colors: s.colors)
   defp esc(s, _), do: s
 
   # Where a string's ST (ESC \) is; ESC ESC is an escaped ESC (tmux).
@@ -259,13 +265,56 @@ defmodule Lepton.Screen do
   defp string(s, <<"Ptmux;", body::binary>>), do: %{parse(s, String.replace(body, "\e\e", "\e")) | pending: ""}
   defp string(s, _), do: s
 
-  defp osc(s, body) do
+  defp osc(s, body, term) do
     case String.split(body, ";", parts: 2) do
       [n, title] when n in ["0", "2"] -> %{s | title: title}
       ["52", data] -> clipboard(s, data)
+      # The colours, asked (?) as xterm answers: rgb:RRRR/GGGG/BBBB,
+      # ended as the question was (BEL or ST).
+      ["10", "?"] -> reply(s, "\e]10;" <> rgb(s.colors.fg) <> term)
+      ["11", "?"] -> reply(s, "\e]11;" <> rgb(s.colors.bg) <> term)
+      ["4", pairs] -> palette_query(s, String.split(pairs, ";"), term)
       _ -> s
     end
   end
+
+  # OSC 4 ; N ; ? (; M ; ? ...): each colour asked, answered on its own.
+  defp palette_query(s, [n, "?" | rest], term) do
+    s =
+      case Integer.parse(n) do
+        {i, ""} when i in 0..255 -> reply(s, "\e]4;#{i};" <> rgb(palette(s, i)) <> term)
+        _ -> s
+      end
+
+    palette_query(s, rest, term)
+  end
+
+  defp palette_query(s, _, _), do: s
+
+  # The 256 colours: the 16 the terminal shows, then xterm's cube and greys.
+  defp palette(s, i) when i < 16, do: Enum.at(s.colors.palette, i)
+
+  defp palette(_s, i) when i < 232 do
+    c = i - 16
+    level = fn v -> if v == 0, do: 0, else: 55 + v * 40 end
+    Enum.map_join([div(c, 36), rem(div(c, 6), 6), rem(c, 6)], &(level.(&1) |> Integer.to_string(16) |> String.pad_leading(2, "0")))
+  end
+
+  defp palette(_s, i) do
+    v = (8 + (i - 232) * 10) |> Integer.to_string(16) |> String.pad_leading(2, "0")
+    v <> v <> v
+  end
+
+  defp rgb(hex) do
+    <<r::binary-size(2), g::binary-size(2), b::binary-size(2)>> = String.downcase(hex)
+    "rgb:#{r}#{r}/#{g}#{g}/#{b}#{b}"
+  end
+
+  defp reply(s, text), do: %{s | replies: [text | s.replies]}
+
+  @doc "The answers to the program's queries since last taken, in order, and the screen without them."
+  def take_replies(%{replies: []} = s), do: {"", s}
+  def take_replies(s), do: {s.replies |> Enum.reverse() |> IO.iodata_to_binary(), %{s | replies: []}}
 
   defp clipboard(s, data) do
     with [_, b64] <- String.split(data, ";", parts: 2), {:ok, text} <- Base.decode64(b64) do
@@ -295,9 +344,21 @@ defmodule Lepton.Screen do
   # flags, not restore the cursor; CSI > 4 ; 2 m sets xterm's
   # modifyOtherKeys, not underline. None draws anything: they are ignored,
   # and ? is for modes only.
+  # Queries: who the terminal is (DA2: a VT220; XTVERSION: Lepton), and
+  # where the cursor is (DECXCPR).
+  defp csi(s, ">" <> p, "", "c") when p in ["", "0"], do: reply(s, "\e[>1;10;0c")
+  defp csi(s, ">" <> p, "", "q") when p in ["", "0"], do: reply(s, "\eP>|Lepton\e\\")
+  defp csi(s, "?6", "", "n"), do: reply(s, "\e[?#{s.y + 1};#{s.x + 1}R")
+
   defp csi(s, <<m, _::binary>>, _inter, _final) when m in [?<, ?=, ?>], do: s
   defp csi(s, _params, inter, _final) when inter != "", do: s
   defp csi(s, "?" <> _, _inter, final) when final not in ["h", "l"], do: s
+
+  # DA1 (a VT220 with colour), and status reports: all well (5), and
+  # where the cursor is (6, the program's own position report).
+  defp csi(s, p, "", "c") when p in ["", "0"], do: reply(s, "\e[?62;22c")
+  defp csi(s, "5", "", "n"), do: reply(s, "\e[0n")
+  defp csi(s, "6", "", "n"), do: reply(s, "\e[#{s.y + 1};#{s.x + 1}R")
 
   defp csi(s, params, _inter, final) do
     s = %{s | wrap_next: false}
