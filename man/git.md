@@ -43,15 +43,21 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   resets the working tree too, discarding them. The old commit is kept
   in ORIG_HEAD: `reset --hard ORIG_HEAD` undoes a reset. `reset PATH`
   unstages PATH.
-- `commit [-a] [-m MESSAGE... | -F FILE] [--amend] [--allow-empty]`: record
+- `commit [-a] [-q] [-m MESSAGE... | -F FILE] [--amend] [--allow-empty]`: record
   the staged changes. Without `-m` or `-F`, the editor opens for the
-  message. Several `-m`s are paragraphs: a subject, then a body.
-- `log [-n N] [-p] [--oneline] [--graph] [--all] [--pretty=FORMAT]
-  [REV]`: show the history; `--pretty=format:...` takes `%h`, `%H`,
-  `%s`, `%an`, `%ar` and the like.
-- `show [REV]`: show a commit and its diff.
-- `diff [--cached | --staged] [PATH...]`: show unstaged (or staged)
-  changes.
+  message. Several `-m`s are paragraphs: a subject, then a body. `-q`:
+  quietly.
+- `log [-n N] [-p] [--stat] [--oneline] [--graph] [--all] [--pretty=FORMAT]
+  [REV]`: show the history. `--pretty=format:...` takes `%H` and `%h`
+  (the commit), `%s` (subject), `%b` (body), `%B` (the whole message),
+  `%an`, `%ae`, `%ar`, `%ad`, `%at` (author, and `%c...` the same), `%T`
+  and `%t` (tree), `%P` and `%p` (parents), `%d` and `%D` (refs), `%n`,
+  `%%`, and `%C(COLOUR)`...`%Creset`.
+- `show [--stat] [REV]`: show a commit and its diff.
+- `diff [--cached | --staged] [--stat | --shortstat] [PATH...]`: show unstaged (or staged)
+  changes. `--stat`: each file changed, how many lines, and a bar of
+  `+` and `-`, then the totals (`--shortstat`: just those); `log` and
+  `show` take it too.
 - `branch [-a | -r] [-v]`: list branches; `branch NAME [START]` creates
   one; `branch -d NAME` deletes one.
 - `checkout BRANCH`, `switch BRANCH`: switch branches; `-b NAME` (or
@@ -70,6 +76,11 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   conflict markers and the stash is kept. A file with local changes the
   stash would touch is refused.
 - `tag [NAME [REV]]`: list tags or create a lightweight tag.
+- `submodule [status]`: the submodules, each with the commit recorded
+  for it (`-`: not checked out; `+`: checked out at another commit).
+- `submodule update [--init] [PATH...]`: check each submodule out at
+  the commit recorded for it (detached), fetching it if need be; with
+  `--init`, clone one not checked out yet, from `.gitmodules`.
 - `fetch [REMOTE]`, `pull [REMOTE [BRANCH]]`: get new commits (pull
   fast-forwards the current branch).
 - `push [-u] [-f] [REMOTE [BRANCH]]`: send commits; `-u` sets the

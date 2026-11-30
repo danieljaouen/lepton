@@ -39,11 +39,11 @@ defmodule Lepton.Commands.Text do
 
   # -- grep ------------------------------------------------------------------------------
 
-  defcmd "grep", "print lines that match patterns", usage: "grep [-ivnclrHhoqEFw] PATTERN [FILE...]" do
+  defcmd "grep", "print lines that match patterns", usage: "grep [-ivnclrHhoqEFw] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
     grep_cmd(args, ctx, "grep", &each_input/4)
   end
 
-  defcmd "zgrep", "grep in gzip files (and plain ones): print lines that match patterns", usage: "zgrep [-ivnclrHhoqEFw] PATTERN [FILE...]" do
+  defcmd "zgrep", "grep in gzip files (and plain ones): print lines that match patterns", usage: "zgrep [-ivnclrHhoqEFw] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
     grep_cmd(args, ctx, "zgrep", &each_input_gz/4)
   end
 
@@ -85,7 +85,14 @@ defmodule Lepton.Commands.Text do
   end
 
   defp grep_cmd(args, ctx, me, each_input) do
-    {opts, operands} = getopt(args, "ivnclrRHhoqEFwse:")
+    # (-NUM: -C NUM, as GNU grep has it)
+    args = Enum.map(args, fn a -> if Regex.match?(~r/^-\d+$/, a), do: "-C" <> String.slice(a, 1..-1//1), else: a end)
+    {opts, operands} = getopt(args, "ivnclrRHhoqEFwse:A:B:C:")
+    context = Lepton.Args.int(opts, "C", Lepton.Args.int(opts, "context", 0))
+    after_n = Lepton.Args.int(opts, "A", Lepton.Args.int(opts, "after-context", context))
+    before_n = Lepton.Args.int(opts, "B", Lepton.Args.int(opts, "before-context", context))
+    # (the last line printed, across files, for the -- between groups)
+    last = :atomics.new(1, [])
 
     {pattern, files} =
       case {opts["e"], operands} do
@@ -105,28 +112,55 @@ defmodule Lepton.Commands.Text do
 
       status =
         each_input.(ctx, me, files, fn f, lines ->
-          count =
+          # (context: lines before a match, kept; how many after it to print)
+          contextual = (after_n > 0 or before_n > 0) and !(opts["o"] || opts["c"] || opts["l"] || opts["q"])
+          prefix = fn n, sep -> (if show_name, do: magenta(ctx, f) <> sep, else: "") <> (if opts["n"], do: green(ctx, to_string(n)) <> sep, else: "") end
+
+          # A context group starting at line n: "--" first, unless it
+          # follows the last line printed (in this file).
+          group = fn n, file_last ->
+            if contextual and :atomics.get(last, 1) > 0 and (file_last == nil or n > file_last + 1), do: IO.puts(ctx, "--")
+            :atomics.put(last, 1, 1)
+          end
+
+          {count, _, _, _} =
             lines
             |> Stream.with_index(1)
-            |> Enum.reduce_while(0, fn {line, n}, count ->
+            |> Enum.reduce_while({0, [], 0, nil}, fn {line, n}, {count, before, after_left, file_last} ->
               text = chomp(line)
               hit = Regex.match?(re, text) != (opts["v"] == true)
 
               cond do
-                not hit -> {:cont, count}
-                opts["q"] -> {:halt, count + 1}
-                opts["l"] -> {:halt, count + 1}
-                opts["c"] -> {:cont, count + 1}
-                true ->
-                  prefix = (if show_name, do: magenta(ctx, f) <> ":", else: "") <> (if opts["n"], do: green(ctx, to_string(n)) <> ":", else: "")
+                not hit and contextual and after_left > 0 ->
+                  IO.puts(ctx, prefix.(n, "-") <> text)
+                  {:cont, {count, [], after_left - 1, n}}
 
-                  if opts["o"] do
-                    for [m | _] <- Regex.scan(re, text), do: IO.puts(ctx, prefix <> m)
-                  else
-                    IO.puts(ctx, prefix <> highlight(ctx, re, text, opts["v"]))
+                not hit and contextual ->
+                  {:cont, {count, Enum.take([{n, text} | before], before_n), 0, file_last}}
+
+                not hit -> {:cont, {count, before, after_left, file_last}}
+                opts["q"] -> {:halt, {count + 1, [], 0, n}}
+                opts["l"] -> {:halt, {count + 1, [], 0, n}}
+                opts["c"] -> {:cont, {count + 1, [], 0, n}}
+                true ->
+                  before = Enum.reverse(before)
+
+                  if contextual do
+                    group.(case before do
+                      [{b, _} | _] -> b
+                      [] -> n
+                    end, file_last)
                   end
 
-                  {:cont, count + 1}
+                  for {b, t} <- before, do: IO.puts(ctx, prefix.(b, "-") <> t)
+
+                  if opts["o"] do
+                    for [m | _] <- Regex.scan(re, text), do: IO.puts(ctx, prefix.(n, ":") <> m)
+                  else
+                    IO.puts(ctx, prefix.(n, ":") <> highlight(ctx, re, text, opts["v"]))
+                  end
+
+                  {:cont, {count + 1, [], after_n, n}}
               end
             end)
 

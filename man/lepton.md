@@ -20,6 +20,10 @@ lepton git push`), except those that describe the native side: `PATH`,
 `HOME`, `USER`, `LOGNAME`, `SHELL`, `PWD`, `TERM` and the like stay
 Lepton's own.
 
+If whatever reads `lepton`'s output stops early (`lepton git log | head`),
+`lepton` stops quietly, with status 141 as for SIGPIPE, and the command
+with it.
+
 ## OPTIONS
 
 - `-c LINE`: run LINE as a command line (pipes, `;`, `&&`).

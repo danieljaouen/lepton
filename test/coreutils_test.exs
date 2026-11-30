@@ -83,6 +83,21 @@ defmodule Lepton.CoreutilsTest do
     assert out =~ "d/e/deep.ex:defmodule Deep do"
   end
 
+  test "grep context: -A, -B, -C, -NUM; -- between groups, - on context lines", %{dir: dir} do
+    File.write!(Path.join(dir, "g.txt"), "1\n2\nhit a\n4\n5\n6\n7\nhit b\n9\nhit c\n11\n12\n")
+    File.cp!(Path.join(dir, "g.txt"), Path.join(dir, "g2.txt"))
+    assert {"hit a\n4\n--\nhit b\n9\nhit c\n11\n", 0} = sh("grep -A1 hit g.txt", cwd: dir)
+    assert {"1-1\n2-2\n3:hit a\n--\n6-6\n7-7\n8:hit b\n9-9\n10:hit c\n", 0} = sh("grep -B2 -n hit g.txt", cwd: dir)
+    assert {"2\nhit a\n4\n--\n7\nhit b\n9\nhit c\n11\n", 0} = sh("grep -C1 hit g.txt", cwd: dir)
+    assert {"2\nhit a\n4\n--\n7\nhit b\n9\nhit c\n11\n", 0} = sh("grep --context=1 hit g.txt", cwd: dir)
+    # (touching groups merge: no --)
+    assert {"1\n2\nhit a\n4\n5\n6\n7\nhit b\n9\nhit c\n11\n12\n", 0} = sh("grep -2 hit g.txt", cwd: dir)
+    assert {"g.txt:hit c\ng.txt-11\n--\ng2.txt:hit c\ng2.txt-11\n", 0} = sh("grep -A1 'hit c' g.txt g2.txt", cwd: dir)
+    # (context is for printed lines: not for -c, -l, -o)
+    assert {"3\n", 0} = sh("grep -C1 -c hit g.txt", cwd: dir)
+    assert {"hit\nhit\nhit\n", 0} = sh("grep -o -A1 hit g.txt", cwd: dir)
+  end
+
   test "grep with colour enabled", %{dir: dir} do
     # Colour is on by default (unlike the other tests); matches are only
     # highlighted on a terminal, so piped output stays plain.

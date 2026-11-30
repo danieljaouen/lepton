@@ -290,7 +290,7 @@ defmodule Lepton.Commands.Dev do
 
   defp git_cmd("commit", rest, ctx) do
     repo = repo!(ctx)
-    {opts, _} = getopt(rest, "m:aF:")
+    {opts, _} = getopt(rest, "m:aF:q")
     if opts["a"] || opts["all"], do: Git.add(repo, for({p, _} <- Git.status(repo).unstaged, do: Path.join(repo.root, p)))
 
     message =
@@ -310,8 +310,8 @@ defmodule Lepton.Commands.Dev do
       case Git.commit(repo, message, amend: opts["amend"] == true, allow_empty: opts["allow-empty"] == true) do
         {:ok, sha} ->
           files = length(Git.commit_diff(repo, sha) |> String.split("diff --git") |> tl())
-          IO.puts(ctx, "[#{Git.current_branch(repo) || "detached HEAD"} #{String.slice(sha, 0, 7)}] #{message |> String.split("\n") |> hd()}")
-          IO.puts(ctx, " #{files} file#{if files == 1, do: "", else: "s"} changed")
+          if !(opts["q"] || opts["quiet"]), do: IO.puts(ctx, "[#{Git.current_branch(repo) || "detached HEAD"} #{String.slice(sha, 0, 7)}] #{message |> String.split("\n") |> hd()}")
+          if !(opts["q"] || opts["quiet"]), do: IO.puts(ctx, " #{files} file#{if files == 1, do: "", else: "s"} changed")
           0
 
         {:error, msg} ->
@@ -366,6 +366,7 @@ defmodule Lepton.Commands.Dev do
       body = [prefix <> hd(lines) | Enum.map(tl(lines), &((if graph, do: color(ctx, "31", "| "), else: "") <> &1))] |> Enum.join("\n")
       IO.puts(ctx, body)
       if patch, do: IO.write(ctx, Lepton.Diff.colorize(Git.commit_diff(repo, c.sha), colors?(ctx)) <> "\n")
+      if opts["stat"] || opts["shortstat"], do: IO.write(ctx, "\n" <> diff_output(Git.commit_diff(repo, c.sha), opts, ctx))
     end
 
     0
@@ -373,9 +374,10 @@ defmodule Lepton.Commands.Dev do
 
   defp git_cmd("show", rest, ctx) do
     repo = repo!(ctx)
-    sha = Git.rev_parse(repo, List.first(rest) || "HEAD") || raise "bad revision"
+    {opts, revs} = getopt(rest, "")
+    sha = Git.rev_parse(repo, List.first(revs) || "HEAD") || raise "bad revision"
     git_cmd("log", ["-n", "1", sha], ctx)
-    IO.write(ctx, "\n" <> Lepton.Diff.colorize(Git.commit_diff(repo, sha), colors?(ctx)))
+    IO.write(ctx, "\n" <> diff_output(Git.commit_diff(repo, sha), opts, ctx))
     0
   end
 
@@ -384,7 +386,7 @@ defmodule Lepton.Commands.Dev do
     {opts, paths} = getopt(rest, "")
     kind = if opts["cached"] || opts["staged"], do: :staged, else: :unstaged
     paths = Enum.map(paths, &Path.relative_to(Ctx.path(ctx, &1), repo.root))
-    IO.write(ctx, Lepton.Diff.colorize(Git.diff_text(repo, kind, paths), colors?(ctx)))
+    IO.write(ctx, diff_output(Git.diff_text(repo, kind, paths), opts, ctx))
     0
   end
 
@@ -516,6 +518,45 @@ defmodule Lepton.Commands.Dev do
           {:ok, msg} -> IO.puts(ctx, msg); 0
           {:error, e} -> IO.puts(ctx, e); 1
         end
+    end
+  end
+
+  # git submodule [status]: each one's recorded commit, marked - (not
+  # checked out) or + (checked out at another commit);
+  # git submodule update [--init] [PATH...]: check them out at it.
+  defp git_cmd("submodule", rest, ctx) do
+    repo = repo!(ctx)
+    quiet = "-q" in rest or "--quiet" in rest
+    args = Enum.reject(rest, &(&1 in ["-q", "--quiet", "--recursive", "--"]))
+
+    case args do
+      sub when sub in [[], ["status"]] ->
+        for s <- Git.submodules(repo) do
+          mark = cond do
+            s.head == nil -> "-"
+            s.head != s.sha -> "+"
+            true -> " "
+          end
+
+          IO.puts(ctx, "#{mark}#{if mark == "+", do: s.head, else: s.sha} #{s.path}")
+        end
+
+        0
+
+      ["update" | rest] ->
+        {init, paths} = {"--init" in rest, Enum.reject(rest, &String.starts_with?(&1, "-"))}
+        results = Git.submodule_update(repo, Enum.map(paths, &Ctx.path(ctx, &1)), init, home: Ctx.home(ctx), env: ctx.env)
+
+        Enum.reduce(results, 0, fn
+          {path, {:checked_out, sha}}, st -> quiet || IO.puts(ctx, "Submodule path '#{path}': checked out '#{sha}'"); st
+          {path, {:error, e}}, _ -> IO.err(ctx, "fatal: submodule #{path}: #{e}"); 1
+          {path, :skipped}, st -> quiet || IO.puts(ctx, "Submodule '#{path}' is not checked out (git submodule update --init)"); st
+          _, st -> st
+        end)
+
+      _ ->
+        IO.err(ctx, "usage: git submodule [status] | git submodule update [--init] [PATH...]")
+        1
     end
   end
 
@@ -783,6 +824,16 @@ defmodule Lepton.Commands.Dev do
   defp messages([_ | rest]), do: messages(rest)
   defp messages([]), do: []
 
+  # A diff as git shows it: the patch, coloured on a terminal, or with
+  # --stat or --shortstat (Lepton.Diff.stat) the files changed and how much.
+  defp diff_output(diff, opts, ctx) do
+    cond do
+      opts["shortstat"] -> Lepton.Diff.stat(diff, colors?(ctx), shortstat: true)
+      opts["stat"] -> Lepton.Diff.stat(diff, colors?(ctx))
+      true -> Lepton.Diff.colorize(diff, colors?(ctx))
+    end
+  end
+
   defp head_line(repo) do
     sha = Git.head_sha(repo)
     "#{String.slice(sha, 0, 7)} #{Git.read_commit(repo, sha).subject}"
@@ -906,13 +957,24 @@ defmodule Lepton.Commands.Dev do
   defp pretty_format(ctx, fmt, c, decos) do
     now = System.os_time(:second)
 
-    Regex.replace(~r/%(C\([a-z]+\)|Creset|[a-zA-Z]{1,2})/, fmt, fn _, code ->
+    # (git's placeholders, by name: %sfoo is the subject, then "foo")
+    Regex.replace(~r/%(C\([a-z]+\)|Creset|a[nedrt]|c[nedrt]|[HhsbBnDdTtPp%])/, fmt, fn _, code ->
       case code do
         "H" -> c.sha
         "h" -> String.slice(c.sha, 0, 7)
+        "T" -> c.tree
+        "t" -> String.slice(c.tree, 0, 7)
+        "P" -> Enum.join(c.parents, " ")
+        "p" -> Enum.map_join(c.parents, " ", &String.slice(&1, 0, 7))
         "s" -> c.subject
         "b" -> c.message |> String.split("\n", parts: 2) |> Enum.at(1, "") |> String.trim()
+        # (the raw message: subject and body)
+        "B" -> String.trim_trailing(c.message, "\n")
         "n" -> "\n"
+        "%" -> "%"
+        "at" -> Integer.to_string(c.time)
+        "ct" -> Integer.to_string(c.time)
+        "cd" -> DateTime.from_unix!(c.time) |> DateTime.to_string()
         "an" -> c.author_name
         "ae" -> c.author_email
         "cn" -> c.author_name

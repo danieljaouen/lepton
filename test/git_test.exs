@@ -127,6 +127,73 @@ defmodule Lepton.GitTest do
     assert {_, 128} = run.("git reset --hard HEAD~9")
   end
 
+  test "diff, show and log --stat and --shortstat" do
+    dir = tmp_dir("gitstat")
+    run = fn cmd -> sh(cmd, cwd: dir) end
+    run.("git init && printf '1\\n2\\n3\\n' > a && echo x > long-name.txt && git add . && git commit -qm one")
+    run.("printf '1\\nTWO\\n3\\n4\\n' > a && rm long-name.txt")
+    stat = " a             | 3 ++-\n long-name.txt | 1 -\n 2 files changed, 2 insertions(+), 2 deletions(-)\n"
+    assert {^stat, 0} = run.("git diff --stat")
+    assert {" 2 files changed, 2 insertions(+), 2 deletions(-)\n", 0} = run.("git diff --shortstat")
+    run.("git commit -qam two")
+    assert {out, 0} = run.("git show --stat")
+    assert out =~ "two\n" and String.ends_with?(out, "\n" <> stat)
+    refute out =~ "@@"
+    assert {out, 0} = run.("git log --stat --oneline")
+    assert out =~ "one\n\n a             | 3 +++\n long-name.txt | 1 +\n 2 files changed, 4 insertions(+)\n"
+    # (a big change: the bar scaled to 80 columns)
+    File.write!(Path.join(dir, "a"), Enum.map_join(1..300, &"#{&1}\n"))
+    assert {out, 0} = run.("git diff --stat")
+    [line | _] = String.split(out, "\n")
+    assert String.length(line) <= 80 and line =~ ~r/^ a \| \d+ \+{10,}-+$/
+  end
+
+  test "a change in the same second as the commit, the same size, is still seen (racily clean files)" do
+    dir = tmp_dir("gitracy")
+    assert {_, 0} = sh("git init && echo 1 > v && git add v && git commit -qm one && echo 2 > v", cwd: dir)
+    assert {" M v\n", 0} = sh("git status --short", cwd: dir)
+    assert {"", 0} = sh("git commit -qam two", cwd: dir)
+    assert {"two\n", 0} = sh("git log -1 --pretty=format:%s", cwd: dir)
+    assert {"two\n", 0} = sh("git log -1 --pretty=format:%B", cwd: dir)
+  end
+
+  test "git submodule: status, update to the recorded commit; a .git file pointing elsewhere" do
+    dir = tmp_dir("gitsubmod")
+    run = fn cmd, cwd -> sh(cmd <> " 2>&1", cwd: cwd) end
+    sub = Path.join(dir, "lib")
+    File.mkdir_p!(sub)
+    run.("git init && echo 1 > v && git add v && git commit -m one && echo 2 > v && git commit -qam two", sub)
+    {first, 0} = run.("git rev-parse HEAD~1", sub)
+    first = String.trim(first)
+
+    # (the parent records lib at its first commit)
+    repo = Repo.init(dir)
+    File.write!(Path.join(dir, ".gitmodules"), "[submodule \"lib\"]\n\tpath = lib\n\turl = https://example.com/lib.git\n")
+    Git.add(repo, [Path.join(dir, ".gitmodules")])
+    Lepton.Git.Index.write(repo, Map.put(Lepton.Git.Index.read(repo), "lib", Lepton.Git.Index.gitlink_entry("lib", first)))
+    {:ok, _} = Git.commit(repo, "with lib")
+
+    assert {"+" <> rest, 0} = run.("git submodule", dir)
+    assert rest =~ " lib\n"
+    assert {"Submodule path 'lib': checked out '#{first}'\n", 0} == run.("git submodule update", dir)
+    assert {" #{first} lib\n", 0} == run.("git submodule status", dir)
+    assert File.read!(Path.join(sub, "v")) == "1\n"
+    assert {"", 0} = run.("git submodule update -q", dir)
+
+    # (its git directory elsewhere, as git keeps a submodule's: .git a file)
+    File.rename!(Path.join(sub, ".git"), Path.join(dir, "lib-git"))
+    File.write!(Path.join(sub, ".git"), "gitdir: ../lib-git\n")
+    assert {"#{first}\n", 0} == run.("git rev-parse HEAD", sub)
+    assert {" #{first} lib\n", 0} == run.("git submodule", dir)
+
+    # not checked out: -, and update leaves it unless --init
+    File.rm_rf!(sub)
+    File.mkdir_p!(sub)
+    assert {"-#{first} lib\n", 0} == run.("git submodule", dir)
+    assert {out, 0} = run.("git submodule update", dir)
+    assert out =~ "not checked out"
+  end
+
   test "a push sends what the server lacks, and only that, walking only the new commits" do
     dir = tmp_dir("gitpush")
     run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end

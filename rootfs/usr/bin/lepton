@@ -38,7 +38,10 @@ main(Args) ->
             {ok, Cwd} = file:get_cwd(),
             ok = gen_tcp:send(S, term_to_binary({run, unicode:characters_to_binary(Line), unicode:characters_to_binary(Cwd), Stdin, env()})),
             Stdin andalso spawn_link(fun() -> send_stdin(S) end),
-            loop(S);
+            process_flag(trap_exit, true),
+            Out = open_port({fd, 0, 1}, [out, binary]),
+            Err = open_port({fd, 0, 2}, [out, binary]),
+            loop(S, Out, Err);
         {error, Reason} ->
             io:format(standard_error, "lepton: can't reach Lepton at ~s (~p): run this on Lepton~n", [Path, Reason]),
             halt(1)
@@ -67,17 +70,28 @@ native_only() ->
     ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "SHLVL", "_", "TERM", "HOSTNAME",
      "LEPTON_BRIDGE", "ROOTDIR", "BINDIR", "EMU", "PROGNAME", "ESCRIPT_NAME"].
 
-loop(S) ->
+loop(S, Out, Err) ->
     case gen_tcp:recv(S, 0) of
         {ok, Frame} ->
             case binary_to_term(Frame, [safe]) of
-                {out, 1, Data} -> file:write(standard_io, Data), loop(S);
-                {out, 2, Data} -> file:write(standard_error, Data), loop(S);
+                {out, 1, Data} -> emit(Out, Data), loop(S, Out, Err);
+                {out, 2, Data} -> emit(Err, Data), loop(S, Out, Err);
                 {exit, Status} -> halt(Status);
-                _ -> loop(S)
+                _ -> loop(S, Out, Err)
             end;
         {error, _} ->
             halt(255)
+    end.
+
+%% Write to our stdout or stderr. When the reader has gone (`lepton ... |
+%% head`), stop quietly, as a Unix program does on SIGPIPE (status 141),
+%% and the command with us (closing the socket ends it). (Exits are
+%% trapped: a port that broke must not take us down before we can.)
+emit(Port, Data) ->
+    try port_command(Port, Data) of
+        true -> ok
+    catch
+        error:_ -> halt(141)
     end.
 
 send_stdin(S) ->

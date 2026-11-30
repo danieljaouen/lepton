@@ -18,6 +18,8 @@ defmodule Lepton.Git do
   def root(dir) do
     cond do
       File.dir?(Path.join(dir, ".git")) -> dir
+      # (a submodule: .git is a file naming its git directory)
+      File.regular?(Path.join(dir, ".git")) and match?({:ok, "gitdir: " <> _}, File.read(Path.join(dir, ".git"))) -> dir
       dir in ["/", "."] or Path.dirname(dir) == dir -> nil
       true -> root(Path.dirname(dir))
     end
@@ -364,6 +366,12 @@ defmodule Lepton.Git do
     # Files inside a submodule's directory are the submodule's.
     files = Enum.reject(worktree_files(repo), &inside?(&1, subs))
     file_set = MapSet.new(files)
+    # (when the index was written: a file changed in that same second, or
+    # later, may look unchanged by its size and time; it gets hashed)
+    written = case File.stat(Path.join(repo.git_dir, "index"), time: :posix) do
+      {:ok, st} -> st.mtime
+      _ -> 0
+    end
 
     staged =
       (for {path, e} <- index, not match?({_, sha} when sha == e.sha, head[path]) do
@@ -380,7 +388,7 @@ defmodule Lepton.Git do
             gitlink?(e.mode) -> acc
             not MapSet.member?(file_set, path) and not present?(full) -> acc ++ [{path, :deleted}]
             not present?(full) -> acc
-            unchanged_stat?(full, e) -> acc
+            unchanged_stat?(full, e, written) -> acc
             blob_sha_of_file(full) != e.sha -> acc ++ [{path, :modified}]
             true -> acc
           end
@@ -390,9 +398,9 @@ defmodule Lepton.Git do
     %{staged: staged, unstaged: unstaged, untracked: untracked}
   end
 
-  defp unchanged_stat?(full, e) do
+  defp unchanged_stat?(full, e, written) do
     case File.lstat(full, time: :posix) do
-      {:ok, st} -> st.size == e.size and {st.mtime, 0} == e.mtime and e.size > 0
+      {:ok, st} -> st.size == e.size and {st.mtime, 0} == e.mtime and e.size > 0 and st.mtime < written
       _ -> false
     end
   end
@@ -650,42 +658,50 @@ defmodule Lepton.Git do
   """
   def commits_apart(repo, as, bs) do
     marks = Enum.reduce(bs, Map.new(as, &{&1, 1}), fn b, m -> Map.update(m, b, 2, &Bitwise.bor(&1, 2)) end)
-    queue = Enum.reduce(Map.keys(marks), :gb_sets.empty(), &:gb_sets.add({-commit_time(repo, &1), &1}, &2))
-    {a, b} = walk_apart(repo, queue, marks, {[], []})
-    {Enum.reverse(a), Enum.reverse(b)}
+    times = Map.new(Map.keys(marks), &{&1, commit_time(repo, &1)})
+    queue = Enum.reduce(Map.keys(marks), :gb_sets.empty(), &:gb_sets.add({-times[&1], &1}, &2))
+    {marks, times, seen} = walk_apart(repo, queue, marks, times, MapSet.new())
+
+    # (each side's own, by their final marks: a commit first reached from
+    # one side may turn out to be the other's too)
+    side = fn m -> seen |> Enum.filter(&(marks[&1] == m)) |> Enum.sort_by(&{-times[&1], &1}) end
+    {side.(1), side.(2)}
   end
 
-  defp walk_apart(repo, queue, marks, {ahead, behind} = acc) do
-    cond do
-      :gb_sets.is_empty(queue) ->
-        acc
+  # Newest first. Commits can share a time (made in the same second), so
+  # a commit may be walked before a child of it: when its mark grows
+  # after it was walked, it's walked again, passing the new mark on. The
+  # walk ends when all that's left is both sides' and older than every
+  # commit found on only one side.
+  defp walk_apart(repo, queue, marks, times, seen) do
+    oldest_own = seen |> Enum.filter(&(marks[&1] != 3)) |> Enum.map(&times[&1]) |> Enum.min(fn -> nil end)
 
-      # (only shared history left: nothing more to find)
-      Enum.all?(:gb_sets.to_list(queue), fn {_, sha} -> marks[sha] == 3 end) ->
-        acc
+    done =
+      :gb_sets.is_empty(queue) or
+        (Enum.all?(:gb_sets.to_list(queue), fn {_, sha} -> marks[sha] == 3 end) and
+           (oldest_own == nil or -elem(:gb_sets.smallest(queue), 0) < oldest_own))
 
-      true ->
-        {{_, sha}, queue} = :gb_sets.take_smallest(queue)
-        mark = marks[sha]
-        acc = case mark do
-          1 -> {[sha | ahead], behind}
-          2 -> {ahead, [sha | behind]}
-          _ -> acc
-        end
+    if done do
+      {marks, times, seen}
+    else
+      {{_, sha}, queue} = :gb_sets.take_smallest(queue)
+      mark = marks[sha]
+      seen = MapSet.put(seen, sha)
 
-        {queue, marks} =
-          Enum.reduce(read_commit(repo, sha).parents, {queue, marks}, fn p, {q, m} ->
-            old = Map.get(m, p, 0)
-            new = Bitwise.bor(old, mark)
+      {queue, marks, times} =
+        Enum.reduce(read_commit(repo, sha).parents, {queue, marks, times}, fn p, {q, m, t} ->
+          old = Map.get(m, p, 0)
+          new = Bitwise.bor(old, mark)
 
-            cond do
-              new == old -> {q, m}
-              old == 0 -> {:gb_sets.add({-commit_time(repo, p), p}, q), Map.put(m, p, new)}
-              true -> {q, Map.put(m, p, new)}
-            end
-          end)
+          if new == old do
+            {q, m, t}
+          else
+            t = Map.put_new_lazy(t, p, fn -> commit_time(repo, p) end)
+            {:gb_sets.add({-t[p], p}, q), Map.put(m, p, new), t}
+          end
+        end)
 
-        walk_apart(repo, queue, marks, acc)
+      walk_apart(repo, queue, marks, times, seen)
     end
   end
 
@@ -932,17 +948,22 @@ defmodule Lepton.Git do
         update_head(repo, sha)
         {:ok, "Fast-forward"}
 
-      Enum.any?(log(repo, 10_000, sha), &(&1.sha == head)) ->
-        case switch_tree(repo, sha) do
-          :ok -> update_head(repo, sha); {:ok, "Fast-forward #{String.slice(head, 0, 7)}..#{String.slice(sha, 0, 7)}"}
-          err -> err
-        end
-
-      Enum.any?(log(repo, 10_000, head), &(&1.sha == sha)) ->
-        {:ok, "Already up to date (local branch is ahead)."}
-
       true ->
-        {:error, "Not possible to fast-forward: the branches have diverged, and Lepton's git merges by fast-forward only.\nTo put your commits on top: git reset --soft HEAD~N (N: your commits), git stash, git pull, git stash pop, git commit.\n(Or merge on GitHub: gh pr create, gh pr merge.)"}
+        # (which side has commits the other lacks: walked only as far as
+        # the two histories differ, not the whole history)
+        case commits_apart(repo, [head], [sha]) do
+          {[], _} ->
+            case switch_tree(repo, sha) do
+              :ok -> update_head(repo, sha); {:ok, "Fast-forward #{String.slice(head, 0, 7)}..#{String.slice(sha, 0, 7)}"}
+              err -> err
+            end
+
+          {_, []} ->
+            {:ok, "Already up to date (local branch is ahead)."}
+
+          _ ->
+            {:error, "Not possible to fast-forward: the branches have diverged, and Lepton's git merges by fast-forward only.\nTo put your commits on top: git reset --soft HEAD~N (N: your commits), git stash, git pull, git stash pop, git commit.\n(Or merge on GitHub: gh pr create, gh pr merge.)"}
+        end
     end
   end
 
@@ -1161,6 +1182,85 @@ defmodule Lepton.Git do
   end
 
   def remote_url(repo, name), do: Config.get(Config.load(repo), "remote \"#{name}\"", "url")
+
+  # -- submodules -------------------------------------------------------------------------------
+
+  @doc """
+  The submodules: `[%{path, sha (the commit recorded), url (from
+  .gitmodules), head (the one checked out, or nil if not)}]`.
+  """
+  def submodules(repo) do
+    urls =
+      case File.read(Path.join(repo.root, ".gitmodules")) do
+        {:ok, text} ->
+          cfg = Config.parse(text)
+          for {"submodule " <> _, kv} <- cfg, kv["path"], into: %{}, do: {kv["path"], kv["url"]}
+
+        _ ->
+          %{}
+      end
+
+    for {path, e} <- Index.read(repo), gitlink?(e.mode) do
+      dir = Path.join(repo.root, path)
+      head = if Lepton.Git.root(dir) == dir, do: head_sha(Repo.open(dir))
+      %{path: path, sha: e.sha, url: urls[path], head: head}
+    end
+    |> Enum.sort_by(& &1.path)
+  end
+
+  @doc """
+  Check out each submodule (or those under `paths`) at the commit this
+  repository records, fetching it if it isn't there; with `init`, clone
+  one that isn't checked out yet (from .gitmodules). Returns
+  `[{path, :ok | :skipped | {:checked_out, sha} | {:error, msg}}]`.
+  """
+  def submodule_update(repo, paths, init, remote_opts) do
+    rels = Enum.map(paths, &normalize_path(repo, &1))
+
+    for s <- submodules(repo), rels == [] or Enum.any?(rels, &(&1 == "" or s.path == &1 or String.starts_with?(s.path, &1 <> "/"))) do
+      dir = Path.join(repo.root, s.path)
+
+      result =
+        cond do
+          s.head == s.sha ->
+            :ok
+
+          s.head == nil and not init ->
+            :skipped
+
+          s.head == nil and s.url == nil ->
+            {:error, "no url for #{s.path} in .gitmodules"}
+
+          true ->
+            with :ok <- (if s.head, do: :ok, else: clone_submodule(s.url, dir, remote_opts)),
+                 sub = Repo.open(dir),
+                 :ok <- fetch_if_missing(sub, s.sha, remote_opts),
+                 :ok <- checkout(sub, s.sha) do
+              {:checked_out, s.sha}
+            end
+        end
+
+      {s.path, result}
+    end
+  end
+
+  defp clone_submodule(url, dir, opts) do
+    case Lepton.Git.Remote.clone(url, dir, opts) do
+      {:ok, _} -> :ok
+      err -> err
+    end
+  end
+
+  defp fetch_if_missing(sub, sha, opts) do
+    if Object.exists?(sub, sha) do
+      :ok
+    else
+      case Lepton.Git.Remote.fetch(sub, "origin", opts) do
+        {:ok, _} -> if Object.exists?(sub, sha), do: :ok, else: {:error, "commit #{String.slice(sha, 0, 7)} not found in its remote"}
+        err -> err
+      end
+    end
+  end
 end
 
 defmodule Lepton.Git.Config do

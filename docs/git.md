@@ -15,7 +15,7 @@ and other servers over HTTPS ("smart HTTP") and [SSH](#ssh-remotes)
 (side-band-64k packs, OFS/REF deltas).
 
 Supported subcommands: `init clone fetch pull push status add rm restore
-reset commit log show diff branch checkout switch merge stash tag remote
+reset commit log show diff branch checkout switch merge stash tag submodule remote
 config rev-parse ls-files ls-remote cat-file hash-object version`.
 
 `~/.gitconfig` is honoured: `[include] path = .gitconfig.local`, all your

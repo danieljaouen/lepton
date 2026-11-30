@@ -56,6 +56,13 @@ defmodule Lepton.BridgeTest do
     assert lsh_path == "/usr/local/bin:/usr/bin:/bin"
   end
 
+  test "a reader that stops early (lepton ... | head): lepton stops quietly", %{path: path} do
+    escript = System.find_executable("escript") || "/usr/bin/escript"
+    client = if File.exists?(@client), do: @client, else: "/usr/bin/lepton"
+    {out, 0} = System.cmd("/bin/sh", ["-c", "#{escript} #{client} seq 1 200000 | { read a; read b; echo $a; echo $b; }"], env: [{"LEPTON_BRIDGE", path}], stderr_to_stdout: true)
+    assert out == "1\n2\n"
+  end
+
   test "without Lepton, it says so" do
     {out, 1} = lepton("/nonexistent/socket", ["echo", "x"])
     assert out =~ "can't reach Lepton"

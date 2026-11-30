@@ -188,4 +188,79 @@ defmodule Lepton.Diff do
 
   defp slice(_bt, from, to) when to <= from, do: []
   defp slice(bt, from, to), do: for(i <- from..(to - 1), do: elem(bt, i))
+
+  @doc """
+  git's `--stat` of a diff (as `git diff` writes it: `diff --git a/P
+  b/P` headers, unified hunks): a line a file, its name, how many lines
+  changed and a bar of `+` and `-` (scaled to fit `width`), then the
+  totals. `shortstat: true`: just the totals.
+  """
+  def stat(diff, color?, opts \\ []) do
+    files = stat_files(diff)
+
+    if files == [] do
+      ""
+    else
+      {ins, del} = Enum.reduce(files, {0, 0}, fn {_, i, d}, {a, b} -> {a + i, b + d} end)
+      n = length(files)
+
+      total =
+        [" #{n} file#{if n == 1, do: "", else: "s"} changed"] ++
+          if(ins > 0, do: [" #{ins} insertion#{if ins == 1, do: "", else: "s"}(+)"], else: []) ++
+          if(del > 0, do: [" #{del} deletion#{if del == 1, do: "", else: "s"}(-)"], else: [])
+
+      total = Enum.join(total, ",") <> "\n"
+      if opts[:shortstat], do: total, else: stat_lines(files, color?, opts[:width] || 80) <> total
+    end
+  end
+
+  defp stat_lines(files, color?, width) do
+    name_w = files |> Enum.map(fn {p, _, _} -> String.length(p) end) |> Enum.max()
+    most = files |> Enum.map(fn {_, i, d} -> i + d end) |> Enum.max()
+    count_w = most |> Integer.to_string() |> String.length()
+    room = max(width - name_w - count_w - 6, 10)
+    paint = fn s, code -> if color? and s != "", do: "\e[#{code}m#{s}\e[0m", else: s end
+
+    Enum.map_join(files, fn {path, i, d} ->
+      # (scaled down to the room there is, keeping at least one of each)
+      {bi, bd} =
+        if most > room do
+          {scale(i, most, room), scale(d, most, room)}
+        else
+          {i, d}
+        end
+
+      bar = paint.(String.duplicate("+", bi), "32") <> paint.(String.duplicate("-", bd), "31")
+      " #{String.pad_trailing(path, name_w)} | #{String.pad_leading(Integer.to_string(i + d), count_w)} #{bar}" |> String.trim_trailing() |> Kernel.<>("\n")
+    end)
+  end
+
+  defp scale(0, _, _), do: 0
+  defp scale(n, most, room), do: max(1, div(n * room, most))
+
+  # [{path, insertions, deletions}], in the diff's order.
+  defp stat_files(diff) do
+    diff
+    |> String.split(~r/^diff --git /m, trim: true)
+    |> Enum.flat_map(fn chunk ->
+      case Regex.run(~r/^a\/(.*?) b\//, chunk) do
+        [_, path] ->
+          {i, d} =
+            chunk
+            |> String.split("\n")
+            |> Enum.reduce({0, 0}, fn
+              "+++" <> _, acc -> acc
+              "---" <> _, acc -> acc
+              "+" <> _, {a, b} -> {a + 1, b}
+              "-" <> _, {a, b} -> {a, b + 1}
+              _, acc -> acc
+            end)
+
+          [{path, i, d}]
+
+        _ ->
+          []
+      end
+    end)
+  end
 end

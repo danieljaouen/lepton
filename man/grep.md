@@ -24,6 +24,11 @@ as `\d`, `\w`, `\s` and `\b` also work.
 - `-c`: print only a count of matching lines for each file.
 - `-l`: print only the names of files with a match.
 - `-o`: print only the matching parts, one per line.
+- `-A N`, `-B N`, `-C N` (or `-N`): print N lines of context after,
+  before, or around each match (`--after-context=N`,
+  `--before-context=N`, `--context=N`). Context lines are marked with
+  `-` where matches have `:` (`file-12-` against `file:13:`), touching
+  groups merge, and `--` separates the rest.
 - `-q`: print nothing; only set the exit status.
 - `-r`, `-R`: search directories recursively (the current directory
   when no FILE is given), skipping `.git` directories.

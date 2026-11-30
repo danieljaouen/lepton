@@ -2,7 +2,20 @@ defmodule Lepton.Git.Repo do
   @moduledoc "A repository on disk: worktree root and `.git` directory."
   defstruct [:root, :git_dir]
 
-  def open(root), do: %__MODULE__{root: root, git_dir: Path.join(root, ".git")}
+  # (a submodule's, or a worktree's, .git is a file: "gitdir: PATH")
+  def open(root) do
+    dot = Path.join(root, ".git")
+
+    git_dir =
+      with true <- File.regular?(dot),
+           {:ok, "gitdir: " <> path} <- File.read(dot) do
+        Path.expand(String.trim(path), root)
+      else
+        _ -> dot
+      end
+
+    %__MODULE__{root: root, git_dir: git_dir}
+  end
 
   def init(root, branch \\ "main") do
     git = Path.join(root, ".git")
@@ -221,9 +234,12 @@ defmodule Lepton.Git.Pack do
   def decode(_, _), do: raise("not a version 2 pack")
 
   defp resolve_all(entries, by_offset, lookup) do
-    # Resolve bases first; memoize by offset and by sha.
+    # Resolve bases first; memoize by offset and by sha (the pack's whole
+    # objects hashed once, up front, for REF_DELTAs to find their bases).
+    known = for e <- entries, e.type not in [:ofs_delta, :ref_delta], into: %{}, do: {{:sha, Lepton.Git.Object.hash(e.type, e.data)}, {e.type, e.data}}
+
     {result, _cache} =
-      Enum.reduce(entries, {[], %{}}, fn e, {acc, cache} ->
+      Enum.reduce(entries, {[], known}, fn e, {acc, cache} ->
         {{type, content}, cache} = resolve(e, by_offset, cache, lookup)
         sha = Lepton.Git.Object.hash(type, content)
         {[{sha, type, content} | acc], Map.put(cache, {:sha, sha}, {type, content})}
@@ -245,13 +261,10 @@ defmodule Lepton.Git.Pack do
 
             :ref_delta ->
               {type, base_content} =
+                # (in the pack, or, in a thin pack, one we have already)
                 case Map.fetch(cache, {:sha, e.base_sha}) do
                   {:ok, obj} -> obj
-                  :error ->
-                    case Enum.find(Map.values(by_offset), fn c -> c.type not in [:ofs_delta, :ref_delta] and Lepton.Git.Object.hash(c.type, c.data) == e.base_sha end) do
-                      nil -> lookup.(e.base_sha) || raise("missing delta base #{e.base_sha}")
-                      base -> {base.type, base.data}
-                    end
+                  :error -> lookup.(e.base_sha) || raise("missing delta base #{e.base_sha}")
                 end
 
               {{type, apply_delta(base_content, e.data)}, cache}

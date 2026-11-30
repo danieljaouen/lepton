@@ -296,7 +296,9 @@ defmodule Lepton.Git.Remote do
   # -- fetch / clone ------------------------------------------------------------------------------
 
   defp upload_pack(conn, wants, haves) do
-    caps = "multi_ack_detailed side-band-64k ofs-delta no-progress #{@agent}"
+    # (thin-pack: changes may come as deltas against objects we have, so
+    # the server needn't rebuild them whole: smaller, and much quicker)
+    caps = "multi_ack_detailed side-band-64k ofs-delta thin-pack no-progress #{@agent}"
     [first | rest] = Enum.uniq(wants)
 
     body =
