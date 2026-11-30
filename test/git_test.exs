@@ -70,6 +70,81 @@ defmodule Lepton.GitTest do
     assert File.read!(Path.join(dir, "f")) == "changed\n"
   end
 
+  test "reset --soft / --mixed / --hard HEAD~1, ORIG_HEAD; stash, catch up with the remote, stash pop merges" do
+    dir = tmp_dir("gitreset")
+    run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end
+    lines = Enum.map_join(1..6, &"#{&1}\n")
+    File.write!(Path.join(dir, "a"), lines)
+    run.("git init && git add a && git commit -m one")
+    # the remote's next commit (as if fetched): origin/main
+    run.("sed -i 's/^1$/1 upstream/' a && git commit -am upstream")
+    File.mkdir_p!(Path.join(dir, ".git/refs/remotes/origin"))
+    {upstream, 0} = run.("git rev-parse HEAD")
+    File.write!(Path.join(dir, ".git/refs/remotes/origin/main"), upstream)
+    assert {"HEAD is now at " <> _, 0} = run.("git reset --hard HEAD~1")
+    assert File.read!(Path.join(dir, "a")) == lines
+
+    # a local commit: now the branches have diverged
+    run.("echo local > b && sed -i 's/^6$/6 local/' a && git add . && git commit -m local")
+    assert {out, 0} = run.("git status")
+    assert out =~ "have diverged"
+
+    # roll it back, keeping its changes staged; put them aside
+    assert {_, 0} = run.("git reset --soft HEAD~1")
+    assert {"M  a\nA  b\n", 0} = run.("git status --short")
+    assert {"Saved working directory" <> _, 0} = run.("git stash")
+    assert {"", 0} = run.("git status --short")
+    refute File.exists?(Path.join(dir, "b"))
+    assert {"stash@{0}: WIP on main:" <> _, 0} = run.("git stash list")
+
+    # catch up, and bring them back: both changes to a, merged
+    assert {_, 0} = run.("git merge origin/main")
+    assert {"Dropped stash@{0}" <> _, 0} = run.("git stash pop")
+    assert File.read!(Path.join(dir, "a")) == "1 upstream\n2\n3\n4\n5\n6 local\n"
+    assert File.read!(Path.join(dir, "b")) == "local\n"
+    assert {"A  b\n M a\n", 0} = run.("git status --short")
+    assert {"", 0} = run.("git stash list")
+
+    # --hard throws a commit away (files staged since too); ORIG_HEAD brings it back
+    run.("git add . && git commit -m again")
+    assert {_, 0} = run.("git reset --hard HEAD~1")
+    refute File.exists?(Path.join(dir, "b"))
+    assert File.read!(Path.join(dir, "a")) =~ "6\n"
+    assert {_, 0} = run.("git reset --hard ORIG_HEAD")
+    assert File.read!(Path.join(dir, "b")) == "local\n"
+    run.("echo new > c && git add c")
+    assert {_, 0} = run.("git reset --hard")
+    refute File.exists?(Path.join(dir, "c"))
+
+    # --mixed (the default): the commit's changes, unstaged
+    assert {"Unstaged changes after reset:\nM\ta\n", 0} = run.("git reset HEAD~1")
+    assert {" M a\n?? b\n", 0} = run.("git status --short")
+    assert {_, 128} = run.("git reset --hard HEAD~9")
+  end
+
+  test "stash: a stack (stash@{N}, -m, list, show, drop), and pop keeps an entry that conflicts" do
+    dir = tmp_dir("gitstash")
+    run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end
+    run.("printf 'x\\ny\\n' > f && git init && git add f && git commit -m one")
+    run.("echo first >> f && git stash -m first")
+    run.("echo second >> f && git stash")
+    assert {"stash@{0}: WIP on main:" <> rest, 0} = run.("git stash list")
+    assert rest =~ "stash@{1}: On main: first"
+    assert {"M\tf\n", 0} = run.("git stash show stash@{1}")
+    assert {_, 0} = run.("git stash pop stash@{1}")
+    assert File.read!(Path.join(dir, "f")) == "x\ny\nfirst\n"
+    assert {_, 1} = run.("git stash pop")
+    # (local changes to a file the stash changes: refused, kept)
+    assert {"stash@{0}: WIP" <> _, 0} = run.("git stash list")
+    run.("git commit -am first")
+    assert {out, 1} = run.("git stash pop")
+    assert out =~ "CONFLICT (content): Merge conflict in f"
+    assert File.read!(Path.join(dir, "f")) =~ "<<<<<<< Updated upstream\nfirst\n=======\nsecond\n>>>>>>> Stashed changes\n"
+    assert {"stash@{0}: WIP" <> _, 0} = run.("git stash list")
+    assert {"Dropped stash@{0}" <> _, 0} = run.("git stash drop")
+    assert {_, 1} = run.("git stash pop")
+  end
+
   test "git checkout . (and restore): every tracked file from here down back as committed" do
     dir = tmp_dir("gitco")
     sh("git init && mkdir -p sub/deep && echo a > a && echo b > sub/b && echo c > sub/deep/c && git add . && git commit -m one", cwd: dir)

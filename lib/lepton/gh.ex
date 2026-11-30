@@ -8,7 +8,8 @@ defmodule Lepton.GH do
       gh ssh-key list | add [KEY.pub] [-t TITLE]   your SSH keys on GitHub
       gh config get|set git_protocol [https|ssh]   how gh repo clone clones
       gh issue list | view N | create -t TITLE [-b BODY]
-      gh pr list | view N
+      gh pr list | view [N] | create [-t TITLE] [-b BODY] [-B BASE] [--draft]
+      gh pr merge [N] [--merge|--squash|--rebase] [-d] | checkout N
       gh browse                        print the repository's GitHub URL
       gh api PATH [-X METHOD] [-f key=value]...
 
@@ -18,6 +19,9 @@ defmodule Lepton.GH do
   alias Lepton.{Ctx, IO}
 
   @api "https://api.github.com"
+
+  # (GH_API_URL: another API endpoint, as for GitHub Enterprise or a test's)
+  defp api(ctx), do: Ctx.get_env(ctx, "GH_API_URL") || @api
 
   def hosts_path(home), do: Path.join(home, ".config/gh/hosts.yml")
 
@@ -43,7 +47,7 @@ defmodule Lepton.GH do
   def request(ctx, method, path, body \\ nil) do
     :inets.start()
     :ssl.start()
-    url = if String.starts_with?(path, "http"), do: path, else: @api <> "/" <> String.trim_leading(path, "/")
+    url = if String.starts_with?(path, "http"), do: path, else: api(ctx) <> "/" <> String.trim_leading(path, "/")
 
     headers =
       [{~c"user-agent", ~c"lepton-gh/0.1"}, {~c"accept", ~c"application/vnd.github+json"}, {~c"x-github-api-version", ~c"2022-11-28"}] ++
@@ -220,6 +224,10 @@ defmodule Lepton.GH do
   def run(["pr", "list" | rest], ctx), do: list_items(ctx, rest, "pulls")
   def run(["issue", "view", n | _], ctx), do: view_item(ctx, "issues", n)
   def run(["pr", "view", n | _], ctx), do: view_item(ctx, "pulls", n)
+  def run(["pr", "view"], ctx), do: with_pr(ctx, nil, fn _nwo, pr -> view_item(ctx, "pulls", to_string(pr["number"])) end)
+  def run(["pr", "create" | rest], ctx), do: Lepton.GH.PR.create(rest, ctx)
+  def run(["pr", "merge" | rest], ctx), do: Lepton.GH.PR.merge(rest, ctx)
+  def run(["pr", "checkout", n | _], ctx), do: Lepton.GH.PR.checkout(n, ctx)
 
   def run(["issue", "create" | rest], ctx) do
     {opts, _} = Lepton.Args.getopt(rest, "t:b:")
@@ -308,6 +316,36 @@ defmodule Lepton.GH do
     IO.puts(ctx, @moduledoc |> String.split("\n") |> Enum.drop(2) |> Enum.join("\n") |> String.trim_trailing())
     0
   end
+
+
+  @doc false
+  def with_pr(ctx, n, fun) do
+    with nwo when nwo != nil <- current_nwo(ctx),
+         {:ok, pr} <- find_pr(ctx, nwo, n) do
+      fun.(nwo, pr)
+    else
+      nil -> IO.err(ctx, "gh: not inside a GitHub repository"); 1
+      {:error, e} -> IO.err(ctx, "gh: #{e}"); 1
+    end
+  end
+
+  # PR N, or the open one for the current branch.
+  defp find_pr(ctx, nwo, nil) do
+    repo = Lepton.Git.Repo.open(Lepton.Git.root(ctx.cwd))
+    branch = Lepton.Git.current_branch(repo)
+    [owner | _] = String.split(nwo, "/")
+
+    case request(ctx, :get, "/repos/#{nwo}/pulls?state=open&head=#{owner}:#{branch}") do
+      {:ok, [pr | _]} -> {:ok, pr}
+      {:ok, []} -> {:error, "no open pull request for branch '#{branch}'"}
+      e -> e
+    end
+  end
+
+  defp find_pr(ctx, nwo, n), do: request(ctx, :get, "/repos/#{nwo}/pulls/#{String.trim_leading(n, "#")}")
+
+  @doc false
+  def nwo(ctx), do: current_nwo(ctx)
 
   defp parse_api_args(["-X", m | rest], opts, f), do: parse_api_args(rest, Map.put(opts, "X", m), f)
   defp parse_api_args([flag, kv | rest], opts, f) when flag in ["-f", "-F", "--field", "--raw-field"] do

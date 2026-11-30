@@ -74,6 +74,8 @@ defmodule Lepton.ShellTest do
       assert {"a.ex b.ex\n", 0} = sh("echo *.ex", cwd: dir)
       {out, 0} = sh("echo ~", cwd: dir, home: "/home/x")
       assert out == "/home/x\n"
+      # (only at a word's start, or after = or :; git's HEAD~1 is itself)
+      assert {"/home/x/a HEAD~1 a~b X=/home/x/y /p:/home/x/z\n", 0} = sh("echo ~/a HEAD~1 a~b X=~/y /p:~/z", cwd: dir, home: "/home/x")
     end
 
     test "globbing: classes, dot files, paths kept as written, quoted characters literal, **" do

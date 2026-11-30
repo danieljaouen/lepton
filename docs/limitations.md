@@ -39,7 +39,10 @@ summary: What Lepton doesn't do yet.
   native programs run as you.
 - Services are simple ones only: no dependencies (`After=`,
   `Requires=`), timers, socket activation or resource limits.
-- git: no three-way merge (pulls fast-forward only) and no rebase.
+- git: `git merge` and `git pull` only fast-forward (no merging of
+  diverged branches), and there's no `git rebase`, `cherry-pick` or
+  `revert`. Merge on GitHub (`gh pr merge`) or see
+  [git: when the remote is ahead of you](git.html#when-the-remote-is-ahead-of-you).
 - SSH: keys only (no password logins, in or out), no passphrase-protected
   keys, no `ssh-agent`, port forwarding from Lepton's `ssh`, or `scp`/`sftp`
   commands on Lepton (rsync and sshfs work; from other computers, sftp,

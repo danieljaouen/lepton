@@ -67,10 +67,20 @@ defmodule Lepton.Shell.Parser do
         lex(rest, [], [op | acc])
 
       nil ->
-        {part, rest} = word_part(chars)
+        # A ~ is the home directory only at a word's start, or after = or
+        # : (FOO=~/x, PATH=a:~/b); elsewhere (git's HEAD~1) it's itself.
+        {part, rest} =
+          case {chars, word} do
+            {[?~ | r], [_ | _]} -> if tilde_after?(hd(word)), do: word_part(chars), else: {{:lit, "~"}, r}
+            _ -> word_part(chars)
+          end
+
         lex(rest, [part | word], acc)
     end
   end
+
+  defp tilde_after?({:lit, s}), do: String.ends_with?(s, ["=", ":"])
+  defp tilde_after?(_), do: false
 
   defp push_word([], acc), do: acc
   defp push_word(word, acc), do: [{:word, merge(Enum.reverse(word))} | acc]

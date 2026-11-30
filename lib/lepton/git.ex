@@ -150,7 +150,7 @@ defmodule Lepton.Git do
 
       nil ->
         cond do
-          rev == "HEAD" -> head_sha(repo)
+          rev in ["HEAD", "@"] -> head_sha(repo)
           sha = resolve_ref(repo, "refs/heads/" <> rev) -> sha
           sha = resolve_ref(repo, "refs/tags/" <> rev) -> peel(repo, sha)
           sha = resolve_ref(repo, "refs/remotes/" <> rev) -> sha
@@ -811,23 +811,50 @@ defmodule Lepton.Git do
     end
   end
 
+  @doc """
+  Move the current branch to `rev` (`HEAD~1`, `origin/main`, a sha ...),
+  remembering where it was in ORIG_HEAD (so `reset --hard ORIG_HEAD`
+  undoes it). `:soft` keeps the index and working tree, so the commits
+  undone become staged changes; `:mixed` resets the index, keeping the
+  changes in the working tree; `:hard` resets both, discarding them
+  (files staged since are removed too).
+  """
   def reset(repo, rev, mode) do
     case rev_parse(repo, rev) do
-      nil -> {:error, "unknown revision '#{rev}'"}
+      nil ->
+        {:error, "ambiguous argument '#{rev}': unknown revision or path not in the working tree."}
+
       sha ->
-        old = head_tree(repo)
+        old = Map.merge(index_tree(Index.read(repo)), head_tree(repo))
+        if orig = head_sha(repo), do: File.write!(Path.join(repo.git_dir, "ORIG_HEAD"), orig <> "\n")
         update_head(repo, sha)
         new = flatten_tree(repo, read_commit(repo, sha).tree)
 
         case mode do
           :hard -> write_worktree(repo, old, new, true)
-          :mixed ->
-            index = for {path, {mode, s}} <- new, into: %{}, do: {path, %{path: path, sha: s, mode: String.to_integer(mode, 8), size: 0, mtime: {0, 0}}}
-            Index.write(repo, index)
+          :mixed -> Index.write(repo, tree_index(repo, new))
           :soft -> :ok
         end
 
         :ok
+    end
+  end
+
+  # An index as a flattened tree ({mode, sha} by path), and back.
+  defp index_tree(index), do: Map.new(index, fn {p, e} -> {p, {Integer.to_string(e.mode, 8), e.sha}} end)
+
+  defp tree_index(repo, tree) do
+    for {path, {mode, s}} <- tree, into: %{} do
+      full = Path.join(repo.root, path)
+      m = String.to_integer(mode, 8)
+
+      # (stat info kept for a file that matches, so status stays quick)
+      entry =
+        if not gitlink?(mode) and present?(full) and File.regular?(full) and Object.hash(:blob, File.read!(full)) == s,
+          do: Index.entry_for(full, path, s),
+          else: %{path: path, sha: s, mode: m, size: 0, mtime: {0, 0}}
+
+      {path, %{entry | mode: m}}
     end
   end
 
@@ -852,13 +879,18 @@ defmodule Lepton.Git do
         {:ok, "Already up to date (local branch is ahead)."}
 
       true ->
-        {:error, "Not possible to fast-forward; branches have diverged (merge is not supported yet)."}
+        {:error, "Not possible to fast-forward: the branches have diverged, and Lepton's git merges by fast-forward only.\nTo put your commits on top: git reset --soft HEAD~N (N: your commits), git stash, git pull, git stash pop, git commit.\n(Or merge on GitHub: gh pr create, gh pr merge.)"}
     end
   end
 
   # -- stash ----------------------------------------------------------------------------------
 
-  def stash(repo) do
+  @doc """
+  Put the local changes (staged and not, to tracked files) aside on the
+  stash stack and return the tree to HEAD. Untracked files stay, as with
+  git. The stack is git's: refs/stash and its log, so `stash@{N}`.
+  """
+  def stash(repo, message \\ nil) do
     if clean?(repo) do
       {:error, "No local changes to save"}
     else
@@ -866,43 +898,202 @@ defmodule Lepton.Git do
       index = Index.read(repo)
       index_tree = write_tree(repo, index)
       who = identity(repo)
-      msg = "WIP on #{current_branch(repo)}: #{String.slice(head, 0, 7)} #{read_commit(repo, head).subject}"
+      branch = current_branch(repo) || "(no branch)"
+      msg = if message, do: "On #{branch}: #{message}", else: "WIP on #{branch}: #{String.slice(head, 0, 7)} #{read_commit(repo, head).subject}"
       i_commit = Object.write(repo, :commit, "tree #{index_tree}\nparent #{head}\nauthor #{who}\ncommitter #{who}\n\nindex on #{msg}\n")
 
-      # worktree tree: index plus modified tracked files
+      # the working tree's version of each tracked file
       wt =
         Enum.reduce(index, index, fn {path, e}, acc ->
           full = Path.join(repo.root, path)
 
-          if File.exists?(full),
-            do: Map.put(acc, path, %{e | sha: Object.write(repo, :blob, File.read!(full))}),
-            else: Map.delete(acc, path)
+          cond do
+            gitlink?(e.mode) -> acc
+            present?(full) and not File.dir?(full) -> Map.put(acc, path, %{e | sha: Object.write(repo, :blob, read_file(full))})
+            true -> Map.delete(acc, path)
+          end
         end)
 
       w_tree = write_tree(repo, wt)
       w_commit = Object.write(repo, :commit, "tree #{w_tree}\nparent #{head}\nparent #{i_commit}\nauthor #{who}\ncommitter #{who}\n\n#{msg}\n")
+      old = resolve_ref(repo, "refs/stash") || String.duplicate("0", 40)
       update_ref(repo, "refs/stash", w_commit)
-      tree = flatten_tree(repo, read_commit(repo, head).tree)
-      write_worktree(repo, tree, tree, true)
+      log = Path.join(repo.git_dir, "logs/refs/stash")
+      File.mkdir_p!(Path.dirname(log))
+      File.write!(log, "#{old} #{w_commit} #{who}\t#{msg}\n", [:append])
+
+      # back to HEAD, files staged since included
+      tree = head_tree(repo)
+      write_worktree(repo, Map.merge(index_tree(index), tree), tree, true)
       {:ok, "Saved working directory and index state #{msg}"}
     end
   end
 
-  def stash_pop(repo) do
-    case resolve_ref(repo, "refs/stash") do
-      nil -> {:error, "No stash entries found."}
-      sha ->
-        c = read_commit(repo, sha)
-        files = flatten_tree(repo, c.tree)
+  defp read_file(full) do
+    case File.lstat(full) do
+      {:ok, %{type: :symlink}} -> File.read_link!(full)
+      _ -> File.read!(full)
+    end
+  end
 
-        for {path, {mode, s}} <- files, not gitlink?(mode) do
-          full = Path.join(repo.root, path)
-          File.mkdir_p!(Path.dirname(full))
-          File.write!(full, blob(repo, s))
+  @doc "The stash stack, newest first: [{sha, message}] (stash@{0} first)."
+  def stash_list(repo) do
+    case File.read(Path.join(repo.git_dir, "logs/refs/stash")) do
+      {:ok, text} ->
+        text
+        |> String.split("\n", trim: true)
+        |> Enum.map(fn line ->
+          [head, msg] = String.split(line, "\t", parts: 2) |> then(fn [h] -> [h, ""]; l -> l end)
+          [_old, new | _] = String.split(head, " ")
+          {new, msg}
+        end)
+        |> Enum.reverse()
+
+      _ ->
+        case resolve_ref(repo, "refs/stash") do
+          nil -> []
+          sha -> [{sha, read_commit(repo, sha).subject}]
         end
+    end
+  end
 
+  @doc "Which stash entry `ref` names (`stash@{N}`, `N`, nil for the newest): its index or an error."
+  def stash_index(repo, ref) do
+    n =
+      case ref do
+        nil -> 0
+        "stash@{" <> rest -> rest |> String.trim_trailing("}") |> Integer.parse() |> then(fn {n, ""} -> n; _ -> -1 end)
+        other -> other |> Integer.parse() |> then(fn {n, ""} -> n; _ -> -1 end)
+      end
+
+    cond do
+      stash_list(repo) == [] -> {:error, "No stash entries found."}
+      n < 0 or n >= length(stash_list(repo)) -> {:error, "#{ref} is not a valid reference"}
+      true -> {:ok, n}
+    end
+  end
+
+  @doc "Drop stash entry `n` from the stack."
+  def stash_drop(repo, n) do
+    list = stash_list(repo)
+    {sha, _} = Enum.at(list, n)
+    rest = List.delete_at(list, n)
+    log = Path.join(repo.git_dir, "logs/refs/stash")
+
+    case rest do
+      [] ->
         File.rm(Path.join(repo.git_dir, "refs/stash"))
-        {:ok, "Dropped refs/stash (#{String.slice(sha, 0, 7)})"}
+        File.rm(log)
+
+      [{top, _} | _] ->
+        update_ref(repo, "refs/stash", top)
+        who = identity(repo)
+
+        {lines, _} =
+          rest
+          |> Enum.reverse()
+          |> Enum.map_reduce(String.duplicate("0", 40), fn {s, msg}, prev -> {"#{prev} #{s} #{who}\t#{msg}\n", s} end)
+
+        File.write!(log, lines)
+    end
+
+    {:ok, "Dropped stash@{#{n}} (#{String.slice(sha, 0, 7)})"}
+  end
+
+  @doc """
+  Apply stash entry `n` to the working tree: each file it changed gets
+  that change merged in, line by line, with what has changed since it
+  was stashed (a pull, say). Refuses when one of those files has local
+  changes. `{:ok, conflicts}` (paths left with conflict markers) or
+  `{:error, message}`.
+  """
+  def stash_apply(repo, n) do
+    {sha, _} = Enum.at(stash_list(repo), n)
+    c = read_commit(repo, sha)
+    base = flatten_tree(repo, read_commit(repo, hd(c.parents)).tree)
+    theirs = flatten_tree(repo, c.tree)
+    head = head_tree(repo)
+    index = Index.read(repo)
+    changed = (Map.keys(base) ++ Map.keys(theirs)) |> Enum.uniq() |> Enum.filter(&(base[&1] != theirs[&1])) |> Enum.reject(&gitlink?(elem(theirs[&1] || base[&1], 0)))
+
+    content = fn path ->
+      full = Path.join(repo.root, path)
+      if present?(full) and not File.dir?(full), do: read_file(full)
+    end
+
+    blob_of = fn
+      nil -> nil
+      {_, s} -> blob(repo, s)
+    end
+
+    dirty =
+      Enum.filter(changed, fn p ->
+        cur = content.(p)
+        staged = index[p] && {Integer.to_string(index[p].mode, 8), index[p].sha}
+        cur != blob_of.(head[p]) or staged != head[p]
+      end)
+
+    if dirty != [] do
+      {:error,
+       "error: Your local changes to the following files would be overwritten by merge:\n" <>
+         Enum.map_join(dirty, "\n", &("\t" <> &1)) <> "\nPlease commit your changes or stash them before you merge."}
+    else
+      {index, conflicts} =
+        Enum.reduce(changed, {index, []}, fn p, {index, conflicts} ->
+          full = Path.join(repo.root, p)
+          b = blob_of.(base[p])
+          t = blob_of.(theirs[p])
+          cur = content.(p)
+
+          write = fn text ->
+            File.mkdir_p!(Path.dirname(full))
+            File.write!(full, text)
+            if match?({"100755", _}, theirs[p]), do: File.chmod(full, 0o755)
+          end
+
+          cond do
+            cur == t ->
+              {index, conflicts}
+
+            # deleted in the stash
+            t == nil ->
+              if cur == b do
+                File.rm(full)
+                {Map.delete(index, p), conflicts}
+              else
+                {index, [p | conflicts]}
+              end
+
+            # added in the stash (staged again, as git does)
+            cur == nil and b == nil ->
+              write.(t)
+              {Map.put(index, p, Index.entry_for(full, p, Object.write(repo, :blob, t))), conflicts}
+
+            cur == b ->
+              write.(t)
+              {index, conflicts}
+
+            true ->
+              case Lepton.Diff.merge3(b || "", cur || "", t) do
+                {:ok, text} -> write.(text); {index, conflicts}
+                {:conflict, text} -> write.(text); {index, [p | conflicts]}
+              end
+          end
+        end)
+
+      Index.write(repo, index)
+      {:ok, Enum.reverse(conflicts)}
+    end
+  end
+
+  @doc "Apply the newest stash entry (or `ref`) and drop it, unless it conflicted."
+  def stash_pop(repo, ref \\ nil) do
+    with {:ok, n} <- stash_index(repo, ref) do
+      case stash_apply(repo, n) do
+        {:ok, []} -> stash_drop(repo, n)
+        {:ok, conflicts} -> {:conflict, conflicts}
+        error -> error
+      end
     end
   end
 

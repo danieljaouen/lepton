@@ -100,4 +100,92 @@ defmodule Lepton.Diff do
       l -> l
     end)
   end
+
+  @doc """
+  Three-way merge of texts: the changes from `base` to `ours` and from
+  `base` to `theirs`, both applied. `{:ok, text}`, or `{:conflict,
+  text}` with git's markers around each place both changed differently
+  (`<<<<<<< ours_label` ... `=======` ... `>>>>>>> theirs_label`).
+  """
+  def merge3(base, ours, theirs, ours_label \\ "Updated upstream", theirs_label \\ "Stashed changes") do
+    cond do
+      ours == theirs -> {:ok, ours}
+      base == ours -> {:ok, theirs}
+      base == theirs -> {:ok, ours}
+      true -> merge_lines(base, ours, theirs, ours_label, theirs_label)
+    end
+  end
+
+  defp merge_lines(base, ours, theirs, ol, tl) do
+    b = lines(base)
+    bt = List.to_tuple(b)
+    changes = Enum.map(changes(b, lines(ours)), &{:ours, &1}) ++ Enum.map(changes(b, lines(theirs)), &{:theirs, &1})
+    changes = Enum.sort_by(changes, fn {side, {s, e, _}} -> {s, e, side} end)
+
+    {out, pos, conflict?} =
+      changes
+      |> group()
+      |> Enum.reduce({[], 0, false}, fn grp, {out, pos, conflict?} ->
+        lo = grp |> Enum.map(fn {_, {s, _, _}} -> s end) |> Enum.min()
+        hi = grp |> Enum.map(fn {_, {_, e, _}} -> e end) |> Enum.max()
+        out = [slice(bt, pos, lo) | out]
+        mine = for {:ours, c} <- grp, do: c
+        yours = for {:theirs, c} <- grp, do: c
+
+        cond do
+          yours == [] -> {[apply_changes(bt, lo, hi, mine) | out], hi, conflict?}
+          mine == [] -> {[apply_changes(bt, lo, hi, yours) | out], hi, conflict?}
+          true ->
+            o = apply_changes(bt, lo, hi, mine)
+            t = apply_changes(bt, lo, hi, yours)
+
+            if o == t,
+              do: {[o | out], hi, conflict?},
+              else: {[[["<<<<<<< " <> ol], o, ["======="], t, [">>>>>>> " <> tl]] | out], hi, true}
+        end
+      end)
+
+    merged = [slice(bt, pos, tuple_size(bt)) | out] |> Enum.reverse() |> List.flatten()
+    nl = if String.ends_with?(ours, "\n") or String.ends_with?(theirs, "\n"), do: "\n", else: ""
+    text = if merged == [], do: "", else: Enum.join(merged, "\n") <> nl
+    if conflict?, do: {:conflict, text}, else: {:ok, text}
+  end
+
+  # The changes from base lines `b` to `side`: {start, end, new lines},
+  # base lines start..end-1 replaced.
+  defp changes(b, side) do
+    {acc, cur, _} =
+      Enum.reduce(script(b, side), {[], nil, 0}, fn
+        {:eq, _}, {acc, cur, i} -> {close(cur, acc), nil, i + 1}
+        {:del, _}, {acc, nil, i} -> {acc, {i, i + 1, []}, i + 1}
+        {:del, _}, {acc, {s, _, ins}, i} -> {acc, {s, i + 1, ins}, i + 1}
+        {:ins, l}, {acc, nil, i} -> {acc, {i, i, [l]}, i}
+        {:ins, l}, {acc, {s, e, ins}, i} -> {acc, {s, e, ins ++ [l]}, i}
+      end)
+
+    Enum.reverse(close(cur, acc))
+  end
+
+  defp close(nil, acc), do: acc
+  defp close(c, acc), do: [c | acc]
+
+  # Changes that overlap or touch go together.
+  defp group([]), do: []
+
+  defp group([first | rest]) do
+    {groups, cur, _} =
+      Enum.reduce(rest, {[], [first], elem(elem(first, 1), 1)}, fn {_, {s, e, _}} = c, {groups, cur, hi} ->
+        if s <= hi, do: {groups, [c | cur], max(hi, e)}, else: {[Enum.reverse(cur) | groups], [c], e}
+      end)
+
+    Enum.reverse([Enum.reverse(cur) | groups])
+  end
+
+  defp apply_changes(bt, lo, hi, cs) do
+    {out, pos} = Enum.reduce(cs, {[], lo}, fn {s, e, ins}, {out, pos} -> {[ins, slice(bt, pos, s) | out], e} end)
+    Enum.reverse([slice(bt, pos, hi) | out]) |> List.flatten()
+  end
+
+  defp slice(_bt, from, to) when to <= from, do: []
+  defp slice(bt, from, to), do: for(i <- from..(to - 1), do: elem(bt, i))
 end

@@ -122,7 +122,7 @@ defmodule Lepton.Commands.Dev do
 
   # -- GitHub CLI -----------------------------------------------------------------------------
 
-  defcmd "gh", "GitHub CLI (repos, issues, PRs, auth)", usage: "gh auth login|status|token|logout | repo view|list|clone|create | ssh-key list|add | config get|set git_protocol | issue list|view|create | pr list|view | browse | api PATH" do
+  defcmd "gh", "GitHub CLI (repos, issues, PRs, auth)", usage: "gh auth login|status|token|logout | repo view|list|clone|create | ssh-key list|add | config get|set git_protocol | issue list|view|create | pr list|view|create|merge|checkout | browse | api PATH" do
     Lepton.GH.run(args, ctx)
   end
 
@@ -228,8 +228,22 @@ defmodule Lepton.Commands.Dev do
     else
       IO.puts(ctx, "On branch #{Git.current_branch(repo) || "(detached HEAD)"}")
       {ahead, behind} = Git.ahead_behind(repo)
-      if ahead > 0, do: IO.puts(ctx, "Your branch is ahead of 'origin/#{Git.current_branch(repo)}' by #{ahead} commit#{if ahead > 1, do: "s"}.")
-      if behind > 0, do: IO.puts(ctx, "Your branch is behind 'origin/#{Git.current_branch(repo)}' by #{behind} commit#{if behind > 1, do: "s"}.")
+      upstream = "origin/#{Git.current_branch(repo)}"
+
+      cond do
+        ahead > 0 and behind > 0 ->
+          IO.puts(ctx, "Your branch and '#{upstream}' have diverged,\nand have #{ahead} and #{behind} different commits each, respectively.")
+          IO.puts(ctx, "  (to start again from '#{upstream}': git reset --soft HEAD~#{ahead}, git stash, git pull, git stash pop)")
+
+        ahead > 0 ->
+          IO.puts(ctx, "Your branch is ahead of '#{upstream}' by #{ahead} commit#{if ahead > 1, do: "s"}.")
+
+        behind > 0 ->
+          IO.puts(ctx, "Your branch is behind '#{upstream}' by #{behind} commit#{if behind > 1, do: "s"}.")
+
+        true ->
+          :ok
+      end
       if Git.head_sha(repo) == nil, do: IO.puts(ctx, "\nNo commits yet")
 
       section = fn title, hint, entries, code ->
@@ -277,6 +291,8 @@ defmodule Lepton.Commands.Dev do
 
     message =
       cond do
+        # (several -m: paragraphs, as git makes them)
+        (ms = messages(rest)) != [] -> Enum.join(ms, "\n\n")
         m = opts["m"] || opts["message"] -> m
         f = opts["F"] -> File.read!(Ctx.path(ctx, f))
         opts["amend"] -> Git.last_message(repo)
@@ -429,11 +445,20 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd("reset", rest, ctx) do
     repo = repo!(ctx)
     {opts, args} = getopt(rest, "q")
+    {args, paths} = Enum.split_while(args, &(&1 != "--"))
+    paths = Enum.drop(paths, 1)
+    mode? = opts["hard"] || opts["soft"] || opts["mixed"]
 
     cond do
-      args != [] && !(opts["hard"] || opts["soft"] || opts["mixed"]) && Git.rev_parse(repo, hd(args)) == nil ->
-        Git.unstage(repo, Enum.map(args, &Ctx.path(ctx, &1)))
+      # reset [REV] [--] PATH...: unstage
+      paths != [] or (args != [] && !mode? && Git.rev_parse(repo, hd(args)) == nil) ->
+        files = if paths != [], do: paths, else: args
+        Git.unstage(repo, Enum.map(files, &Ctx.path(ctx, &1)))
         0
+
+      length(args) > 1 ->
+        IO.err(ctx, "usage: git reset [--soft | --mixed | --hard] [COMMIT]")
+        129
 
       true ->
         mode = cond do
@@ -443,8 +468,23 @@ defmodule Lepton.Commands.Dev do
         end
 
         case Git.reset(repo, List.first(args) || "HEAD", mode) do
-          :ok -> if mode == :hard, do: IO.puts(ctx, "HEAD is now at #{Git.head_summary(repo)}"); 0
-          {:error, e} -> IO.err(ctx, "fatal: #{e}"); 128
+          :ok ->
+            cond do
+              opts["q"] -> :ok
+              mode == :hard -> IO.puts(ctx, "HEAD is now at #{head_line(repo)}")
+              mode == :mixed ->
+                case Git.status(repo).unstaged do
+                  [] -> :ok
+                  files -> IO.puts(ctx, "Unstaged changes after reset:\n" <> Enum.map_join(files, "\n", fn {p, st} -> "#{status_letter(st)}\t#{p}" end))
+                end
+              true -> :ok
+            end
+
+            0
+
+          {:error, e} ->
+            IO.err(ctx, "fatal: #{e}")
+            128
         end
     end
   end
@@ -452,14 +492,26 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd("stash", rest, ctx) do
     repo = repo!(ctx)
 
-    result = case rest do
-      ["pop" | _] -> Git.stash_pop(repo)
-      _ -> Git.stash(repo)
-    end
+    case rest do
+      ["list" | _] ->
+        for {{_sha, msg}, i} <- Enum.with_index(Git.stash_list(repo)), do: IO.puts(ctx, "stash@{#{i}}: #{msg}")
+        0
 
-    case result do
-      {:ok, msg} -> IO.puts(ctx, msg); 0
-      {:error, e} -> IO.puts(ctx, e); 1
+      [sub | args] when sub in ["pop", "apply", "drop", "show"] ->
+        with {:ok, n} <- Git.stash_index(repo, List.first(args)) do
+          stash_sub(sub, repo, n, ctx)
+        else
+          {:error, e} -> IO.err(ctx, "error: #{e}"); 1
+        end
+
+      args ->
+        {opts, _} = getopt(Enum.drop_while(args, &(&1 in ["push", "save"])), "m:")
+        message = opts["m"] || (match?(["save", _ | _], args) && Enum.join(tl(args), " ")) || nil
+
+        case Git.stash(repo, message) do
+          {:ok, msg} -> IO.puts(ctx, msg); 0
+          {:error, e} -> IO.puts(ctx, e); 1
+        end
     end
   end
 
@@ -674,6 +726,12 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd("--version", _, ctx), do: git_cmd("version", [], ctx)
   defp git_cmd("help", _, ctx), do: git_usage(ctx)
 
+  defp git_cmd(cmd, _rest, ctx) when cmd in ["rebase", "cherry-pick", "revert"] do
+    IO.err(ctx, "git: '#{cmd}' isn't available in Lepton's git (merges are fast-forward only).")
+    IO.err(ctx, "To put your commits on top of the remote's: git reset --soft HEAD~N (N: your commits), git stash, git pull, git stash pop, git commit.")
+    1
+  end
+
   defp git_cmd(cmd, _rest, ctx) do
     IO.err(ctx, "git: '#{cmd}' is not a git command. See 'git help'.")
     1
@@ -704,6 +762,71 @@ defmodule Lepton.Commands.Dev do
     case Git.restore(repo, Enum.map(paths, &Ctx.path(ctx, &1))) do
       :ok -> 0
       {:error, e} -> IO.err(ctx, "error: #{e}"); 1
+    end
+  end
+
+  defp messages(["-m", m | rest]), do: [m | messages(rest)]
+
+  # (bundled: -am MESSAGE)
+  defp messages(["-" <> flags, m | rest]) when byte_size(flags) > 1 and binary_part(flags, byte_size(flags) - 1, 1) == "m" do
+    if Regex.match?(~r/^[a-z]+$/, flags), do: [m | messages(rest)], else: messages([m | rest])
+  end
+
+  defp messages(["--message", m | rest]), do: [m | messages(rest)]
+  defp messages(["--message=" <> m | rest]), do: [m | messages(rest)]
+  defp messages(["-m" <> m | rest]) when m != "", do: [m | messages(rest)]
+  defp messages(["--" | _]), do: []
+  defp messages([_ | rest]), do: messages(rest)
+  defp messages([]), do: []
+
+  defp head_line(repo) do
+    sha = Git.head_sha(repo)
+    "#{String.slice(sha, 0, 7)} #{Git.read_commit(repo, sha).subject}"
+  end
+
+  defp status_letter(:deleted), do: "D"
+  defp status_letter(:added), do: "A"
+  defp status_letter(_), do: "M"
+
+  defp stash_sub("drop", repo, n, ctx) do
+    {:ok, msg} = Git.stash_drop(repo, n)
+    IO.puts(ctx, msg)
+    0
+  end
+
+  defp stash_sub("show", repo, n, ctx) do
+    {sha, _} = Enum.at(Git.stash_list(repo), n)
+    c = Git.read_commit(repo, sha)
+    base = Git.flatten_tree(repo, Git.read_commit(repo, hd(c.parents)).tree)
+    mine = Git.flatten_tree(repo, c.tree)
+
+    for p <- Enum.sort(Enum.uniq(Map.keys(base) ++ Map.keys(mine))), base[p] != mine[p] do
+      IO.puts(ctx, "#{cond do base[p] == nil -> "A"; mine[p] == nil -> "D"; true -> "M" end}\t#{p}")
+    end
+
+    0
+  end
+
+  defp stash_sub(sub, repo, n, ctx) do
+    case Git.stash_apply(repo, n) do
+      {:ok, []} ->
+        if sub == "pop" do
+          {:ok, msg} = Git.stash_drop(repo, n)
+          IO.puts(ctx, msg)
+        end
+
+        0
+
+      {:ok, conflicts} ->
+        for p <- conflicts, do: IO.puts(ctx, "CONFLICT (content): Merge conflict in #{p}")
+        IO.puts(ctx, "On #{Git.current_branch(repo)}: fix the conflicts (see the <<<<<<< markers), then git add them.")
+        if sub == "pop", do: IO.puts(ctx, "The stash entry is kept in case you need it again.")
+        1
+
+      {:error, e} ->
+        IO.err(ctx, e)
+        if sub == "pop", do: IO.err(ctx, "The stash entry is kept in case you need it again.")
+        1
     end
   end
 

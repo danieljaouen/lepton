@@ -26,7 +26,21 @@ the git repository you are in.
   `repo clone` clones.
 - `issue list`, `issue view N`, `issue create -t TITLE [-b BODY]`:
   issues.
-- `pr list`, `pr view N`: pull requests.
+- `pr list`, `pr view [N]`: pull requests (without N, the current
+  branch's).
+- `pr create [-t TITLE] [-b BODY] [-B BASE] [-H BRANCH] [-d | --draft]`:
+  open a pull request for the current branch into BASE (the
+  repository's default branch). The branch is pushed first if GitHub
+  doesn't have it as it is here. Without `-t`, the title and body come
+  from the branch's commit (or, with several, its name and a list of
+  them).
+- `pr merge [N] [--merge | --squash | --rebase] [-d | --delete-branch]`:
+  merge pull request N (the current branch's) on GitHub, with a merge
+  commit (the default), squashed or rebased. `-d` also deletes the
+  branch on GitHub and here, switches to the base branch and pulls it,
+  so it has the merge.
+- `pr checkout N`: check out pull request N's branch (fetched if need
+  be). Pull requests from forks aren't supported.
 - `browse`: print this repository's GitHub URL.
 - `api PATH [-X METHOD] [-f KEY=VALUE...]`: call the REST API and print
   the JSON (`{owner}/{repo}` in PATH means this repository).
@@ -41,6 +55,9 @@ the git repository you are in.
     gh ssh-key add
     gh repo clone you/app
     gh api /user
+    git checkout -b fix-typo && git commit -am "Fix a typo"
+    gh pr create
+    gh pr merge --squash -d
 
 ## SEE ALSO
 

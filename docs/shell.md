@@ -110,6 +110,10 @@ an error, and nothing runs.
 
 ## Globbing and braces
 
+A `~` at the start of a word is your home folder (`~/notes`), as it is
+after `=` or `:` in one (`PATH=$PATH:~/bin`); anywhere else it's just a
+`~`, so `git reset HEAD~1` means what it says.
+
 Unquoted `*`, `?` and `[...]` in a word match file names, and the word
 becomes the names it matches, sorted:
 

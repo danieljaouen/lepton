@@ -32,11 +32,16 @@ aliases), `user.name` and `user.email`, `[include]`, `core.excludesfile`,
   undoes every change from the current directory down. Untracked files
   are left alone.
 - `reset [--soft | --mixed | --hard] [COMMIT]`: move the branch to
-  COMMIT (HEAD by default); `--mixed` (the default) also resets the
-  index, `--hard` the working tree too. `reset PATH` unstages PATH.
-- `commit [-a] [-m MESSAGE | -F FILE] [--amend] [--allow-empty]`: record
+  COMMIT (HEAD by default; `HEAD~1` is one commit back, `HEAD~3` three,
+  `origin/main` the remote's). `--soft` keeps the index and working
+  tree, so the commits undone become staged changes; `--mixed` (the
+  default) resets the index, leaving the changes unstaged; `--hard`
+  resets the working tree too, discarding them. The old commit is kept
+  in ORIG_HEAD: `reset --hard ORIG_HEAD` undoes a reset. `reset PATH`
+  unstages PATH.
+- `commit [-a] [-m MESSAGE... | -F FILE] [--amend] [--allow-empty]`: record
   the staged changes. Without `-m` or `-F`, the editor opens for the
-  message.
+  message. Several `-m`s are paragraphs: a subject, then a body.
 - `log [-n N] [-p] [--oneline] [--graph] [--all] [--pretty=FORMAT]
   [REV]`: show the history; `--pretty=format:...` takes `%h`, `%H`,
   `%s`, `%an`, `%ar` and the like.
@@ -49,8 +54,17 @@ aliases), `user.name` and `user.email`, `[include]`, `core.excludesfile`,
   `switch -c NAME`) creates it first. `checkout PATH...` (or `checkout
   -- PATH...`) discards changes to PATHs, as `restore` does: `git
   checkout .` returns the current directory to its committed state.
-- `merge REV`: merge by fast-forward.
-- `stash`, `stash pop`: put changes aside and bring them back.
+- `merge REV`: fast-forward to REV (only: see BUGS).
+- `stash [push] [-m MESSAGE]`: put the changes to tracked files (staged
+  or not) aside, returning to HEAD. Stashes stack up: `stash list`
+  shows them, newest first, as `stash@{0}`, `stash@{1}`, ...; `stash
+  show [STASH]` lists a stash's files.
+- `stash pop [STASH]`: bring a stash's changes back (staged new files
+  staged again) and drop it; `stash apply` keeps it, `stash drop`
+  drops it. Changes made since (a pull, say) are merged with it line by
+  line; where both changed the same lines, the file gets `<<<<<<<`
+  conflict markers and the stash is kept. A file with local changes the
+  stash would touch is refused.
 - `tag [NAME [REV]]`: list tags or create a lightweight tag.
 - `fetch [REMOTE]`, `pull [REMOTE [BRANCH]]`: get new commits (pull
   fast-forwards the current branch).
@@ -71,8 +85,12 @@ Over SSH it uses your keys in `~/.ssh` (see `ssh`).
 
 ## BUGS
 
-Merges are fast-forward only (no three-way merge), and there is no
-rebase.
+`merge` and `pull` only fast-forward: branches that have diverged (each
+with commits the other lacks) can't be merged; there's no three-way
+merge. `rebase`, `cherry-pick` and `revert` aren't available. Instead,
+merge on GitHub (`gh pr create`, `gh pr merge`), or put your commits
+back on top by hand: `reset --soft HEAD~N`, `stash`, `pull`, `stash
+pop`, `commit`.
 
 ## EXAMPLES
 
