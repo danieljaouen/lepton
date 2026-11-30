@@ -122,6 +122,26 @@ defmodule Lepton.GitTest do
     assert {_, 128} = run.("git reset --hard HEAD~9")
   end
 
+  test "ahead and behind count right however long the history (not just the last 200 commits)" do
+    repo = Repo.init(tmp_dir("gitcount"))
+    tree = Lepton.Git.Object.write(repo, :tree, "")
+
+    commit = fn parents, t ->
+      who = "T <t@t> #{t} +0000"
+      Lepton.Git.Object.write(repo, :commit, "tree #{tree}\n" <> Enum.map_join(parents, &"parent #{&1}\n") <> "author #{who}\ncommitter #{who}\n\nc#{t}\n")
+    end
+
+    base = Enum.reduce(1..250, nil, fn t, prev -> commit.(if(prev, do: [prev], else: []), t) end)
+    mine = commit.([commit.([base], 1001)], 1002)
+    theirs = commit.([commit.([commit.([base], 1003)], 1004)], 1005)
+    assert Git.count_apart(repo, commit.([base], 2000), base) == {1, 0}
+    assert Git.count_apart(repo, mine, theirs) == {2, 3}
+    assert Git.count_apart(repo, base, theirs) == {0, 3}
+    # (a merge: both sides' commits, once each)
+    merged = commit.([mine, theirs], 3000)
+    assert Git.count_apart(repo, merged, theirs) == {3, 0}
+  end
+
   test "stash: a stack (stash@{N}, -m, list, show, drop), and pop keeps an entry that conflicts" do
     dir = tmp_dir("gitstash")
     run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end

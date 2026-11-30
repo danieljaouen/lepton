@@ -13,10 +13,12 @@ defmodule Lepton.Bridge do
   Each user has a socket of their own, `/run/lepton/bridge/UID/socket`,
   in a directory only that user (and root) can open: whoever reaches the
   socket is that user, as with `ssh`. A command gets no terminal; its
-  standard input is empty unless the client sends its own (`lepton -i`).
+  standard input is what the client sends (its own, unless that's a
+  terminal), and its environment the client's variables, but for those
+  that describe the native side (PATH, HOME, USER ...): Lepton's own.
 
   The protocol: Erlang terms (`term_to_binary`), each in a frame with a
-  4-byte length. The client sends `{:run, command_line, cwd, stdin?}`,
+  4-byte length. The client sends `{:run, command_line, cwd, stdin?, env}`,
   then `{:stdin, data}`... and `:eof` when it sends input; Lepton answers
   with `{:out, 1 | 2, data}`... and `{:exit, status}`.
   """
@@ -125,12 +127,12 @@ defmodule Lepton.Bridge do
   @doc false
   def serve(sock, name) do
     with {:ok, frame} <- :gen_tcp.recv(sock, 0, 10_000),
-         {:run, line, cwd, stdin?} when is_binary(line) and is_binary(cwd) <- decode(frame),
+         {line, cwd, stdin?, given} when is_binary(line) and is_binary(cwd) <- request(decode(frame)),
          %{} = user <- Users.get(name) do
       {:ok, stdin} = Pipe.open()
       outs = [out(sock, 1), out(sock, 2)]
       cwd = if File.dir?(cwd), do: cwd, else: user.home
-      ctx = Users.as(%Ctx{cwd: cwd, env: env(user)}, user)
+      ctx = Users.as(%Ctx{cwd: cwd, env: Map.merge(passed_env(given), env(user))}, user)
       parent = self()
 
       {_pid, beam, ref} =
@@ -172,6 +174,21 @@ defmodule Lepton.Bridge do
       {:DOWN, ^ref, :process, ^beam, {:shutdown, {:status, status}}} -> status
       {:DOWN, ^ref, :process, ^beam, _} -> 255
     end
+  end
+
+  # {:run, line, cwd, stdin?, env} (env: the client's variables); the
+  # older {:run, line, cwd, stdin?} has none.
+  defp request({:run, line, cwd, stdin?, env}) when is_map(env), do: {line, cwd, stdin?, env}
+  defp request({:run, line, cwd, stdin?}), do: {line, cwd, stdin?, %{}}
+  defp request(_), do: nil
+
+  # What describes the native side stays Lepton's: the user's own HOME,
+  # USER, SHELL, PATH ..., and no terminal (TERM). The rest (GH_TOKEN,
+  # NO_COLOR, EDITOR, the program's own settings) the command gets.
+  @native_only ~w(PATH HOME USER LOGNAME SHELL PWD OLDPWD SHLVL _ TERM HOSTNAME LEPTON_BRIDGE ROOTDIR BINDIR EMU PROGNAME ESCRIPT_NAME)
+
+  defp passed_env(env) do
+    for {k, v} <- env, is_binary(k) and is_binary(v), k not in @native_only, Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_]*$/, k), into: %{}, do: {k, v}
   end
 
   defp decode(frame) do

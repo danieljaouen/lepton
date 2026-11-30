@@ -6,14 +6,21 @@
 %%
 %%   lepton COMMAND [ARGS...]     run a command (its arguments quoted for lsh)
 %%   lepton -c 'LINE'             run a command line (pipes, ;, && ...)
-%%   lepton -i ...                send this program's standard input too
+%%   lepton -i ...                send standard input even from a terminal
+%%   lepton -n ...                don't send standard input
+%%
+%% The command gets this program's standard input (unless it's a
+%% terminal: then none, as with -n) and its environment variables, but
+%% for those that describe the native side (PATH, HOME, USER, PWD ...):
+%% Lepton keeps its own.
 %%
 %% At Lepton's own prompt, `lepton` is a command of Lepton's that does the same.
 
 main(Args) ->
     {Stdin, Rest} = case Args of
         ["-i" | R] -> {true, R};
-        R -> {false, R}
+        ["-n" | R] -> {false, R};
+        R -> {not terminal(), R}
     end,
     Line = case Rest of
         ["-c", L] -> L;
@@ -29,7 +36,7 @@ main(Args) ->
     case gen_tcp:connect({local, Path}, 0, [binary, {packet, 4}, {active, false}]) of
         {ok, S} ->
             {ok, Cwd} = file:get_cwd(),
-            ok = gen_tcp:send(S, term_to_binary({run, unicode:characters_to_binary(Line), unicode:characters_to_binary(Cwd), Stdin})),
+            ok = gen_tcp:send(S, term_to_binary({run, unicode:characters_to_binary(Line), unicode:characters_to_binary(Cwd), Stdin, env()})),
             Stdin andalso spawn_link(fun() -> send_stdin(S) end),
             loop(S);
         {error, Reason} ->
@@ -38,8 +45,27 @@ main(Args) ->
     end.
 
 usage() ->
-    io:format(standard_error, "usage: lepton [-i] COMMAND [ARGS...] | lepton [-i] -c 'LINE'~n", []),
+    io:format(standard_error, "usage: lepton [-i | -n] COMMAND [ARGS...] | lepton [-i | -n] -c 'LINE'~n", []),
     halt(2).
+
+%% Is standard input a terminal? (Then it's the user's typing: not sent.)
+terminal() ->
+    case file:read_link("/proc/self/fd/0") of
+        {ok, "/dev/pts/" ++ _} -> true;
+        {ok, "/dev/tty" ++ _} -> true;
+        {ok, "/dev/console"} -> true;
+        _ -> false
+    end.
+
+%% The environment, as #{Name => Value} binaries; Lepton drops (again)
+%% what describes the native side.
+env() ->
+    maps:from_list([{unicode:characters_to_binary(K), unicode:characters_to_binary(V)}
+                    || KV <- os:getenv(), [K, V] <- [string:split(KV, "=")], not lists:member(K, native_only())]).
+
+native_only() ->
+    ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "SHLVL", "_", "TERM", "HOSTNAME",
+     "LEPTON_BRIDGE", "ROOTDIR", "BINDIR", "EMU", "PROGNAME", "ESCRIPT_NAME"].
 
 loop(S) ->
     case gen_tcp:recv(S, 0) of

@@ -39,6 +39,23 @@ defmodule Lepton.BridgeTest do
     assert out == "two\nthree\n"
   end
 
+  test "standard input goes along on its own (not with -n), and the environment too, but what's native", %{path: path} do
+    escript = System.find_executable("escript") || "/usr/bin/escript"
+    client = if File.exists?(@client), do: @client, else: "/usr/bin/lepton"
+    run = fn cmd, env -> System.cmd("/bin/sh", ["-c", cmd], env: [{"LEPTON_BRIDGE", path} | env], stderr_to_stdout: true) end
+    assert {"two\nthree\n", 0} = run.("printf 'one\\ntwo\\nthree\\n' | #{escript} #{client} grep t", [])
+    assert {"      3\n", 0} = run.("printf 'a\\nb\\nc\\n' | #{escript} #{client} wc -l", [])
+    assert {"      0\n", 0} = run.("printf 'a\\nb\\n' | #{escript} #{client} -n wc -l", [])
+    # (from /dev/null: an empty input, at once)
+    assert {"      0\n", 0} = run.("#{escript} #{client} wc -l < /dev/null", [])
+
+    {out, 0} = run.("#{escript} #{client} -c 'echo $GH_TOKEN $MY_SETTING $HOME $PATH'", [{"GH_TOKEN", "t0k"}, {"MY_SETTING", "a b"}, {"PATH", "/native/bin:" <> System.get_env("PATH")}, {"HOME", "/native/home"}])
+    [token, a, b, home, lsh_path] = String.split(String.trim(out), " ")
+    assert {token, a, b} == {"t0k", "a", "b"}
+    assert home == Lepton.Users.get("root").home
+    assert lsh_path == "/usr/local/bin:/usr/bin:/bin"
+  end
+
   test "without Lepton, it says so" do
     {out, 1} = lepton("/nonexistent/socket", ["echo", "x"])
     assert out =~ "can't reach Lepton"

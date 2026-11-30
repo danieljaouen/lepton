@@ -622,18 +622,69 @@ defmodule Lepton.Git do
     with b when is_binary(b) <- current_branch(repo),
          local when is_binary(local) <- head_sha(repo),
          remote when is_binary(remote) <- resolve_ref(repo, "refs/remotes/origin/" <> b) do
-      if local == remote do
-        {0, 0}
-      else
-        l = log(repo, 200, local) |> MapSet.new(& &1.sha)
-        r = log(repo, 200, remote) |> MapSet.new(& &1.sha)
-        {MapSet.size(MapSet.difference(l, r)), MapSet.size(MapSet.difference(r, l))}
-      end
+      if local == remote, do: {0, 0}, else: count_apart(repo, local, remote)
     else
       _ -> {0, 0}
     end
   rescue
     _ -> {0, 0}
+  end
+
+  @doc """
+  How many commits `a` has that `b` doesn't, and `b` that `a` doesn't:
+  `{ahead, behind}`. As git does it: the commits are walked newest
+  first from both, each marked with which side reaches it (1 a, 2 b, 3
+  both), until all that's left is reached by both, however long the
+  history.
+  """
+  def count_apart(repo, a, b) do
+    marks = %{a => 1, b => 2}
+    queue = Enum.reduce(Enum.uniq([a, b]), :gb_sets.empty(), &:gb_sets.add({-commit_time(repo, &1), &1}, &2))
+    walk_apart(repo, queue, marks, {0, 0})
+  end
+
+  defp walk_apart(repo, queue, marks, {ahead, behind} = acc) do
+    cond do
+      :gb_sets.is_empty(queue) ->
+        acc
+
+      # (only shared history left: nothing more to count)
+      Enum.all?(:gb_sets.to_list(queue), fn {_, sha} -> marks[sha] == 3 end) ->
+        acc
+
+      true ->
+        {{_, sha}, queue} = :gb_sets.take_smallest(queue)
+        mark = marks[sha]
+        acc = case mark do
+          1 -> {ahead + 1, behind}
+          2 -> {ahead, behind + 1}
+          _ -> acc
+        end
+
+        {queue, marks} =
+          Enum.reduce(read_commit(repo, sha).parents, {queue, marks}, fn p, {q, m} ->
+            old = Map.get(m, p, 0)
+            new = Bitwise.bor(old, mark)
+
+            cond do
+              new == old -> {q, m}
+              old == 0 -> {:gb_sets.add({-commit_time(repo, p), p}, q), Map.put(m, p, new)}
+              true -> {q, Map.put(m, p, new)}
+            end
+          end)
+
+        walk_apart(repo, queue, marks, acc)
+    end
+  end
+
+  defp commit_time(repo, sha) do
+    c = read_commit(repo, sha)
+
+    # (the committer's time, as git orders by; else the author's)
+    case c[:committer] && Regex.run(~r/ (\d+) [-+]\d{4}$/, c.committer) do
+      [_, t] -> String.to_integer(t)
+      _ -> c[:time] || 0
+    end
   end
 
   # -- diffs ----------------------------------------------------------------------------------

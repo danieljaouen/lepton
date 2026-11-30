@@ -446,80 +446,74 @@ defmodule Lepton.Commands.Text do
     end)
   end
 
-  # -- sed (s///, p, d, line addresses) -----------------------------------------------------
+  # -- sed (Lepton.Sed: s///, p, d, q; addresses and ranges) ------------------------------------
 
-  defcmd "sed", "stream editor (s, d, p commands)", usage: "sed [-n] [-i] [-e] SCRIPT [FILE...]" do
-    {opts, operands} = getopt(args, "nie:E")
+  defcmd "sed", "stream editor (s, d, p, q; addresses and ranges)",
+    usage: "sed [-n] [-i] [-E] [-e SCRIPT]... [-f FILE] [SCRIPT] [FILE...]" do
+    with {:ok, opts, scripts, files} <- sed_options(args, %{}, [], ctx),
+         {scripts, files} = if(scripts == [] and files != [], do: {[hd(files)], tl(files)}, else: {scripts, files}),
+         :ok <- if(scripts == [], do: {:error, "usage: sed [-n] [-i] [-E] [-e SCRIPT]... [SCRIPT] [FILE...]"}, else: :ok),
+         {:ok, cmds} <- Lepton.Sed.parse(Enum.join(scripts, "\n"), opts["E"] == true) do
+      if opts["i"] do
+        Enum.reduce(files, 0, fn f, status ->
+          path = Ctx.path(ctx, f)
 
-    {script, files} =
-      case {opts["e"], operands} do
-        {nil, [s | f]} -> {s, f}
-        {s, f} -> {s, f}
-      end
+          case File.read(path) do
+            {:ok, text} ->
+              lines = String.split(text, "\n") |> then(&if(List.last(&1) == "", do: Enum.drop(&1, -1), else: &1))
+              out = run_sed(lines, cmds, opts) |> Enum.map_join(&(&1 <> "\n"))
+              File.write!(path, out)
+              status
 
-    cmds = script |> String.split(~r/;|\n/, trim: true) |> Enum.map(&parse_sed/1)
-
-    if opts["i"] do
-      Enum.each(files, fn f ->
-        path = Ctx.path(ctx, f)
-        text = File.read!(path)
-        lines = String.split(text, "\n") |> then(&if(List.last(&1) == "", do: Enum.drop(&1, -1), else: &1))
-        out = run_sed(lines, cmds, opts) |> Enum.map_join(&(&1 <> "\n"))
-        File.write!(path, out)
-      end)
-
-      0
-    else
-      each_input(ctx, "sed", files, fn _f, lines ->
-        lines |> Enum.map(&chomp/1) |> run_sed(cmds, opts) |> Enum.each(&IO.puts(ctx, &1))
-      end)
-    end
-  end
-
-  defp parse_sed(cmd) do
-    # ADDR, ADDR1,ADDR2 (a range; ADDR2 may be +N: N more lines), each a
-    # line number, $ or /REGEX/; a ! after them: the lines that don't match.
-    a = ~S"\d+|\$|/(?:[^/\\]|\\.)*/"
-    [_, a1, a2, bang, rest] = Regex.run(~r/^(#{a})?(?:\s*,\s*(#{a}|\+\d+))?\s*(!?)\s*(.*)$/s, String.trim(cmd))
-
-    addr =
-      cond do
-        a1 == "" -> nil
-        a2 == "" -> {:one, sed_address(a1)}
-        true -> {:range, sed_address(a1), sed_address(a2)}
-      end
-
-    addr = if bang == "!", do: {:not, addr}, else: addr
-
-    {addr, cmd} = parse_sed_cmd(rest, addr)
-    {addr, cmd}
-  end
-
-  defp sed_address("$"), do: :last
-  defp sed_address("+" <> n), do: {:plus, String.to_integer(n)}
-  defp sed_address("/" <> re), do: {:re, Regex.compile!(String.slice(re, 0..-2//1) |> String.replace("\\/", "/"), "u")}
-  defp sed_address(n), do: {:line, String.to_integer(n)}
-
-  defp parse_sed_cmd(rest, addr) do
-    case rest do
-      "s" <> <<sep::utf8, body::binary>> ->
-        [pat, rep, flags] =
-          case String.split(body, <<sep::utf8>>) do
-            [p, r, f | _] -> [p, r, f]
-            [p, r] -> [p, r, ""]
+            {:error, r} ->
+              IO.err(ctx, "sed: #{f}: #{:file.format_error(r)}")
+              2
           end
-
-        re = Regex.compile!(pat, if(String.contains?(flags, "I"), do: "iu", else: "u"))
-        # sed's \1 already matches Elixir's replacement syntax; & is the whole match.
-        rep = String.replace(rep, "&", "\\0")
-        {addr, {:s, re, rep, String.contains?(flags, "g"), String.contains?(flags, "p")}}
-
-      "d" -> {addr, :d}
-      "p" -> {addr, :p}
-      "q" -> {addr, :q}
-      other -> {addr, {:unknown, other}}
+        end)
+      else
+        each_input(ctx, "sed", files, fn _f, lines ->
+          lines |> Enum.map(&chomp/1) |> run_sed(cmds, opts) |> Enum.each(&IO.puts(ctx, &1))
+        end)
+      end
+    else
+      {:error, "usage: " <> _ = msg} -> IO.err(ctx, msg); 1
+      {:error, msg} -> IO.err(ctx, "sed: -e expression: #{msg}"); 1
     end
   end
+
+  # -n -i -E/-r, -e SCRIPT (any number), -f FILE; bundled (-ne SCRIPT).
+  defp sed_options(["--" | rest], opts, scripts, _), do: {:ok, opts, scripts, rest}
+  defp sed_options(["-e", s | rest], opts, scripts, ctx), do: sed_options(rest, opts, scripts ++ [s], ctx)
+  defp sed_options(["--expression=" <> s | rest], opts, scripts, ctx), do: sed_options(rest, opts, scripts ++ [s], ctx)
+
+  defp sed_options(["-f", f | rest], opts, scripts, ctx) do
+    case File.read(Ctx.path(ctx, f)) do
+      {:ok, text} -> sed_options(rest, opts, scripts ++ [text], ctx)
+      {:error, r} -> {:error, "usage: sed: couldn't read #{f}: #{:file.format_error(r)}"}
+    end
+  end
+
+  defp sed_options([long | rest], opts, scripts, ctx) when long in ["--quiet", "--silent"], do: sed_options(rest, Map.put(opts, "n", true), scripts, ctx)
+  defp sed_options(["--in-place" | rest], opts, scripts, ctx), do: sed_options(rest, Map.put(opts, "i", true), scripts, ctx)
+  defp sed_options(["--regexp-extended" | rest], opts, scripts, ctx), do: sed_options(rest, Map.put(opts, "E", true), scripts, ctx)
+
+  defp sed_options(["-" <> flags | rest] = all, opts, scripts, ctx) when flags != "" do
+    case flags do
+      <<c, more::binary>> when c in [?n, ?i, ?E, ?r, ?s, ?u] ->
+        key = %{?n => "n", ?i => "i", ?E => "E", ?r => "E", ?s => "s", ?u => "u"}[c]
+        # (-i.bak: a backup suffix, not kept)
+        next = if more == "" or c == ?i, do: rest, else: ["-" <> more | rest]
+        sed_options(next, Map.put(opts, key, true), scripts, ctx)
+
+      <<c, value::binary>> when c in [?e, ?f] and value != "" ->
+        sed_options(["-" <> <<c>>, value | rest], opts, scripts, ctx)
+
+      _ ->
+        {:ok, opts, scripts, all}
+    end
+  end
+
+  defp sed_options(rest, opts, scripts, _), do: {:ok, opts, scripts, rest}
 
   defp run_sed(lines, cmds, opts) do
     total = length(lines)
@@ -537,11 +531,12 @@ defmodule Lepton.Commands.Text do
 
           if hit do
             case cmd do
-              {:s, re, rep, global, p} ->
-                new = Regex.replace(re, line, rep, global: global)
-                out = if p and new != line, do: [new | out], else: out
+              {:s, re, parts, which, p} ->
+                {new, replaced} = Lepton.Sed.substitute(line, re, parts, which)
+                out = if p and replaced, do: [new | out], else: out
                 {:cont, {new, out, :print, ranges}}
 
+              {:y, map} -> {:cont, {Lepton.Sed.translate(line, map), out, :print, ranges}}
               :d -> {:halt, {line, out, :delete, ranges}}
               :p -> {:cont, {line, [line | out], :print, ranges}}
               :q -> {:halt, {line, out, :quit, ranges}}

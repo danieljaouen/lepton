@@ -2,12 +2,13 @@
 
 Read each FILE (or standard input), apply the commands in SCRIPT to each
 line in turn, and print the result. Commands are separated by `;` or
-newlines. Each command may be preceded by an address, and then applies
-only to the matching lines:
+newlines (a `;` inside an `s` command or a regex is part of it), and
+several `-e` scripts are run as one. Each command may be preceded by an
+address, and then applies only to the matching lines:
 
 - `N`: line number N.
 - `$`: the last line.
-- `/REGEX/`: lines matching REGEX.
+- `/REGEX/`: lines matching REGEX (`\cREGEXc`: with another delimiter c).
 - `ADDR1,ADDR2`: a range: from a line ADDR1 selects through the next
   line ADDR2 selects, inclusive (`1,6`, `/start/,/end/`, `5,$`).
   ADDR2's regex is looked for from the line after the start; a line
@@ -21,22 +22,32 @@ only to the matching lines:
 The commands are:
 
 - `s/REGEX/REPLACEMENT/FLAGS`: replace the first match of REGEX. In
-  REPLACEMENT, `&` is the whole match and `\1` ... `\9` are groups. Any
-  character may stand in for `/`. FLAGS: `g` replace every match, `p`
-  print the line if a replacement was made, `I` ignore case.
+  REPLACEMENT, `&` is the whole match, `\1` ... `\9` are groups, `\n` a
+  newline, `\t` a tab, and `\&` and `\\` a `&` and a backslash. Any
+  character may stand in for `/` (`s|/usr|/opt|`); `\/` is a `/`.
+  FLAGS: `g` replace every match, N (a number) only the Nth, `p` print
+  the line if a replacement was made, `I` ignore case.
+- `y/ABC/XYZ/`: change each character of ABC to the one at its place in
+  XYZ.
 - `d`: delete the line (do not print it).
 - `p`: print the line (again).
 - `q`: print the line and stop.
 
-Regular expressions use the extended syntax: `(...)`, `|`, `+` and `?`
-are operators, and `\d`, `\w`, `\s` and `\b` work.
+Regular expressions are POSIX basic ones, as GNU sed's are: `\(...\)`,
+`\{N,M\}`, `\|`, `\+` and `\?` are the operators, and `(`, `{`, `|`,
+`+` and `?` match themselves. With `-E` (or `-r`) they're extended:
+`(...)`, `{N,M}`, `|`, `+` and `?` are operators, as in `grep -E`. Either
+way `[[:digit:]]`-style classes, `\<` and `\>` (word boundaries), and
+`\d`, `\w`, `\s` and `\b` work.
 
 ## OPTIONS
 
 - `-n`: print only what `p` and the `p` flag print.
-- `-e SCRIPT`: give the script as an option.
+- `-e SCRIPT`: a script (any number of them, run in order); then no
+  SCRIPT operand.
+- `-f FILE`: a script from FILE.
 - `-i`: edit the FILEs in place instead of printing.
-- `-E`: accepted for compatibility (expressions are always extended).
+- `-E`, `-r`: extended regular expressions.
 
 ## EXAMPLES
 
@@ -47,6 +58,8 @@ are operators, and `\d`, `\w`, `\s` and `\b` work.
     sed -n '10,20p' log.txt
     sed '/^BEGIN/,/^END/d' notes.txt
     sed -n '/error/,+3p' build.log
+    sed -E 's/([0-9]+)-([0-9]+)/\2-\1/' dates.txt
+    sed -e 's/a/b/' -e '/^$/d' list.txt
 
 ## SEE ALSO
 

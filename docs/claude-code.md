@@ -98,8 +98,12 @@ lepton -c 'vm log test | tail -5'
 
 `lepton` sends the command line to Lepton, which runs it as you, and
 prints what it prints. Commands that need a terminal (`le`,
-`vm console`) don't work this way. Claude Code finds `lepton` on its path
-and can use it like any other command.
+`vm console`) don't work this way. The command gets `lepton`'s standard
+input (unless that's a terminal), so it works in pipelines
+(`git log | lepton grep fix`), and its environment variables
+(`GH_TOKEN=... lepton git push`), but for `PATH`, `HOME`, `USER` and
+the others that describe the native side. Claude Code finds `lepton`
+on its path and can use it like any other command.
 
 It runs as you, with your files and your permissions. It can change the
 files you can change, so review what it proposes, as anywhere.

@@ -373,8 +373,13 @@ defmodule Lepton.Commands.System do
   end
 
   defcmd "lepton", "run a Lepton command line; from native programs (Claude Code's bash), /usr/bin/lepton does the same through Lepton's bridge",
-    usage: "lepton [-i] COMMAND [ARGS...] | lepton [-i] -c LINE" do
-    args = if args != [] and hd(args) == "-i", do: tl(args), else: args
+    usage: "lepton [-i | -n] COMMAND [ARGS...] | lepton [-i | -n] -c LINE" do
+    {stdin, args} =
+      case args do
+        ["-i" | rest] -> {ctx.stdin, rest}
+        ["-n" | rest] -> {nil, rest}
+        _ -> {ctx.stdin, args}
+      end
 
     line =
       case args do
@@ -384,8 +389,8 @@ defmodule Lepton.Commands.System do
       end
 
     if line,
-      do: Lepton.Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: ctx.stdin, stdout: ctx.stdout, stderr: ctx.stderr, tty: ctx.tty, user: ctx.user),
-      else: (Lepton.IO.err(ctx, "usage: lepton [-i] COMMAND [ARGS...] | lepton [-i] -c LINE"); 2)
+      do: Lepton.Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: stdin, stdout: ctx.stdout, stderr: ctx.stderr, tty: ctx.tty, user: ctx.user),
+      else: (Lepton.IO.err(ctx, "usage: lepton [-i | -n] COMMAND [ARGS...] | lepton [-i | -n] -c LINE"); 2)
   end
 
   defcmd "sleep", "delay for a specified amount of time", usage: "sleep SECONDS" do

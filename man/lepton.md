@@ -10,20 +10,30 @@ line to Lepton over a socket only you can open
 `lepton` prints its output and exits with its status.
 
 The command gets no terminal, so programs that need one (`le`,
-`vm console`) don't work this way. Its standard input is empty unless
-`-i` is given.
+`vm console`) don't work this way.
+
+The command reads `lepton`'s standard input, so `lepton` works in a
+pipeline (`git log | lepton grep fix`), unless that input is a terminal:
+then it gets none, so `lepton` doesn't take your typing (`-i` sends it
+anyway). It gets `lepton`'s environment variables too (`GH_TOKEN=...
+lepton git push`), except those that describe the native side: `PATH`,
+`HOME`, `USER`, `LOGNAME`, `SHELL`, `PWD`, `TERM` and the like stay
+Lepton's own.
 
 ## OPTIONS
 
 - `-c LINE`: run LINE as a command line (pipes, `;`, `&&`).
-- `-i`: pass this program's standard input to the command.
+- `-i`: send standard input even when it's a terminal.
+- `-n`: don't send standard input (the command reads none).
 
 ## EXAMPLES
 
     lepton svc status
     lepton vm start test
     lepton -c 'vm log test | tail -5'
-    echo hello | lepton -i tr a-z A-Z
+    echo hello | lepton tr a-z A-Z
+    git log --oneline | lepton grep -i fix
+    GH_TOKEN=$(cat ~/token) lepton git push
 
 ## FILES
 

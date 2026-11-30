@@ -109,6 +109,35 @@ defmodule Lepton.CoreutilsTest do
     assert {"apple\napple\n", 0} = sh("awk '/app/' fruits.txt", cwd: dir)
   end
 
+  test "sed scripts as GNU sed reads them: ; inside s///, several -e, BRE by default, -E, \\n, \\&, s///N, y", %{dir: dir} do
+    sed = fn script, input -> sh("printf '#{input}' | sed #{script}", cwd: dir) end
+    assert {"X\n", 0} = sed.(~S"'s/a;b/X/'", "a;b\\n")
+    assert {"c\n", 0} = sed.(~S"'/a;b/d'", "a;b\\nc\\n")
+    assert {"12\n", 0} = sed.(~S"-e 's/a/1/' -e 's/b/2/'", "ab\\n")
+    assert {"A\n", 0} = sed.(~S"-ne 's/a/A/p'", "a\\nb\\n")
+    assert {"2\n", 0} = sed.(~S"-e 1d -e '$d'", "1\\n2\\n3\\n")
+    # (basic regexes: | + ? ( ) { } are themselves, \| \+ \? \( \) \{ \} the operators)
+    assert {"X\n", 0} = sed.(~S"'s/a|b/X/'", "a|b\\n")
+    assert {"XX\n", 0} = sed.(~S"'s/a\|b/X/g'", "ab\\n")
+    assert {"Xaa\n", 0} = sed.(~S"'s/a+/X/'", "a+aa\\n")
+    assert {"Xa\n", 0} = sed.(~S"'s/a\{2\}/X/'", "aaa\\n")
+    assert {"ba\n", 0} = sed.(~S"'s/\(a\)\(b\)/\2\1/'", "ab\\n")
+    assert {"[(a)]\n", 0} = sed.(~S"'s/(a)/[&]/'", "(a)\\n")
+    assert {"aNbN\n", 0} = sed.(~S"'s/[[:digit:]]\+/N/g'", "a1b22\\n")
+    # (-E, -r: extended)
+    assert {"XX\n", 0} = sed.(~S"-E 's/a|b/X/g'", "ab\\n")
+    assert {"ba\n", 0} = sed.(~S"-r 's/(a)(b)/\2\1/'", "ab\\n")
+    # (replacements: \n \t, \& and an escaped delimiter; the Nth match)
+    assert {"1\n2\n", 0} = sed.(~S"'s/x/1\n2/'", "x\\n")
+    assert {"&lit\n", 0} = sed.(~S"'s/x/\&lit/'", "x\\n")
+    assert {"a|b|c\n", 0} = sed.(~S"'s/\//|/g'", "a/b/c\\n")
+    assert {"/opt/bin\n", 0} = sed.(~S"'s|/usr|/opt|'", "/usr/bin\\n")
+    assert {"fo0 boo\n", 0} = sed.(~S"'s/o/0/2'", "foo boo\\n")
+    assert {"THE other THE\n", 0} = sed.(~S"'s/\<the\>/THE/g'", "the other the\\n")
+    assert {"xxyyzz\n", 0} = sed.(~S"y/abc/xyz/", "aabbcc\\n")
+    assert {_, 1} = sed.(~S"'k' 2>&1", "a\\n")
+  end
+
   test "sed addresses: ranges (N,M  /a/,/b/  N,$  /a/,+N  0,/a/) and !", %{dir: dir} do
     File.write!(Path.join(dir, "six"), "a\nb\nc\nd\ne\nf\n")
     sed = fn script -> sh("sed #{script} six", cwd: dir) end
