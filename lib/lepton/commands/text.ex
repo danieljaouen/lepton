@@ -39,11 +39,11 @@ defmodule Lepton.Commands.Text do
 
   # -- grep ------------------------------------------------------------------------------
 
-  defcmd "grep", "print lines that match patterns", usage: "grep [-ivnclrHhoqEFw] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
+  defcmd "grep", "print lines that match patterns", usage: "grep [-ivnclrHhoqEFwa] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
     grep_cmd(args, ctx, "grep", &each_input/4)
   end
 
-  defcmd "zgrep", "grep in gzip files (and plain ones): print lines that match patterns", usage: "zgrep [-ivnclrHhoqEFw] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
+  defcmd "zgrep", "grep in gzip files (and plain ones): print lines that match patterns", usage: "zgrep [-ivnclrHhoqEFwa] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
     grep_cmd(args, ctx, "zgrep", &each_input_gz/4)
   end
 
@@ -87,7 +87,7 @@ defmodule Lepton.Commands.Text do
   defp grep_cmd(args, ctx, me, each_input) do
     # (-NUM: -C NUM, as GNU grep has it)
     args = Enum.map(args, fn a -> if Regex.match?(~r/^-\d+$/, a), do: "-C" <> String.slice(a, 1..-1//1), else: a end)
-    {opts, operands} = getopt(args, "ivnclrRHhoqEFwse:A:B:C:")
+    {opts, operands} = getopt(args, "ivnclrRHhoqEFwsae:A:B:C:")
     context = Lepton.Args.int(opts, "C", Lepton.Args.int(opts, "context", 0))
     after_n = Lepton.Args.int(opts, "A", Lepton.Args.int(opts, "after-context", context))
     before_n = Lepton.Args.int(opts, "B", Lepton.Args.int(opts, "before-context", context))
@@ -128,7 +128,7 @@ defmodule Lepton.Commands.Text do
             |> Stream.with_index(1)
             |> Enum.reduce_while({0, [], 0, nil}, fn {line, n}, {count, before, after_left, file_last} ->
               text = chomp(line)
-              hit = Regex.match?(re, text) != (opts["v"] == true)
+              hit = Regex.match?(pick(re, text), text) != (opts["v"] == true)
 
               cond do
                 not hit and contextual and after_left > 0 ->
@@ -142,6 +142,11 @@ defmodule Lepton.Commands.Text do
                 opts["q"] -> {:halt, {count + 1, [], 0, n}}
                 opts["l"] -> {:halt, {count + 1, [], 0, n}}
                 opts["c"] -> {:cont, {count + 1, [], 0, n}}
+                # (a match in a binary file: said, not printed, unless -a)
+                !opts["a"] and String.contains?(text, <<0>>) ->
+                  IO.puts(ctx, "Binary file #{f} matches")
+                  {:halt, {count + 1, [], 0, n}}
+
                 true ->
                   before = Enum.reverse(before)
 
@@ -155,9 +160,9 @@ defmodule Lepton.Commands.Text do
                   for {b, t} <- before, do: IO.puts(ctx, prefix.(b, "-") <> t)
 
                   if opts["o"] do
-                    for [m | _] <- Regex.scan(re, text), do: IO.puts(ctx, prefix.(n, ":") <> m)
+                    for [m | _] <- Regex.scan(pick(re, text), text), do: IO.puts(ctx, prefix.(n, ":") <> m)
                   else
-                    IO.puts(ctx, prefix.(n, ":") <> highlight(ctx, re, text, opts["v"]))
+                    IO.puts(ctx, prefix.(n, ":") <> highlight(ctx, pick(re, text), text, opts["v"]))
                   end
 
                   {:cont, {count + 1, [], after_n, n}}
@@ -178,22 +183,29 @@ defmodule Lepton.Commands.Text do
     end
   end
 
+  # The pattern as a regex, twice: for text (Unicode) and for lines that
+  # aren't valid UTF-8 (a binary file's), byte by byte; `pick/2` chooses.
+  # A basic regex (no -E) reads as GNU grep's: \( \| \+ \? \{ the
+  # operators, and ^ and $ anchors only at its ends (Lepton.Sed's).
   defp grep_regex(pattern, opts) do
-    source = if opts["F"], do: Regex.escape(pattern), else: basic_to_extended(pattern, opts["E"])
+    source =
+      cond do
+        opts["F"] -> Regex.escape(pattern)
+        opts["E"] -> Lepton.Sed.from_ere(pattern)
+        true -> Lepton.Sed.from_bre(pattern)
+      end
+
     source = if opts["w"], do: "\\b(?:" <> source <> ")\\b", else: source
-    Regex.compile!(source, if(opts["i"], do: "iu", else: "u"))
+    flags = if opts["i"], do: "i", else: ""
+
+    case {Regex.compile(source, flags <> "u"), Regex.compile(source, flags)} do
+      {{:ok, text}, {:ok, bytes}} -> {text, bytes}
+      {{:error, {why, _}}, _} -> raise ArgumentError, "invalid regular expression '#{pattern}': #{why}"
+      {_, {:error, {why, _}}} -> raise ArgumentError, "invalid regular expression '#{pattern}': #{why}"
+    end
   end
 
-  # BRE: \| \( \) \+ \? are operators, bare ( ) | + ? are literals.
-  defp basic_to_extended(p, true), do: p
-
-  defp basic_to_extended(p, _) do
-    p
-    |> String.replace(~r/\\([|()+?{}])|([|()+?{}])/, fn
-      "\\" <> op -> op
-      lit -> "\\" <> lit
-    end)
-  end
+  defp pick({text, bytes}, line), do: if(String.valid?(line), do: text, else: bytes)
 
   defp highlight(ctx, re, text, invert) do
     if Lepton.Style.color?(ctx) && !invert && Lepton.TTY.tty?(ctx.stdout) do
@@ -634,7 +646,7 @@ defmodule Lepton.Commands.Text do
 
   defp sed_at?(:last, _, n, total), do: n == total
   defp sed_at?({:line, l}, _, n, _), do: l == n
-  defp sed_at?({:re, re}, line, _, _), do: Regex.match?(re, line)
+  defp sed_at?({:re, re}, line, _, _), do: Regex.match?(Lepton.Sed.for_line(re, line), line)
 
   # -- awk (Lepton.Awk) ---------------------------------------------------------------------------
 

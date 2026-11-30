@@ -310,8 +310,32 @@ defmodule Lepton.Sed do
   defp rep(<<"&", r::binary>>, acc), do: rep(r, [{:group, 0} | acc])
   defp rep(<<c::utf8, r::binary>>, acc), do: rep(r, [<<c::utf8>> | acc])
 
+  @doc """
+  The regex to use on `line`: `re` itself, or for a line that isn't
+  valid UTF-8 (from a binary file), the same regex matching bytes (a
+  Unicode one raises on such a line).
+  """
+  def for_line(re, line) do
+    if String.valid?(line) do
+      re
+    else
+      key = {__MODULE__, :bytes, re.source, re.opts}
+
+      case Process.get(key) do
+        nil ->
+          bytes = Regex.compile!(re.source, List.delete(re.opts, :unicode) |> List.delete(:ucp))
+          Process.put(key, bytes)
+          bytes
+
+        bytes ->
+          bytes
+      end
+    end
+  end
+
   @doc "Substitute in `line`: every match (`:all`) or the Nth. `{new_line, replaced?}`."
   def substitute(line, re, parts, which) do
+    re = for_line(re, line)
     matches = Regex.scan(re, line, return: :index)
 
     chosen =

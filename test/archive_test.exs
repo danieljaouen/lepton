@@ -260,7 +260,8 @@ defmodule Lepton.ArchiveTest do
     assert {"a 404\nb 404\n", 0} = sh("zgrep -i -E '4[0-9]4' two.gz", cwd: dir)
     assert {"gone 404\n", 0} = sh("cat old.log.gz | zgrep gone", cwd: dir)
     assert {"", 1} = sh("zgrep nothing old.log.gz", cwd: dir)
-    File.write!(Path.join(dir, "cut.gz"), binary_part(:zlib.gzip(:crypto.strong_rand_bytes(20000)), 0, 5000))
+    # (cut short: an error, once zgrep reaches the cut; the text, hex, has no x to stop it sooner)
+    File.write!(Path.join(dir, "cut.gz"), binary_part(:zlib.gzip(Base.encode16(:crypto.strong_rand_bytes(20000))), 0, 5000))
     assert {_, 2} = sh("zgrep x cut.gz", cwd: dir)
     # zcat -f: plain files as they are
     assert {"ok 200\nmissing 404\nok 200\nerror 500\ngone 404\nfine 200\n", 0} = sh("zcat -f app.log old.log.gz", cwd: dir)

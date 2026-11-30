@@ -480,6 +480,20 @@ defmodule Lepton.Commands.System do
     end
   end
 
+  defcmd "dd", "copy a file, a device or standard input block by block",
+    usage: "dd [if=FILE] [of=FILE] [bs=SIZE] [count=N] [skip=N] [seek=N] [conv=LIST] [status=progress|noxfer|none]" do
+    Lepton.DD.main(args, ctx)
+  end
+
+  defcmd "od", "dump bytes as numbers or characters (octal, hex, decimal, C escapes)",
+    usage: "od [-A o|d|x|n] [-t TYPE]... [-bcdosx] [-j SKIP] [-N COUNT] [-w WIDTH] [-v] [FILE...]" do
+    Lepton.OD.main(args, ctx)
+  end
+
+  defcmd "burn", "write an ISO to a USB drive or SD card (the Desktop's Burn ISO)", usage: "burn [IMAGE]" do
+    Lepton.Burn.CLI.main(args, ctx)
+  end
+
   defcmd "lsblk", "disks, USB drives and SD cards: partitions, filesystems and where they're mounted", usage: "lsblk" do
     mounts = Map.new(Sys.mounts(), &{String.replace_prefix(&1.device, "/dev/", ""), &1.dir})
     IO.puts(ctx, "NAME          SIZE  BUS  FSTYPE   LABEL             MOUNTPOINT")

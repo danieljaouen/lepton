@@ -46,6 +46,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Torrents", :torrent, [command: "torrent", title: "Torrents"]},
     {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
+    {"Burn ISO", :burn, [command: "burn", title: "Burn ISO"]},
     {"Printers", :printer, [command: "printers; read -p 'Press Enter to close. ' x", title: "Printers"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]},
     {"Help", :help, [command: "help | less", title: "Help"]},
@@ -64,6 +65,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Torrents", :torrent, [command: "torrent", title: "Torrents"]},
     {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
+    {"Burn ISO", :burn, [command: "burn", title: "Burn ISO"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]}
   ]
 
@@ -1106,6 +1108,31 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.fill(x + 3 * s, y + 7 * s, 10 * s, 5 * s, Render.rgb("#7d4698"))
     |> Canvas.fill(x + 6 * s, y + 6 * s, 4 * s, 7 * s, Render.rgb("#a374bd"))
     |> Canvas.fill(x + 7 * s, y + 7 * s, 2 * s, 5 * s, Render.rgb("#d4b8e3"))
+  end
+
+  # A disc going onto a USB stick (Burn ISO).
+  defp icon(c, x, y, :burn, size) do
+    s = div(size, 16)
+    dark = Render.rgb(@dark)
+    silver = Render.rgb("#d8d8e0")
+
+    c
+    # the stick: its connector, then its body
+    |> Canvas.fill(x + 9 * s, y, 6 * s, 4 * s, dark)
+    |> Canvas.fill(x + 10 * s, y + 1 * s, 4 * s, 3 * s, Render.rgb(@face))
+    |> Canvas.fill(x + 11 * s, y + 1 * s, 1 * s, 1 * s, dark)
+    |> Canvas.fill(x + 13 * s, y + 1 * s, 1 * s, 1 * s, dark)
+    |> Canvas.fill(x + 8 * s, y + 4 * s, 8 * s, 12 * s, dark)
+    |> Canvas.fill(x + 9 * s, y + 5 * s, 6 * s, 10 * s, Render.rgb("#2a7fd4"))
+    |> Canvas.fill(x + 10 * s, y + 6 * s, 2 * s, 3 * s, Render.rgb("#7fb8ea"))
+    # the disc in front: a ring, a shine, and the hole
+    |> Canvas.fill(x + 2 * s, y + 6 * s, 6 * s, 10 * s, dark)
+    |> Canvas.fill(x, y + 8 * s, 10 * s, 6 * s, dark)
+    |> Canvas.fill(x + 1 * s, y + 8 * s, 8 * s, 6 * s, silver)
+    |> Canvas.fill(x + 3 * s, y + 7 * s, 4 * s, 8 * s, silver)
+    |> Canvas.fill(x + 2 * s, y + 9 * s, 2 * s, 1 * s, Render.rgb("#f4c06a"))
+    |> Canvas.fill(x + 6 * s, y + 13 * s, 2 * s, 1 * s, Render.rgb("#8fd0c8"))
+    |> Canvas.fill(x + 4 * s, y + 10 * s, 2 * s, 2 * s, dark)
   end
 
   # Two speech bubbles (IRC).

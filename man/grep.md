@@ -6,11 +6,16 @@ is prefixed with its file name. On a terminal, file names, line numbers
 and matches are coloured.
 
 PATTERN is a basic regular expression, as in POSIX `grep`: `.`, `*`,
-`[...]`, `^` and `$` are special, while `\(`, `\)`, `\|`, `\+`, `\?`
+`[...]`, `^` (at the start) and `$` (at the end) are special, while `\(`,
+`\)`, `\|`, `\+`, `\?`
 and `\{...\}` are the grouping, alternation and repetition operators.
 With `-E` it is an extended regular expression, in which `(`, `)`, `|`,
 `+`, `?` and `{...}` are operators without the backslash. Escapes such
-as `\d`, `\w`, `\s` and `\b` also work.
+as `\d`, `\w`, `\s`, `\b`, `\<` and `\>` also work.
+
+A match in a binary file (one with NUL bytes, as a program or an image
+has) isn't printed: `Binary file FILE matches` says so (`-a` prints it
+anyway).
 
 ## OPTIONS
 
@@ -24,6 +29,7 @@ as `\d`, `\w`, `\s` and `\b` also work.
 - `-c`: print only a count of matching lines for each file.
 - `-l`: print only the names of files with a match.
 - `-o`: print only the matching parts, one per line.
+- `-a`: treat binary files as text: print their matching lines.
 - `-A N`, `-B N`, `-C N` (or `-N`): print N lines of context after,
   before, or around each match (`--after-context=N`,
   `--before-context=N`, `--context=N`). Context lines are marked with

@@ -198,7 +198,7 @@ Photon with a different window manager, styled after Windows 95:
 - a teal desktop with icons for [Firefox](apps.html), the Terminal, the
   Text Editor (`le`), the [Typst Editor](typst.html), the System Monitor (`top`), the
   [Media Player and Radio](media.html), [Torrents](torrents.html), [IRC](irc.html),
-  [SNES](snes.html), [Passwords](passwords.html) and **Install PostgreSQL** (which sets up
+  [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Passwords](passwords.html) and **Install PostgreSQL** (which sets up
   the [database](postgresql.html) and becomes **PostgreSQL**, opening
   `psql`), **Install Tor** (which installs [Tor](tor.html), leaving it
   off, and becomes **Tor**, showing whether it's on, with **Firefox
@@ -214,7 +214,7 @@ Photon with a different window manager, styled after Windows 95:
 - the **Start** menu (click Start, or Ctrl+Esc): [Firefox](apps.html),
   [Firefox (Tor)](tor.html#firefox-through-tor),
   Terminal, Text Editor, [Typst Editor](typst.html), System Monitor, [Media Player, Radio](media.html),
-  [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Printers](printing.html) (choose
+  [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
   manager), Help and Exit Desktop
 

@@ -94,6 +94,38 @@ A drive you unmount by hand (`sudo umount /media/BACKUP`) also stays
 unmounted until it's plugged in again. To mount one somewhere else, use
 `sudo mount /dev/sdb1 /mnt/backup`.
 
+## Writing an ISO to a USB drive
+
+To make a bootable USB stick (an installer, a live system, Lepton's own
+ISO), use **Burn ISO** on the desktop (or `burn` in a terminal). It
+goes a step at a time:
+
+1. Choose the image: the `.iso` and `.img` files in your home folder
+   and on USB drives are listed, newest first; `/` finds one anywhere in
+   your home folder (or `burn ~/Downloads/some.iso` starts with it).
+2. Choose the drive: the USB drives and SD cards plugged in, with their
+   size and name. Plug one in and it appears. One that's too small,
+   Lepton's own disk, or one the system is using can't be chosen.
+3. Say yes: everything on the drive is erased. An ISO made only for CDs
+   (no partition table) gets a warning: it may not boot from USB.
+4. It's written, then read back and compared, so a bad stick is found
+   now rather than when you try to boot from it. A bar shows how far
+   along it is, the speed and the time left.
+
+The drive's filesystems are unmounted first and not mounted again while
+it's written. When it's done it's safe to unplug (`e` ejects it first).
+You don't need to be root for this.
+
+`dd` does the same by hand (it's how you'd do it on other systems), but
+it needs root to write to a device, and nothing stops it writing to the
+wrong disk: find the drive with `lsblk`, unmount its filesystems
+(`sudo umount /media/STICK`), then write the whole drive, not a
+partition (`/dev/sdb`, not `/dev/sdb1`):
+
+```sh
+sudo dd if=lepton.iso of=/dev/sdb bs=4M conv=fsync status=progress
+```
+
 ## In UTM
 
 Turn on **Input → USB Sharing** in the VM's settings, then click the
@@ -112,4 +144,4 @@ a little slower, but they work. Nothing changes on a real machine.
 Lepton's own disk (where an installed Lepton keeps your files) is never
 mounted under `/media`.
 
-<!-- commands: lsblk eject mount -->
+<!-- commands: lsblk eject mount burn dd -->

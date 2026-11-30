@@ -83,6 +83,24 @@ defmodule Lepton.CoreutilsTest do
     assert out =~ "d/e/deep.ex:defmodule Deep do"
   end
 
+  test "grep's basic regexes as GNU grep's (^ and $ only at the ends); binary files; sed on them too", %{dir: dir} do
+    assert {"1\n", 0} = sh("printf 'a^b\\n' | grep -c 'a^b'", cwd: dir)
+    assert {"1\n", 0} = sh("printf 'a$b\\n' | grep -c 'a$b'", cwd: dir)
+    assert {"1\n", 0} = sh("printf 'ab\\n' | grep -c '^a'", cwd: dir)
+    assert {"0\n", 1} = sh("printf 'a^b\\n' | grep -E -c 'a^b'", cwd: dir)
+    assert {"1\n", 0} = sh("printf '(a)\\n' | grep -c '(a)'", cwd: dir)
+    assert {"12\n3\n", 0} = sh("printf 'a12b3\\n' | grep -o '[0-9]\\+'", cwd: dir)
+
+    # (a file that isn't text: a match is said, not printed; -a prints it; nothing breaks)
+    File.write!(Path.join(dir, "blob.bin"), <<0xFF, 0xFE, "hello", 0, 1, "\n", "plain hello\n">>)
+    assert {"Binary file blob.bin matches\n", 0} = sh("grep hello blob.bin", cwd: dir)
+    assert {"2\n", 0} = sh("grep -c hello blob.bin", cwd: dir)
+    assert {<<0xFF, 0xFE, "hello", 0, 1, "\n", "plain hello\n">>, 0} = sh("grep -a hello blob.bin", cwd: dir)
+    assert {out, 0} = sh("grep -r hello .", cwd: dir)
+    assert out =~ "Binary file ./blob.bin matches"
+    assert {<<0xFF, 0xFE, "HI", 0, 1, "\n", "plain HI\n">>, 0} = sh("sed s/hello/HI/ blob.bin", cwd: dir)
+  end
+
   test "grep context: -A, -B, -C, -NUM; -- between groups, - on context lines", %{dir: dir} do
     File.write!(Path.join(dir, "g.txt"), "1\n2\nhit a\n4\n5\n6\n7\nhit b\n9\nhit c\n11\n12\n")
     File.cp!(Path.join(dir, "g.txt"), Path.join(dir, "g2.txt"))

@@ -128,6 +128,25 @@ defmodule Lepton.Media do
   @doc "Unmount (and for a USB drive, detach) a device, a disk's partitions, or a mount point."
   def eject(target), do: GenServer.call(__MODULE__, {:eject, target}, 60_000)
 
+  @doc """
+  Hold disk `disk` (`sdb`) while it's written (`Lepton.Burn`): its
+  filesystems unmounted (it stays attached) and not mounted again until
+  `release/1`. `:ok` or `{:error, message}`.
+  """
+  def hold(disk), do: call({:hold, disk})
+
+  @doc "Mount a held disk's filesystems again, as when it was plugged in."
+  def release(disk), do: call({:release, disk})
+
+  @doc "Unmount what's mounted from `disk` and detach it: safe to unplug. `:ok` or `{:error, message}`."
+  def detach(disk), do: call({:detach, disk})
+
+  # (no media manager, as in tests: nothing is mounted, so nothing to do)
+  defp call(msg), do: if(Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, msg, 60_000), else: :ok)
+
+  @doc "The disk Lepton runs from (`sda`), or nil."
+  def own_disk, do: own_disk(block_devices())
+
   # -- the manager ----------------------------------------------------------------------------------
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -140,7 +159,7 @@ defmodule Lepton.Media do
       send(self(), :tick)
     end
 
-    {:ok, %{mounts: %{}, skip: MapSet.new(), repairing: %{}}}
+    {:ok, %{mounts: %{}, skip: MapSet.new(), repairing: %{}, held: MapSet.new()}}
   end
 
   @impl true
@@ -216,6 +235,52 @@ defmodule Lepton.Media do
     end
   end
 
+  def handle_call({:hold, disk}, _from, st) do
+    case unmount_disk(st, disk) do
+      {:ok, st} -> {:reply, :ok, publish(%{st | held: MapSet.put(held(st), disk)})}
+      {:error, msg, st} -> {:reply, {:error, msg}, publish(st)}
+    end
+  end
+
+  # (what was skipped on it, unmounted by hand or by the hold, is looked at afresh)
+  def handle_call({:release, disk}, _from, st) do
+    skip = MapSet.reject(st.skip, &(disk_of(&1) == disk or String.starts_with?(&1, disk)))
+    {:reply, :ok, %{st | held: MapSet.delete(held(st), disk), skip: skip}}
+  end
+
+  def handle_call({:detach, disk}, _from, st) do
+    Sys.shim("sync", [])
+
+    case unmount_disk(st, disk) do
+      {:ok, st} ->
+        delete = "/sys/block/#{disk}/device/delete"
+        if File.exists?(delete), do: File.write(delete, "1")
+        Logger.info("media: detached #{disk}")
+        {:reply, :ok, publish(%{st | held: MapSet.delete(held(st), disk)})}
+
+      {:error, msg, st} ->
+        {:reply, {:error, msg}, publish(st)}
+    end
+  end
+
+  defp held(st), do: Map.get(st, :held, MapSet.new())
+
+  # Unmount every filesystem mounted from `disk` (its partitions, or it).
+  defp unmount_disk(st, disk) do
+    st.mounts
+    |> Enum.filter(fn {dev, _} -> dev == disk or disk_of(dev) == disk end)
+    |> Enum.reduce_while({:ok, st}, fn {dev, m}, {:ok, st} ->
+      case Sys.umount(m.dir) do
+        :ok ->
+          File.rmdir(m.dir)
+          {:cont, {:ok, %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, dev)}}}
+
+        {:error, reason} ->
+          {:halt, {:error, "#{m.dir}: #{reason} (is a program using it? cd out of it)", st}}
+      end
+    end)
+  end
+
   defp disk_of(dev) do
     case Enum.find(block_devices(), &(&1.name == dev)) do
       %{disk: disk} -> disk
@@ -254,12 +319,15 @@ defmodule Lepton.Media do
 
     devices
     |> candidates(own)
+    # (a held disk is being written: not mounted)
+    |> Enum.reject(&MapSet.member?(Map.get(st, :held, MapSet.new()), &1.disk))
     |> Enum.reject(&(Map.has_key?(st.mounts, &1.name) or Map.has_key?(st.repairing, &1.name) or MapSet.member?(st.skip, &1.name) or MapSet.member?(mounted_devs, &1.name)))
     |> Enum.reduce(st, &automount(&2, &1))
     |> publish()
   end
 
-  defp own_disk(devices) do
+  @doc "Of `devices` (`block_devices/0`), the disk Lepton runs from (its data partition's), or nil."
+  def own_disk(devices) do
     case Lepton.Persist.data_partition() do
       "/dev/" <> part -> Enum.find_value(devices, &(&1.name == part && &1.disk))
       _ -> nil
