@@ -156,6 +156,39 @@ defmodule Lepton.ServicesTest do
            end)
   end
 
+  # A native program that takes a second to exit when told to (as tor does,
+  # holding its port meanwhile): svc stop waits for it, so svc restart's
+  # start finds it gone; a restart after a crash waits for it too.
+  test "stop and restart wait for the service's native programs to exit", %{units: units} do
+    if File.exists?("/bin/busybox") do
+      marker = "svc-drain-#{System.unique_integer([:positive])}"
+      script = Path.join(tmp_dir("svcdrain"), "slow.sh")
+      File.write!(script, ": #{marker}; trap '/bin/busybox sleep 1; exit 0' TERM; while :; do /bin/busybox sleep 0.1; done\n")
+      # (run as an ELF program by path is: through Lepton.Commands.System.run_native)
+      exs = Path.join(Path.dirname(script), "slow.exs")
+      File.write!(exs, "Lepton.Commands.System.run_native(\"/bin/busybox\", [\"sh\", #{inspect(script)}], ctx)\n")
+      unit(units, "slow", "[Service]\nExecStart=#{exs}\n")
+      running = fn -> for(p <- File.ls!("/proc"), p =~ ~r/^\d+$/, {:ok, c} <- [File.read("/proc/#{p}/cmdline")], String.contains?(c, script), Lepton.Sys.os_alive?(String.to_integer(p)), do: p) end
+
+      {:ok, _} = Services.start("slow")
+      assert eventually(fn -> running.() != [] end)
+      assert Lepton.Proc.natives(Services.status("slow").pid) != []
+      t = System.monotonic_time(:millisecond)
+      assert :ok = Services.stop("slow")
+      assert System.monotonic_time(:millisecond) - t >= 900
+      assert running.() == []
+
+      # svc restart: stopped (gone), then started again
+      {:ok, _} = Services.start("slow")
+      assert eventually(fn -> running.() != [] end)
+      [old] = running.()
+      assert {out, 0} = sh("svc restart slow")
+      assert out =~ "started slow"
+      assert eventually(fn -> match?([p] when p != old, running.()) end)
+      Services.stop("slow")
+    end
+  end
+
   test "stop_all stops every service (power-off)", %{units: units} do
     unit(units, "a", "[Service]\nExecStart=sleep 30\n")
     unit(units, "b", "[Service]\nExecStart=sleep 30\nRestart=always\n")

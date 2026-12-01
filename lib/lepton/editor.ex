@@ -1317,18 +1317,22 @@ defmodule Lepton.Editor do
   def do_action(st, :page_down, _), do: scroll_by(st, view_height(st) - 2)
   def do_action(st, :page_up, _), do: scroll_by(st, -(view_height(st) - 2))
 
+  # A line at a time, counting what is shown: a folded subtree is one line
+  # (its heading), so scrolling goes past it rather than stopping there.
   def do_action(st, :scroll_line_down, _) do
     w = win(st)
-    st = put_win(st, %{w | top: min(w.top + 1, Buffer.line_count(buf(st)) - 1)})
+    st = put_win(st, %{w | top: Fold.step(buf(st), w.top, 1)})
     {l, c} = cursor(st)
     if l < win(st).top, do: set_cursor(st, {win(st).top, c}), else: st
   end
 
   def do_action(st, :scroll_line_up, _) do
     w = win(st)
-    st = put_win(st, %{w | top: max(w.top - 1, 0)})
+    top = Fold.step(buf(st), w.top, -1)
+    st = put_win(st, %{w | top: top})
+    bottom = Fold.step(buf(st), top, view_height(st) - 1)
     {l, c} = cursor(st)
-    if l >= win(st).top + view_height(st), do: set_cursor(st, {win(st).top + view_height(st) - 1, c}), else: st
+    if l > bottom, do: set_cursor(st, {bottom, c}), else: st
   end
 
   def do_action(st, :jump_back, _) do
@@ -1816,7 +1820,21 @@ defmodule Lepton.Editor do
     put_win(st, %{w | top: top})
   end
 
+  # Folded: n shown lines (a folded subtree counts as its heading).
   defp scroll_by(st, n) do
+    if MapSet.size(buf(st).folds) == 0, do: scroll_by_lines(st, n), else: scroll_by_shown(st, n)
+  end
+
+  defp scroll_by_shown(st, n) do
+    w = win(st)
+    b = buf(st)
+    {l, c} = w.cursor
+    top = Fold.step(b, w.top, n)
+    st = put_win(st, %{w | top: top})
+    set_cursor(st, {Fold.step(b, l, n), c}) |> then(&put_win(&1, %{win(&1) | top: top}))
+  end
+
+  defp scroll_by_lines(st, n) do
     w = win(st)
     last = Buffer.line_count(buf(st)) - 1
     top = (w.top + n) |> max(0) |> min(max(last - 1, 0))

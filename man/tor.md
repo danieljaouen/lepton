@@ -24,7 +24,8 @@ Browser: a browser has many other ways of being recognised.
 - `tor check`: ask check.torproject.org, through Tor, whether the
   connection came out of Tor, and as which address.
 - `tor server`: run tor in the foreground, as the `tor` account (what
-  the service runs; root).
+  the service runs; root). A tor still exiting (just stopped, as by
+  `svc restart tor`) is waited for first, up to 10 seconds.
 
 ## EXAMPLES
 

@@ -400,7 +400,8 @@ defmodule Lepton.SSHTest do
     File.write!(Path.join(origin, "SERVER.md"), "from the server\n")
     Git.add(repo, [origin])
     {:ok, _} = Git.commit(repo, "server side")
-    assert {_, _, 0} = run("git pull", home, c1)
+    # (-q: quietly)
+    assert {"", _, 0} = run("git pull -q", home, c1)
     assert File.read!(Path.join(c1, "SERVER.md")) == "from the server\n"
 
     # le's magit (P p, F p) pushes and pulls with the user's key, in the

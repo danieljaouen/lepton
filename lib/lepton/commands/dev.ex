@@ -375,9 +375,23 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd("show", rest, ctx) do
     repo = repo!(ctx)
     {opts, revs} = getopt(rest, "")
-    sha = Git.rev_parse(repo, List.first(revs) || "HEAD") || raise "bad revision"
-    git_cmd("log", ["-n", "1", sha], ctx)
-    IO.write(ctx, "\n" <> diff_output(Git.commit_diff(repo, sha), opts, ctx))
+    rev = List.first(revs) || "HEAD"
+    sha = Git.rev_parse(repo, rev) || raise "bad revision '#{rev}'"
+
+    # REV:PATH (or any blob or tree): its contents, as git show has them.
+    case Lepton.Git.Object.read!(repo, sha) do
+      {:blob, content} ->
+        IO.write(ctx, content)
+
+      {:tree, content} ->
+        IO.puts(ctx, "tree #{rev}\n")
+        for {mode, name, _} <- Lepton.Git.Object.parse_tree(content), do: IO.puts(ctx, if(mode == "40000", do: name <> "/", else: name))
+
+      _ ->
+        git_cmd("log", ["-n", "1", sha], ctx)
+        IO.write(ctx, "\n" <> diff_output(Git.commit_diff(repo, sha), opts, ctx))
+    end
+
     0
   end
 
@@ -504,8 +518,11 @@ defmodule Lepton.Commands.Dev do
         0
 
       [sub | args] when sub in ["pop", "apply", "drop", "show"] ->
+        # -q: without the "Dropped ..." line
+        {quiet, args} = {Enum.any?(args, &(&1 in ["-q", "--quiet"])), Enum.reject(args, &(&1 in ["-q", "--quiet", "--index"]))}
+
         with {:ok, n} <- Git.stash_index(repo, List.first(args)) do
-          stash_sub(sub, repo, n, ctx)
+          stash_sub(sub, repo, n, ctx, quiet)
         else
           {:error, e} -> IO.err(ctx, "error: #{e}"); 1
         end
@@ -709,19 +726,21 @@ defmodule Lepton.Commands.Dev do
 
   defp git_cmd("fetch", rest, ctx) do
     repo = repo!(ctx)
+    {quiet, rest} = quiet_flag(rest)
 
     case Remote.fetch(repo, List.first(rest) || "origin", home: Ctx.home(ctx), env: ctx.env) do
-      {:ok, msg} -> IO.puts(ctx, msg); 0
+      {:ok, msg} -> quiet || IO.puts(ctx, msg); 0
       {:error, e} -> IO.err(ctx, "fatal: #{e}"); 128
     end
   end
 
   defp git_cmd("pull", rest, ctx) do
     repo = repo!(ctx)
+    {quiet, rest} = quiet_flag(rest)
     remote = List.first(rest) || "origin"
 
     case Remote.pull(repo, remote, Enum.at(rest, 1) || Git.current_branch(repo), home: Ctx.home(ctx), env: ctx.env) do
-      {:ok, msg} -> IO.puts(ctx, msg); 0
+      {:ok, msg} -> quiet || IO.puts(ctx, msg); 0
       {:error, e} -> IO.err(ctx, "fatal: #{e}"); 1
     end
   end
@@ -843,13 +862,16 @@ defmodule Lepton.Commands.Dev do
   defp status_letter(:added), do: "A"
   defp status_letter(_), do: "M"
 
-  defp stash_sub("drop", repo, n, ctx) do
+# -q, --quiet: no report when it goes well (errors still say so).
+  defp quiet_flag(args), do: {Enum.any?(args, &(&1 in ["-q", "--quiet"])), Enum.reject(args, &(&1 in ["-q", "--quiet"]))}
+
+  defp stash_sub("drop", repo, n, ctx, quiet) do
     {:ok, msg} = Git.stash_drop(repo, n)
-    IO.puts(ctx, msg)
+    quiet || IO.puts(ctx, msg)
     0
   end
 
-  defp stash_sub("show", repo, n, ctx) do
+  defp stash_sub("show", repo, n, ctx, _quiet) do
     {sha, _} = Enum.at(Git.stash_list(repo), n)
     c = Git.read_commit(repo, sha)
     base = Git.flatten_tree(repo, Git.read_commit(repo, hd(c.parents)).tree)
@@ -862,12 +884,12 @@ defmodule Lepton.Commands.Dev do
     0
   end
 
-  defp stash_sub(sub, repo, n, ctx) do
+  defp stash_sub(sub, repo, n, ctx, quiet) do
     case Git.stash_apply(repo, n) do
       {:ok, []} ->
         if sub == "pop" do
           {:ok, msg} = Git.stash_drop(repo, n)
-          IO.puts(ctx, msg)
+          quiet || IO.puts(ctx, msg)
         end
 
         0

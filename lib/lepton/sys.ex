@@ -130,6 +130,9 @@ defmodule Lepton.Sys do
   end
 
   def guard(os_pid, owner, grace) when is_integer(os_pid) do
+    # (part of the owner's process: svc stop waits for it)
+    Lepton.Proc.own_native(os_pid, owner)
+
     spawn(fn ->
       ref = Process.monitor(owner)
 
@@ -146,8 +149,33 @@ defmodule Lepton.Sys do
     :ok
   end
 
-  # Running, and not a zombie (its parent, the port's helper, reaps it).
-  defp os_alive?(os_pid) do
+  @doc """
+  Wait (up to `timeout` ms) until the native programs `os_pids` have
+  exited; then SIGKILL any still running. `:ok`, or `:killed`.
+  """
+  def await_exit(os_pids, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    wait_exit(os_pids, deadline)
+  end
+
+  defp wait_exit(os_pids, deadline) do
+    case Enum.filter(os_pids, &os_alive?/1) do
+      [] ->
+        :ok
+
+      left ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(50)
+          wait_exit(left, deadline)
+        else
+          for p <- left, do: shim("kill", ["-KILL", to_string(p)])
+          :killed
+        end
+    end
+  end
+
+  @doc "Whether native program `os_pid` is running (and not a zombie: its parent, the port's helper, reaps it)."
+  def os_alive?(os_pid) do
     case File.read("/proc/#{os_pid}/stat") do
       {:ok, stat} -> not String.contains?(stat, ") Z ")
       _ -> false

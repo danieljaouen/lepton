@@ -1424,7 +1424,7 @@ defmodule Lepton.PhotonTest do
 
     # Ctrl+Alt+F, H, L, K, J: maximized, or a half of the display; the same key again puts it back.
     Client.request(c, a.top, :unset_maximized, [])
-    Photon.sync(ph)
+    assert eventually(fn -> match?([%{maximized: false}], Photon.info(ph).windows) end)
     [%{x: ox, y: oy, maximized: false, width: ow, height: oh}] = Photon.info(ph).windows
     ctrl_alt = fn code -> for {k, down} <- [{29, true}, {56, true}, {code, true}, {code, false}, {56, false}, {29, false}], do: Photon.input(ph, {:key, k, down}) end
     told = fn c, size ->

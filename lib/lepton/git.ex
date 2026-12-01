@@ -142,6 +142,35 @@ defmodule Lepton.Git do
 
   @doc "Resolve a revision: sha prefix, branch, tag, HEAD, HEAD~N, HEAD^."
   def rev_parse(repo, rev) do
+    case String.split(rev, ":", parts: 2) do
+      [base, path] when base != "" -> with sha when is_binary(sha) <- rev_parse(repo, base), do: tree_path(repo, sha, path)
+      _ -> rev_parse_commit(repo, rev)
+    end
+  end
+
+  # REV:PATH: the blob (or tree) at PATH in REV's tree.
+  defp tree_path(repo, sha, path) do
+    tree =
+      case Object.read(repo, sha) do
+        {:ok, {:commit, content}} -> Object.parse_commit(content).tree
+        {:ok, {:tree, _}} -> sha
+        _ -> nil
+      end
+
+    path
+    |> String.split("/", trim: true)
+    |> Enum.reduce_while(tree, fn name, at ->
+      with s when is_binary(s) <- at,
+           {:ok, {:tree, content}} <- Object.read(repo, s),
+           {_mode, _name, found} <- Enum.find(Object.parse_tree(content), &(elem(&1, 1) == name)) do
+        {:cont, found}
+      else
+        _ -> {:halt, nil}
+      end
+    end)
+  end
+
+  defp rev_parse_commit(repo, rev) do
     case Regex.run(~r/^(.+?)(~(\d*)|\^+)$/, rev) do
       [_, base, "~" <> _, n] ->
         n = if n == "", do: 1, else: String.to_integer(n)

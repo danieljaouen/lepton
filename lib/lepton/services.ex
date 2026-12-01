@@ -263,9 +263,12 @@ defmodule Lepton.Services do
 
   def handle_info({:restart_due, name}, st) do
     svc = service(st, name)
+    draining = Enum.filter(svc.draining, &Lepton.Sys.os_alive?/1)
 
     svc =
       case {svc.state, Unit.load(name)} do
+        # (the last run's native programs still exiting: not yet; Lepton.Sys.guard kills them soon)
+        {:activating, _} when draining != [] -> %{svc | draining: draining, timer: Process.send_after(self(), {:restart_due, name}, 100)}
         {:activating, {:ok, unit}} -> run(name, %{svc | unit: unit, timer: nil}, st)
         {:activating, {:error, e}} -> note(%{svc | state: :failed, timer: nil, result: {:error, e}}, "#{name}: #{e}", st)
         _ -> svc
@@ -292,7 +295,7 @@ defmodule Lepton.Services do
   defp service(st, name) do
     Map.get(st.services, name, %{
       name: name, state: :inactive, unit: nil, pid: nil, ref: nil, since: nil, result: nil, starts: [], restarts: 0,
-      log: :queue.new(), partial: "", stopping: nil, timer: nil, dev: nil
+      log: :queue.new(), partial: "", stopping: nil, timer: nil, dev: nil, draining: []
     })
   end
 
@@ -342,11 +345,28 @@ defmodule Lepton.Services do
         other -> {:killed, other}
       end
 
-    base = %{svc | pid: nil, ref: nil, result: result, since: {System.monotonic_time(:millisecond), Lepton.Time.erl()}}
+    # Its native programs (tor, postgres, ...) were told to stop with it
+    # (Lepton.Sys.guard), and may take a while: a port they hold isn't
+    # free until they have exited.
+    draining = Lepton.Proc.natives(svc.pid)
+    base = %{svc | pid: nil, ref: nil, result: result, since: {System.monotonic_time(:millisecond), Lepton.Time.erl()}, draining: draining}
 
     cond do
       svc.stopping ->
-        for from <- svc.stopping, do: GenServer.reply(from, :ok)
+        # svc stop returns once they have gone too (killed after TimeoutStopSec), so
+        # that a start straight after (svc restart) finds the service's ports free.
+        froms = svc.stopping
+        timeout = round(svc.unit.timeout_stop_sec * 1000)
+
+        if draining == [] do
+          for from <- froms, do: GenServer.reply(from, :ok)
+        else
+          spawn(fn ->
+            Lepton.Sys.await_exit(draining, timeout)
+            for from <- froms, do: GenServer.reply(from, :ok)
+          end)
+        end
+
         note(%{base | state: :inactive, stopping: nil, result: :stopped}, "Stopped #{name}.", st)
 
       restart?(svc.unit.restart, result) and length(svc.starts) >= @start_burst ->

@@ -299,6 +299,8 @@ defmodule Lepton.Postgres do
     try do
       port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: data_dir(), env: charlists(env())])
       {:os_pid, os_pid} = Port.info(port, :os_pid)
+      # (part of whoever ran it, the service: svc stop waits for it)
+      Lepton.Proc.own_native(os_pid, client)
       GenServer.reply(from, {:ok, os_pid})
       %{st | port: port, os_pid: os_pid, client: client, mref: Process.monitor(client)}
     rescue

@@ -139,6 +139,18 @@ defmodule Lepton.GitTest do
     assert {out, 0} = run.("git show --stat")
     assert out =~ "two\n" and String.ends_with?(out, "\n" <> stat)
     refute out =~ "@@"
+    # REV:PATH: a file as a commit has it (show, cat-file); a directory lists
+    assert {"1\n2\n3\n", 0} = run.("git show HEAD~1:a")
+    assert {"1\nTWO\n3\n4\n", 0} = run.("git show HEAD:a")
+    assert {"x\n", 0} = run.("git cat-file -p HEAD^:long-name.txt")
+    assert {"tree HEAD~1:\n\na\nlong-name.txt\n", 0} = run.("git show HEAD~1:")
+    assert {_, s} = sh("git show HEAD:long-name.txt 2>&1", cwd: dir)
+    assert s != 0
+    # stash pop -q: quietly
+    run.("echo 5 >> a && git stash -q")
+    assert {"", 0} = run.("git stash pop -q")
+    assert File.read!(Path.join(dir, "a")) == "1\nTWO\n3\n4\n5\n"
+    run.("git checkout -- a")
     assert {out, 0} = run.("git log --stat --oneline")
     assert out =~ "one\n\n a             | 3 +++\n long-name.txt | 1 +\n 2 files changed, 4 insertions(+)\n"
     # (a big change: the bar scaled to 80 columns)

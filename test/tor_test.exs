@@ -59,6 +59,12 @@ defmodule Lepton.TorTest do
       assert File.read!("/proc/#{pid}/status") =~ ~r/Uid:\s+75\s/
       assert {out, 0} = sh("tor check")
       assert out =~ "come out of Tor"
+      # restarted: the new tor waits for the old one to let go of the port
+      # (it used to fail to bind, then come back on its own 5 s later)
+      assert {out, 0} = sh("svc restart tor 2>&1")
+      assert out =~ "started tor"
+      assert Enum.any?(1..120, fn _ -> Tor.listening?() || (Process.sleep(1000) && false) end)
+      assert Lepton.Services.status("tor").restarts == 0
       # stopped (as at power-off): the tor program is gone, of itself, soon after
       assert Tor.pids() != []
       assert {_, 0} = sh("svc stop tor")

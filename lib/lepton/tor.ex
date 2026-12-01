@@ -91,6 +91,14 @@ defmodule Lepton.Tor do
   def serve(out) do
     with true <- installed?() || {:error, "Tor isn't installed (sudo tor setup)"},
          :ok <- prepare() do
+      # A tor just told to stop (svc restart) takes a few seconds to exit,
+      # holding the SOCKS port: wait for it (killed after 10 s, the unit's
+      # TimeoutStopSec), or this one couldn't bind and would fail.
+      if pids() != [] do
+        out.("Waiting for the previous tor to exit...\n")
+        await_stopped(10_000)
+      end
+
       {exe, argv} = Lepton.RunAs.command(user(), bin(), ["-f", @torrc])
       port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: state_dir(), env: charlists(env())])
       Lepton.Sys.guard(port, self())

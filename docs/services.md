@@ -72,8 +72,11 @@ Other keys are ignored, and `svc status` lists them.
   `crond`).
   Stopping a service ends the whole tree (a terminate signal, then a kill
   after `TimeoutStopSec`), and with it what the tree started: native
-  Linux programs it ran (they get SIGTERM, then SIGKILL 10 seconds
-  later) and servers' listening ports, so a restart finds its port free.
+  Linux programs it ran (tor, PostgreSQL: they get SIGTERM, then SIGKILL
+  10 seconds later) and servers' listening ports. `svc stop` returns
+  once the native programs have exited too (killed after
+  `TimeoutStopSec`), and an automatic restart waits for them, so the
+  next start finds the service's ports free.
 - A clean exit leaves the service `inactive`; a non-zero exit or a kill
   marks it `failed`, and `Restart=` decides whether it comes back. The
   restarts stop after 5 starts in 10 seconds, as in systemd; a manual

@@ -12,7 +12,9 @@ stopping, enabling, creating and editing them take `sudo`.
 - `svc`, `svc list`: every service, with its state, PID and uptime.
 - `status NAME...`: state, PID, restarts and the last 10 log lines.
 - `start NAME...`, `stop NAME...`, `restart NAME...`: control services.
-  Stopping ends the service and everything it started.
+  Stopping ends the service and everything it started, and returns once
+  its native programs (tor, PostgreSQL) have exited (killed after
+  `TimeoutStopSec`): a restart finds their ports free.
 - `enable [--now] NAME...`, `disable [--now] NAME...`: start (or no
   longer start) at boot; `--now` also starts or stops it now.
 - `logs NAME [-n N] [-f]`: the log (its last N lines); `-f` follows it

@@ -53,7 +53,9 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   `%an`, `%ae`, `%ar`, `%ad`, `%at` (author, and `%c...` the same), `%T`
   and `%t` (tree), `%P` and `%p` (parents), `%d` and `%D` (refs), `%n`,
   `%%`, and `%C(COLOUR)`...`%Creset`.
-- `show [--stat] [REV]`: show a commit and its diff.
+- `show [--stat] [REV]`: show a commit and its diff; `show REV:PATH`:
+  the file PATH (from the top of the repository) as commit REV has it
+  (`cat-file -p` and `rev-parse` take `REV:PATH` too).
 - `diff [--cached | --staged] [--stat | --shortstat] [PATH...]`: show unstaged (or staged)
   changes. `--stat`: each file changed, how many lines, and a bar of
   `+` and `-`, then the totals (`--shortstat`: just those); `log` and
@@ -69,9 +71,9 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   or not) aside, returning to HEAD. Stashes stack up: `stash list`
   shows them, newest first, as `stash@{0}`, `stash@{1}`, ...; `stash
   show [STASH]` lists a stash's files.
-- `stash pop [STASH]`: bring a stash's changes back (staged new files
+- `stash pop [-q] [STASH]`: bring a stash's changes back (staged new files
   staged again) and drop it; `stash apply` keeps it, `stash drop`
-  drops it. Changes made since (a pull, say) are merged with it line by
+  drops it (`-q`: without saying so). Changes made since (a pull, say) are merged with it line by
   line; where both changed the same lines, the file gets `<<<<<<<`
   conflict markers and the stash is kept. A file with local changes the
   stash would touch is refused.
@@ -81,7 +83,7 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
 - `submodule update [--init] [PATH...]`: check each submodule out at
   the commit recorded for it (detached), fetching it if need be; with
   `--init`, clone one not checked out yet, from `.gitmodules`.
-- `fetch [REMOTE]`, `pull [REMOTE [BRANCH]]`: get new commits (pull
+- `fetch [-q] [REMOTE]`, `pull [-q] [REMOTE [BRANCH]]`: get new commits (pull
   fast-forwards the current branch).
 - `push [-u] [-f] [REMOTE [BRANCH]]`: send commits; `-u` sets the
   upstream, `-f` forces.

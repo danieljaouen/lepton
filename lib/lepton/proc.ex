@@ -10,6 +10,8 @@ defmodule Lepton.Proc do
   use GenServer
 
   @table :lepton_proc
+  # native (OS) programs: {os_pid, the Lepton pids it runs under}
+  @natives :lepton_native
 
   # (`handles`: the signals its program catches, a shell's trap: they come as a
   # message, {:signal, :term | :hup}, and it carries on)
@@ -75,6 +77,34 @@ defmodule Lepton.Proc do
     end
   end
 
+  @doc """
+  Note native program `os_pid` as run by Lepton process `owner` (a BEAM
+  pid), so that it counts as part of that process and its ancestors:
+  `svc stop` waits for a service's native programs to exit (`natives/1`).
+  """
+  def own_native(os_pid, owner) do
+    if :ets.whereis(@natives) != :undefined, do: :ets.insert(@natives, {os_pid, ancestors(lookup_beam(owner))})
+    :ok
+  end
+
+  @doc "The OS pids of the native programs still running under Lepton process `pid` (see `own_native/2`)."
+  def natives(nil), do: []
+
+  def natives(pid) do
+    if :ets.whereis(@natives) == :undefined do
+      []
+    else
+      for {os_pid, under} <- :ets.tab2list(@natives),
+          Lepton.Sys.os_alive?(os_pid) || (:ets.delete(@natives, os_pid) && false),
+          pid in under,
+          do: os_pid
+    end
+  end
+
+  defp ancestors(%__MODULE__{pid: 1}), do: []
+  defp ancestors(%__MODULE__{pid: pid, ppid: ppid}), do: [pid | ancestors(lookup(ppid))]
+  defp ancestors(_), do: []
+
   def set_state(pid, state), do: GenServer.cast(__MODULE__, {:state, pid, state})
 
   @doc "The signals (`:term`, `:hup`) process `pid` catches itself: they come to it as messages instead of ending it."
@@ -129,6 +159,7 @@ defmodule Lepton.Proc do
   @impl true
   def init(_) do
     :ets.new(@table, [:named_table, :public, :set])
+    :ets.new(@natives, [:named_table, :public, :set])
     init_entry = %__MODULE__{pid: 1, beam: Process.whereis(:init) || self(), ppid: 0, cmd: "init", tty: nil, started: now()}
     :ets.insert(@table, {1, init_entry})
     {:ok, %{next: 100}}

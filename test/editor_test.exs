@@ -718,6 +718,29 @@ defmodule Lepton.EditorTest do
       assert text(keys(st, "V d")) == String.replace(@org, "* One\n", "", global: false)
     end
 
+    test "the wheel and C-d scroll past folded subtrees (a heading is one line), the cursor kept on screen" do
+      org = Enum.map_join(1..60, "", &"* H#{&1}\nbody #{&1}\nmore #{&1}\n")
+      {st, _} = editor(org, name: "notes.org")
+      st = keys(st, "z m")
+      wheel = fn st, dir, n -> Enum.reduce(1..n, st, fn _, st -> Editor.handle_key(st, {:mouse, :press, dir, 10, 5, ""}) end) end
+
+      # Three headings a notch, well past the cursor (which comes along, on a heading).
+      st = wheel.(st, :wheel_down, 10)
+      assert Editor.win(st).top == 30 * 3
+      assert line(st) == 30 * 3 and shows?(st, "* H31 ...")
+      st = wheel.(st, :wheel_up, 4)
+      assert Editor.win(st).top == 18 * 3
+      assert line(st) <= (18 + 21) * 3 and rem(line(st), 3) == 0
+      st = wheel.(st, :wheel_up, 10)
+      assert Editor.win(st).top == 0
+
+      # Half a screen: 11 headings, cursor and window together.
+      st = keys(st, "g g") |> Editor.do_action(:scroll_half_down, 1)
+      assert Editor.win(st).top == 11 * 3 and line(st) == 11 * 3
+      st = Editor.do_action(st, :scroll_half_up, 1)
+      assert Editor.win(st).top == 0 and line(st) == 0
+    end
+
     test "zm folds every heading, zr reveals everything" do
       {st, _} = editor(@org, name: "notes.org")
       st = keys(st, "z m")
