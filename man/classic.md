@@ -13,7 +13,9 @@ name (its letters in order are enough), choose with Up and Down (or
 Ctrl+P and Ctrl+N), and press Return (or click) to open it; Esc closes
 it. An app that is already open is listed as its window (marked
 *open*): choosing it brings that window forward rather than opening
-another.
+another. In a virtual machine on a Mac, macOS takes Ctrl+Option+Space
+("Select next source in Input menu") unless you turn that shortcut off
+in System Settings → Keyboard → Keyboard Shortcuts → Input Sources.
 
 A window that goes fullscreen (a video in Firefox) fills its display
 with no frame, over the taskbar while it has the focus.

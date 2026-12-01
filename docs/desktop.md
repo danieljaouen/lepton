@@ -48,6 +48,13 @@ When you quit, the text console comes back as you left it.
 Super (the Windows/Command key) works in place of Alt where the VM passes
 it through.
 
+In a virtual machine on a Mac (UTM), macOS sees the keys first and keeps
+any that it uses itself. Ctrl+Option+Space is macOS's "Select next source
+in Input menu" by default, so Ctrl+Alt+Space never reaches Lepton: turn it
+off in System Settings → Keyboard → Keyboard Shortcuts → Input Sources (or
+let UTM capture the keyboard). A Photon key that does nothing in the VM is
+usually one that macOS has taken.
+
 ## Terminal windows
 
 A terminal window runs `lsh` with your account, as your console does.
@@ -265,7 +272,9 @@ Photon with a different window manager, styled after Windows 95:
   Up and Down (or Ctrl+P and Ctrl+N) choose, Return or a click opens it,
   Esc closes the search. An app that is already open is listed as its
   window, marked *open*: choosing it brings that window to the front
-  (restoring it if minimized) instead of opening a second one
+  (restoring it if minimized) instead of opening a second one. In a VM on
+  a Mac, macOS may take Ctrl+Alt+Space first: see
+  [Keys and the mouse](#keys-and-the-mouse)
 
 ### After a restart
 
