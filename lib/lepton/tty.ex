@@ -67,7 +67,14 @@ defmodule Lepton.TTY do
       {:key, ^ref, key} -> key
     after
       timeout ->
-        GenServer.cast(tty, {:cancel_key, ref})
+        # A call, not a cast: a key the TTY gave this wait before the
+        # cancel is in the mailbox once it replies (its messages arrive in
+        # order), so it is returned, not left behind and lost.
+        try do
+          GenServer.call(tty, {:cancel_key, ref})
+        catch
+          :exit, _ -> :ok
+        end
 
         receive do
           {:key, ^ref, key} -> key
@@ -167,6 +174,10 @@ defmodule Lepton.TTY do
   def handle_call(:term, _from, state), do: {:reply, state.term, state}
   def handle_call(:name, _from, state), do: {:reply, state.name, state}
   def handle_call({:foreground, pid}, _from, state), do: {:reply, :ok, %{state | foreground: pid}}
+
+  def handle_call({:cancel_key, ref}, _from, state) do
+    {:reply, :ok, %{state | key_waiters: Enum.reject(state.key_waiters, fn {_, r} -> r == ref end)}}
+  end
 
   def handle_call({:probe_size, timeout}, from, state) do
     out(state, "\e7\e[999;999H\e[6n\e8")

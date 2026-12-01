@@ -476,7 +476,7 @@ defmodule Lepton.SSHTest do
 
     # Keys reach the server as bytes and its output comes back.
     TTY.input(tty, "echo hi\e[A")
-    assert eventually(fn -> Capture.output(agent) =~ "echo hi\e[A" end)
+    assert eventually(fn -> Capture.output(agent) =~ "echo hi\e[A" end), "got: #{inspect(Capture.output(agent))}"
 
     # A terminal resize is passed on.
     assert eventually(fn -> :sys.get_state(tty).probe_sent != nil end)
@@ -512,8 +512,8 @@ defmodule Lepton.SSHTest do
     assert Task.await(session, 5000) == 3
   end
 
-  # (5 s: an emulated machine, a while)
-  defp eventually(fun, tries \\ 250) do
+  # (15 s: an emulated machine, busy with the rest of the suite, can take 5)
+  defp eventually(fun, tries \\ 750) do
     cond do
       fun.() -> true
       tries == 0 -> false

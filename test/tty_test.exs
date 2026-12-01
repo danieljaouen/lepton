@@ -42,4 +42,36 @@ defmodule Lepton.TTYTest do
       true -> Process.sleep(20); eventually(fun, tries - 1)
     end
   end
+
+  test "read_key with a timeout loses no key that comes as it gives up (ssh reads keys that way)" do
+    {:ok, tty} = TTY.start(backend: {Capture, nil})
+    TTY.set_mode(tty, :raw)
+    n = 300
+    me = self()
+
+    reader =
+      spawn_link(fn ->
+        collect = fn collect, got ->
+          if length(got) == n do
+            send(me, {:keys, Enum.reverse(got)})
+          else
+            case TTY.read_key(tty, 1) do
+              :timeout -> collect.(collect, got)
+              key -> collect.(collect, [key | got])
+            end
+          end
+        end
+
+        collect.(collect, [])
+      end)
+
+    for i <- 1..n do
+      TTY.input(tty, <<?a + rem(i, 26)>>)
+      if rem(i, 3) == 0, do: Process.sleep(1)
+    end
+
+    assert_receive {:keys, keys}, 10_000
+    assert keys == for(i <- 1..n, do: <<?a + rem(i, 26)>>)
+    Process.unlink(reader)
+  end
 end
