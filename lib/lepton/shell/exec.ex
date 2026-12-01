@@ -450,7 +450,10 @@ defmodule Lepton.Shell.Exec do
   def wait(job, shell) do
     tty = shell.ctx.tty
     if tty, do: safe_fg(tty, self())
+    # (what an interactive shell runs, for tmux to run again: Lepton.Mux.Resurrect)
+    if shell.interactive, do: Proc.put(shell.ctx.pid, fg: job.cmd)
     result = wait_loop(job)
+    if shell.interactive, do: Proc.put(shell.ctx.pid, fg: nil)
     if tty, do: safe_fg(tty, nil)
 
     case result do

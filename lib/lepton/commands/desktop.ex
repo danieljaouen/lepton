@@ -877,13 +877,16 @@ defmodule Lepton.Commands.Desktop do
 
       # Print and the other screenshot keys save into ~/Pictures, as you.
       save = fn png -> save_shot(ctx, png, nil) end
-      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save]
+      # At power-off the app windows are kept, to come back (classic)
+      keep = fn wins -> save_windows(ctx, wins) end
+      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep]
 
       case Photon.start(opts) do
         {:ok, pid} ->
           own(Path.join(dir, "wayland-0"), ctx)
           ref = Process.monitor(pid)
-          open.([])
+          # after a restart, the app windows open then (else a terminal)
+          if restore_windows(ctx, wm, pid, open) == 0, do: open.([])
           name = if wm == "classic", do: "The classic desktop", else: "Photon"
           IO.puts(ctx, "#{name} is running on the display (#{out.width}x#{out.height}). Ctrl+Alt+Backspace quits.")
           wait(ref, pid, ctx)
@@ -1052,6 +1055,70 @@ defmodule Lepton.Commands.Desktop do
     # The user's own: programs running as them (Firefox) connect here.
     own(dir, ctx)
     dir
+  end
+
+  # -- app windows after a restart -------------------------------------------------------------
+
+  @doc false
+  def windows_file(ctx), do: Path.join(Lepton.Ctx.home(ctx), ".config/lepton/desktop-windows.json")
+
+  # At power-off (Lepton.Photon.save_session/0): the desktop's app windows.
+  @doc false
+  def save_windows(ctx, wins) do
+    path = windows_file(ctx)
+    Users.own_new(ctx, Path.dirname(path), fn -> File.mkdir_p!(Path.dirname(path)) end)
+    File.write!(path, JSON.encode!(Enum.map(wins, &Map.update!(&1, :tile, fn t -> t && to_string(t) end))))
+    Users.own(ctx, path)
+  rescue
+    _ -> :ok
+  end
+
+  @doc """
+  The classic desktop after a restart: the apps whose windows were open
+  at power-off open again, each window on the display it was on (the
+  primary if that one's gone), where it was, its size, maximized,
+  fullscreen or minimized as it was. An app that brings its windows back
+  itself (Firefox) is started once; the others once per window. Returns
+  how many windows are expected. The saved list is used once.
+  """
+  def restore_windows(ctx, wm, photon, open) do
+    path = windows_file(ctx)
+
+    with "classic" <- wm,
+         {:ok, text} <- File.read(path),
+         _ <- File.rm(path),
+         {:ok, list} when is_list(list) <- JSON.decode(text) do
+      wins = for m <- list, is_map(m), opts = Lepton.Photon.WM.Classic.relaunch(m["app_id"]), p = placement(m), do: {opts, p}
+      Photon.expect(photon, Enum.map(wins, &elem(&1, 1)))
+
+      wins
+      |> Enum.uniq_by(fn {o, _} -> if o[:app] || o[:vault] || o[:tor_firefox], do: o[:app_id], else: make_ref() end)
+      |> Enum.each(fn {o, _} -> open.(o) end)
+
+      length(wins)
+    else
+      _ -> 0
+    end
+  end
+
+  @doc false
+  def placement(m) do
+    int = fn k -> if is_integer(m[k]), do: m[k], else: 0 end
+
+    %{
+      app_id: m["app_id"],
+      display: m["display"],
+      x: int.("x"),
+      y: int.("y"),
+      width: max(int.("width"), 100),
+      height: max(int.("height"), 60),
+      maximized: m["maximized"] == true,
+      tile: Enum.find([:left, :right, :top, :bottom], &(to_string(&1) == m["tile"])),
+      fullscreen: m["fullscreen"] == true,
+      minimized: m["minimized"] == true,
+      stack: if(is_integer(m["stack"]), do: m["stack"]),
+      focused: m["focused"] == true
+    }
   end
 
   defp own(path, ctx) do

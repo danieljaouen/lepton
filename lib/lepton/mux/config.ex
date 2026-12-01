@@ -70,7 +70,10 @@ defmodule Lepton.Mux.Config do
     {"M-2", "select-layout even-vertical"},
     {"M-5", "select-layout tiled"},
     {"SPC", "next-layout"},
-    {"C-o", "rotate-window"}
+    {"C-o", "rotate-window"},
+    # tmux-resurrect's (built in: Lepton.Mux.Resurrect)
+    {"C-s", "run-shell \"tmux resurrect save\""},
+    {"C-r", "run-shell \"tmux resurrect restore\""}
   ]
 
   @copy_vi_defaults [

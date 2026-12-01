@@ -209,6 +209,81 @@ defmodule Lepton.MuxTest do
   end
 
   describe "sessions" do
+    # tmux-resurrect and -continuum, built in: a session cut off (by a reboot)
+    # comes back with the next tmux command, its windows, layout, folders,
+    # what its panes showed and the programs worth running again.
+    test "a session a reboot ends comes back: windows, folders, contents, programs" do
+      alias Lepton.Mux.{Resurrect, Server}
+      home = tmp_dir("resurrect-home")
+      File.write!(Path.join(home, ".tmux.conf"), "set -g @resurrect-processes 'sleep'\n")
+      cwd = tmp_dir("resurrect-cwd")
+      sub = Path.join(cwd, "sub")
+      File.mkdir_p!(sub)
+      env = %{"HOME" => home, "NO_COLOR" => "1", "PATH" => "/bin"}
+      name = "rs#{System.unique_integer([:positive])}"
+      {:ok, pid} = DynamicSupervisor.start_child(Lepton.SessionSupervisor, {Server, name: name, ctx: %Lepton.Ctx{cwd: cwd, env: env}, size: {24, 80}})
+      assert :ok = Server.exec(pid, ["new-window", "-n", "second"])
+      assert :ok = Server.exec(pid, ["split-window", "-h"])
+      saved = fn -> Server.save(pid); Resurrect.saved(home) |> Enum.find(&(&1["name"] == name)) end
+      shows = fn text -> snap = Server.snapshot(pid); Screen.text(snap.panes[snap.active_pane].screen) =~ text end
+      assert eventually(fn -> shows.("❯") end)
+      Server.input(pid, "cd sub\r")
+      shell = fn -> st = :sys.get_state(pid); Lepton.Proc.lookup(st.panes[st.windows[st.active].active].lepton_pid) end
+      assert eventually(fn -> shell.().cwd == sub end)
+      Server.input(pid, "echo marker-$((40+2))\r")
+      assert eventually(fn -> shows.("\nmarker-42") end)
+      Server.input(pid, "sleep 600\r")
+      assert eventually(fn -> d = saved.(); d && Enum.any?(Map.values(d["panes"]), &(&1["run"] == "sleep 600")) end)
+      d = saved.()
+      assert [%{"name" => "lsh", "active" => false}, %{"name" => "second", "active" => true, "layout" => %{"split" => "h"}}] = d["windows"]
+      pane = Enum.find(Map.values(d["panes"]), &(&1["run"] == "sleep 600"))
+      assert pane["cwd"] == sub and "marker-42" in pane["contents"]
+
+      # cut off (as by a reboot): its panes' programs too
+      %{panes: panes} = :sys.get_state(pid)
+      Process.exit(pid, :kill)
+      for {_, p} <- panes, do: (Lepton.Proc.hangup(p.tty); Process.exit(p.proc, :kill))
+      refute Lepton.Mux.find(name)
+      sleeping = fn -> Enum.filter(Lepton.Proc.list(), &(&1.cmd == "sleep 600" and Process.alive?(&1.beam))) end
+      assert eventually(fn -> sleeping.() == [] end)
+
+      assert {out, 0} = sh("tmux resurrect ls", home: home)
+      assert out =~ "#{name}: 2 windows, 3 panes (saved)"
+      # tmux, on a terminal: brought back, and attached to
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.MuxTest.TestTerm, {self(), {24, 80}}}, name: "resurrect test")
+      client = spawn(fn -> Lepton.Mux.cli([], %Lepton.Ctx{cwd: cwd, env: env, tty: tty, stdin: tty, stdout: tty, stderr: tty}) end)
+      assert eventually(fn -> (p = Lepton.Mux.find(name)) && Server.info(p).attached == 1 end)
+      new = Lepton.Mux.find(name)
+      snap = Server.snapshot(new)
+      assert [%{name: "lsh", active: false}, %{name: "second", active: true}] = snap.windows
+      assert map_size(snap.panes) == 2
+      shown = snap.panes |> Map.values() |> Enum.map_join("\n", &Screen.text(&1.screen))
+      assert shown =~ "marker-42"
+      # the program, run again, in the folder its shell was in
+      assert eventually(fn -> sleeping.() != [] end)
+      [s] = sleeping.()
+      assert Lepton.Proc.lookup(s.ppid).cwd == sub
+      # running again: not restored twice
+      assert {"nothing to restore\n", 0} = sh("tmux resurrect restore", home: home)
+
+      Process.exit(client, :kill)
+      # ended on purpose: forgotten
+      assert {_, 0} = sh("tmux kill-session -t #{name}", home: home)
+      assert eventually(fn -> Resurrect.saved(home) == [] end)
+      assert eventually(fn -> sleeping.() == [] end)
+    end
+
+    test "resurrect: the programs run again, and @resurrect-processes" do
+      alias Lepton.Mux.Resurrect
+      keep = Resurrect.processes(nil)
+      assert Resurrect.restorable?("le notes.org", keep) and Resurrect.restorable?("/bin/man tmux", keep)
+      refute Resurrect.restorable?("rm -rf x", keep) or Resurrect.restorable?(nil, keep)
+      assert Resurrect.restorable?("ssh host", Resurrect.processes("'ssh' \"~mix\""))
+      assert Resurrect.processes("false") == [] and Resurrect.processes(":all:") == :all
+      refute Resurrect.auto?(%Config{options: %{"@continuum-restore" => "off"}})
+      assert Resurrect.auto?(Config.defaults())
+    end
+
     test "inside tmux a new session is refused, unless $TMUX is unset or empty (TMUX= tmux)" do
       inside = %{"TMUX" => "/tmp/tmux-0/default,1,x"}
       nested = "sessions should be nested with care"

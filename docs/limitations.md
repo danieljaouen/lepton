@@ -40,7 +40,9 @@ summary: What Lepton doesn't do yet.
 - Services are simple ones only: no dependencies (`After=`,
   `Requires=`), timers, socket activation or resource limits.
 - git: `git merge` and `git pull` only fast-forward (no merging of
-  diverged branches), and there's no `git rebase`, `cherry-pick` or
+  diverged branches); `git rebase` and `git pull --rebase` move your
+  commits only when they don't change files the other side changed (no
+  `-i`, no conflict resolution), and there's no `cherry-pick` or
   `revert`. Merge on GitHub (`gh pr merge`) or see
   [git: when the remote is ahead of you](git.html#when-the-remote-is-ahead-of-you).
 - SSH: keys only (no password logins, in or out), no passphrase-protected

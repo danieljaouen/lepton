@@ -20,8 +20,8 @@ summary: tmux sessions, windows and panes, driven by your ~/.tmux.conf.
 
 Your zoom hack (`+`/`-`, built on `new-window -d -n tmux-zoom` and
 cross-window `swap-pane`) works as written. `@themepack
-powerline/default/cyan` sets the status line colours. TPM and
-resurrect/continuum plugins are not run.
+powerline/default/cyan` sets the status line colours. TPM isn't run:
+what tmux-resurrect and tmux-continuum do is built in (below).
 
 ## Sessions
 
@@ -37,6 +37,35 @@ purpose, run `TMUX= tmux` (or `unset TMUX` first); `tmux new -d` (in the
 background) is always allowed. With the same prefix at both levels,
 press it twice for the inner session (`C-t C-t c`), when your
 `~/.tmux.conf` binds the prefix to `send-prefix`.
+
+## Sessions come back after a reboot
+
+What tmux-resurrect and tmux-continuum do, Lepton's tmux does by itself.
+Each session saves itself in `~/.local/share/tmux/resurrect/` (one
+`NAME.json` per session) when its windows or panes change, every minute
+when something else did, and at `poweroff` and `reboot`. After a reboot
+(or a crash), the next `tmux` command brings the sessions back:
+
+- `tmux` attaches to the session you used last (it starts a new one only
+  when there was nothing to bring back); `tmux attach` does the same, and
+  `tmux ls` lists them;
+- each comes back with its windows (names, numbers, the active one), its
+  panes in the same layout, and each pane's shell in the folder it was in;
+- each pane shows what it showed (its last 2000 lines), with a new prompt
+  below. `set -g @resurrect-capture-pane-contents 'off'` leaves that out;
+- a pane whose shell was running `le`, `vi`, `vim`, `emacs`, `man`,
+  `less`, `more`, `tail`, `top`, `htop`, `irc`, `irssi`, `weechat` or
+  `mutt` runs it again, as tmux-resurrect does (quit it and you're at its
+  shell). `set -g @resurrect-processes 'ssh psql'` adds programs,
+  `':all:'` runs whatever was running and `'false'` none. A pane started
+  with a command (`tmux new 'le notes.org'`) runs its command again.
+
+Ending a session on purpose (`exit` in its last pane, `kill-session`,
+`kill-server`) forgets it. `set -g @continuum-restore 'off'` stops the
+automatic restore; then `prefix C-r` (or `tmux resurrect restore`)
+brings the sessions back when you want them. `prefix C-s` (or `tmux
+resurrect save`) saves at once, and `tmux resurrect ls` lists what's
+saved.
 
 ## Copy mode
 

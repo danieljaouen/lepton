@@ -14,8 +14,9 @@ defmodule Lepton.Proc do
   @natives :lepton_native
 
   # (`handles`: the signals its program catches, a shell's trap: they come as a
-  # message, {:signal, :term | :hup}, and it carries on)
-  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, state: :running, handles: []]
+  # message, {:signal, :term | :hup}, and it carries on; an interactive shell's
+  # `cwd` and `fg`, the command it waits for: for tmux to save, Lepton.Mux.Resurrect)
+  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, :cwd, :fg, state: :running, handles: []]
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -107,6 +108,10 @@ defmodule Lepton.Proc do
 
   def set_state(pid, state), do: GenServer.cast(__MODULE__, {:state, pid, state})
 
+  @doc "Set fields of process `pid`'s entry (`cwd:`, `fg:`)."
+  def put(pid, fields) when is_integer(pid), do: GenServer.cast(__MODULE__, {:put, pid, Map.new(fields)})
+  def put(_, _), do: :ok
+
   @doc "The signals (`:term`, `:hup`) process `pid` catches itself: they come to it as messages instead of ending it."
   def handle_signals(pid, sigs), do: GenServer.cast(__MODULE__, {:handles, pid, sigs})
 
@@ -178,6 +183,15 @@ defmodule Lepton.Proc do
   def handle_cast({:handles, pid, sigs}, state) do
     case :ets.lookup(@table, pid) do
       [{_, e}] -> :ets.insert(@table, {pid, %{e | handles: sigs}})
+      _ -> :ok
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:put, pid, fields}, state) do
+    case :ets.lookup(@table, pid) do
+      [{_, e}] -> :ets.insert(@table, {pid, Map.merge(e, Map.take(fields, [:cwd, :fg]))})
       _ -> :ok
     end
 

@@ -15,7 +15,7 @@ and other servers over HTTPS ("smart HTTP") and [SSH](#ssh-remotes)
 (side-band-64k packs, OFS/REF deltas).
 
 Supported subcommands: `init clone fetch pull push status add rm restore
-reset commit log show diff branch checkout switch merge stash tag submodule remote
+reset commit log show diff branch checkout switch merge rebase stash tag submodule remote
 config rev-parse ls-files ls-remote cat-file hash-object version`.
 
 `~/.gitconfig` is honoured: `[include] path = .gitconfig.local`, all your
@@ -51,8 +51,17 @@ pull request to try it; `gh pr view` shows the current branch's.
 
 Merges are fast-forward only, so when you've committed locally and the
 remote has moved on too (`git status` says the branches "have
-diverged"), roll your commits back, set their changes aside, catch up,
-and bring them back:
+diverged"), put your commits on top of the remote's:
+
+```sh
+git pull --rebase            # or -r; git rebase origin/main after a fetch
+```
+
+Each of your commits is made again on top of the remote's, with its
+message and author, as long as it doesn't change a file the remote
+changed too (a file both sides changed stops it, with nothing changed;
+there's no `--continue`). Then, by hand: roll your commits back, set
+their changes aside, catch up, and bring them back:
 
 ```sh
 git reset --soft HEAD~1      # undo your last commit (HEAD~2: two), keeping its changes

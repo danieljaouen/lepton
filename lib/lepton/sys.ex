@@ -339,6 +339,10 @@ defmodule Lepton.Sys do
   end
 
   def poweroff do
+    # tmux sessions saved as they are, to come back (Lepton.Mux.Resurrect)
+    Lepton.Mux.Resurrect.save_all()
+    # and the desktop's app windows, to open again where they were
+    Lepton.Photon.save_session()
     # Apps first, so none is cut off by the read-only remount (Firefox's tabs come back).
     Lepton.Apps.quit_all()
     # Then USB drives and sshfs, while the network is still up (an sshfs
@@ -353,6 +357,8 @@ defmodule Lepton.Sys do
   end
 
   def reboot do
+    Lepton.Mux.Resurrect.save_all()
+    Lepton.Photon.save_session()
     # Apps first, so none is cut off by the read-only remount (Firefox's tabs come back).
     Lepton.Apps.quit_all()
     unmount_drives()

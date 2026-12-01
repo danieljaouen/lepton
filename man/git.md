@@ -83,8 +83,12 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
 - `submodule update [--init] [PATH...]`: check each submodule out at
   the commit recorded for it (detached), fetching it if need be; with
   `--init`, clone one not checked out yet, from `.gitmodules`.
-- `fetch [-q] [REMOTE]`, `pull [-q] [REMOTE [BRANCH]]`: get new commits (pull
-  fast-forwards the current branch).
+- `fetch [-q] [REMOTE]`, `pull [-q] [-r|--rebase] [REMOTE [BRANCH]]`: get new
+  commits (pull fast-forwards the current branch; with `--rebase`, your
+  own commits go on top of the remote's, as `rebase` does).
+- `rebase UPSTREAM`: make your branch's own commits again on top of
+  UPSTREAM (`origin/main`), their messages and authors kept, when they
+  don't change files UPSTREAM changed; otherwise nothing changes.
 - `push [-u] [-f] [REMOTE [BRANCH]]`: send commits; `-u` sets the
   upstream, `-f` forces.
 - `remote -v`, `remote add NAME URL`, `remote set-url NAME URL`: manage
@@ -104,10 +108,12 @@ Over SSH it uses your keys in `~/.ssh` (see `ssh`).
 
 `merge` and `pull` only fast-forward: branches that have diverged (each
 with commits the other lacks) can't be merged; there's no three-way
-merge. `rebase`, `cherry-pick` and `revert` aren't available. Instead,
-merge on GitHub (`gh pr create`, `gh pr merge`), or put your commits
-back on top by hand: `reset --soft HEAD~N`, `stash`, `pull`, `stash
-pop`, `commit`.
+merge. `rebase` (and `pull --rebase`) moves commits only when they don't
+change files the other side changed: no conflicts to resolve, no `-i`,
+`--continue` or `--abort`. `cherry-pick` and `revert` aren't available.
+Otherwise merge on GitHub (`gh pr create`, `gh pr merge`), or put your
+commits back on top by hand: `reset --soft HEAD~N`, `stash`, `pull`,
+`stash pop`, `commit`.
 
 ## EXAMPLES
 

@@ -404,6 +404,20 @@ defmodule Lepton.SSHTest do
     assert {"", _, 0} = run("git pull -q", home, c1)
     assert File.read!(Path.join(c1, "SERVER.md")) == "from the server\n"
 
+    # Both sides moved on: pull --rebase puts the local commit on top, and it pushes.
+    File.write!(Path.join(c1, "MINE.md"), "local\n")
+    {_, _, 0} = run("git add MINE.md && git commit -m 'local side'", home, c1)
+    File.write!(Path.join(origin, "SERVER2.md"), "server again\n")
+    Git.add(repo, [origin])
+    {:ok, server2} = Git.commit(repo, "server again")
+    assert {_, err, 1} = run("git pull", home, c1)
+    assert err =~ "git pull --rebase"
+    assert {out, _, 0} = run("git pull --rebase", home, c1)
+    assert out =~ "Successfully rebased 1 commit"
+    assert File.read!(Path.join(c1, "SERVER2.md")) == "server again\n" and File.read!(Path.join(c1, "MINE.md")) == "local\n"
+    assert [%{subject: "local side", parents: [^server2]}] = Git.log(Repo.open(c1), 1)
+    assert {_, _, 0} = run("git push", home, c1)
+
     # le's magit (P p, F p) pushes and pulls with the user's key, in the
     # user's home, not the system's (/root on Lepton).
     File.write!(Path.join(c1, "LE.md"), "from le\n")

@@ -53,7 +53,7 @@ defmodule Lepton.PhotonTest do
   defp names(evs), do: Enum.map(evs, fn {_, iface, name, _} -> {iface, name} end)
 
   # A client with a mapped xdg_toplevel showing a w x h buffer of `pixel`.
-  defp window(env, w, h, pixel, shm_iface \\ "wl_shm") do
+  defp window(env, w, h, pixel, shm_iface \\ "wl_shm", app_id \\ nil) do
     {:ok, c} = Client.connect(Lepton.Wayland.Conn.socket_path(env))
     {c, _globals} = Client.registry(c)
     {c, comp} = Client.bind(c, "wl_compositor", 4)
@@ -63,7 +63,9 @@ defmodule Lepton.PhotonTest do
     {c, surf} = Client.create(c, comp, :create_surface, "wl_surface")
     {c, xdg} = Client.create(c, wm, :get_xdg_surface, "xdg_surface", [:new, surf])
     {c, top} = Client.create(c, xdg, :get_toplevel, "xdg_toplevel")
-    c = c |> Client.request(top, :set_title, ["test window"]) |> Client.request(surf, :commit, [])
+    c = Client.request(c, top, :set_title, ["test window"])
+    c = if app_id, do: Client.request(c, top, :set_app_id, [app_id]), else: c
+    c = Client.request(c, surf, :commit, [])
     # (until the surface's configure arrives: slow where the CPU is emulated and busy)
     {evs, c} = events_until(c, fn evs -> Enum.any?(evs, &match?({_, "xdg_surface", :configure, _}, &1)) end)
     assert {_, "xdg_toplevel", :configure, [0, 0, states]} = Enum.find(evs, &match?({_, "xdg_toplevel", :configure, _}, &1))
@@ -915,7 +917,7 @@ defmodule Lepton.PhotonTest do
     # The maximize button fills the work area above the taskbar.
     [top | _] = Photon.info(ph).windows
     click.(top.x + fw - 32, top.y + 10)
-    {evs, _} = events(a.c)
+    evs = a.events ++ elem(events(a.c), 0)
     {bw, bh} = Classic.frame_size(0, 0)
     assert Enum.any?(evs, &match?({_, "xdg_toplevel", :configure, [w, h, _]} when w == 640 - bw and h == 480 - 28 - bh, &1)) or
              match?([%{maximized: true, x: 0, y: 0} | _], Photon.info(ph).windows)
@@ -1377,6 +1379,73 @@ defmodule Lepton.PhotonTest do
     # Twice the size, centred (1280x800 in 1280x1000): each pixel twice, each row twice.
     doubled = for <<p::binary-4 <- binary_part(px, 0, 8)>>, into: <<>>, do: p <> p
     assert Screen.place(mc, {0, 1, binary_part(px, 0, 8)}) == [{0, 102, doubled}, {0, 103, doubled}]
+  end
+
+  # After a restart, the classic desktop opens the apps that had windows
+  # (Lepton.Commands.Desktop.restore_windows/4); each window goes back.
+  test "app windows after a restart: on their display, where they were, maximized or fullscreen" do
+    dir = runtime_dir()
+    second = Output.file(Path.join(dir, "fb1"), 320, 200)
+    {ph, _out, env} = start_photon(displays: [second])
+    {bw, bh} = Render.frame_size(0, 0)
+    red = Render.px(200, 0, 0)
+    base = %{tile: nil, maximized: false, fullscreen: false, minimized: false}
+
+    Photon.expect(ph, [
+      # (stack: bottom to top; the focus was the terminal's, though it's not the last to open)
+      Map.merge(base, %{app_id: "lepton.term", display: second.path, x: 30, y: 20, width: 100, height: 50, stack: 2, focused: true}),
+      # (a display that's gone: the primary)
+      Map.merge(base, %{app_id: "lepton.text-editor", display: "/dev/fb9", x: 10, y: 10, width: 200, height: 100, maximized: true, tile: :left, stack: 0}),
+      Map.merge(base, %{app_id: "firefox", display: second.path, x: 5, y: 5, width: 150, height: 80, fullscreen: true, stack: 1})
+    ])
+
+    # (not expected: where new windows go)
+    _other = window(env, 40, 30, red, "wl_shm", "lepton.other")
+    a = window(env, 60, 40, red, "wl_shm", "lepton.term")
+    evs = a.events ++ elem(events(a.c), 0)
+    assert Enum.any?(evs, fn {id, _, :configure, [w, h, _]} -> id == a.top and [w, h] == [100, 50]; _ -> false end)
+    b = window(env, 60, 40, red, "wl_shm", "lepton.text-editor")
+    evs = b.events ++ elem(events(b.c), 0)
+    assert Enum.any?(evs, fn {id, _, :configure, [w, h, _]} -> id == b.top and [w, h] == [320 - bw, 400 - bh]; _ -> false end)
+    f = window(env, 60, 40, red, "wl_shm", "firefox")
+    evs = f.events ++ elem(events(f.c), 0)
+    assert Enum.any?(evs, fn {id, _, :configure, [w, h, _]} -> id == f.top and [w, h] == [320, 200]; _ -> false end)
+
+    by_app = fn -> Map.new(Photon.info(ph).windows, &{&1.app_id, &1}) end
+    assert %{x: 670, y: 20, maximized: false} = by_app.()["lepton.term"]
+    assert %{x: 0, y: 0, maximized: true, tile: :left} = by_app.()["lepton.text-editor"]
+    assert %{x: 640, y: 0, fullscreen: true} = by_app.()["firefox"]
+    # stacked as they were (top first), the focus where it was
+    assert Enum.map(Photon.info(ph).windows |> Enum.filter(&(&1.kind == :toplevel)), & &1.app_id) == ["lepton.term", "firefox", "lepton.text-editor", "lepton.other"]
+    assert %{focused: true} = by_app.()["lepton.term"]
+    # a second window of the app: placed as new windows are
+    window(env, 60, 40, red, "wl_shm", "lepton.term")
+    assert Enum.count(Photon.info(ph).windows, &(&1.app_id == "lepton.term" and &1.x == 670)) == 1
+
+    # what's kept for the next restart: each where it goes back to
+    session = Photon.session(ph) |> Enum.reverse() |> Map.new(&{&1.app_id, &1})
+    assert %{display: d2, x: 30, y: 20, maximized: false} = session["lepton.term"]
+    assert d2 == second.path
+    assert %{display: d1, x: 10, y: 10, width: 200, height: 100, maximized: true, tile: :left} = session["lepton.text-editor"]
+    assert d1 != second.path
+    assert %{display: ^d2, x: 5, y: 5, width: 150, height: 80, fullscreen: true} = session["firefox"]
+    # (the second terminal, opened since, is on top with the focus)
+    assert %{stack: 4, focused: true} = Photon.session(ph) |> List.last()
+    assert %{stack: 3, focused: false} = session["lepton.term"]
+    assert %{stack: 1} = session["lepton.text-editor"]
+
+    # saved, then opened again at the next start: Firefox once (it brings its windows back)
+    ctx = %Lepton.Ctx{env: %{"HOME" => tmp_dir("winhome")}}
+    alias Lepton.Commands.Desktop
+    Desktop.save_windows(ctx, Photon.session(ph) ++ [session["firefox"]])
+    me = self()
+    open = fn o -> send(me, {:opened, o}) end
+    assert Desktop.restore_windows(ctx, "photon", ph, open) == 0
+    assert Desktop.restore_windows(ctx, "classic", ph, open) == 5
+    opened = Stream.repeatedly(fn -> receive do {:opened, o} -> o[:app_id] after 200 -> nil end end) |> Enum.take_while(& &1) |> Enum.sort()
+    assert opened == ["firefox", "lepton.term", "lepton.term", "lepton.text-editor"]
+    # (once)
+    assert Desktop.restore_windows(ctx, "classic", ph, open) == 0
   end
 
   test "two displays: the desktop extends across them, maximize fills one, mirror copies" do

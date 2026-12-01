@@ -26,6 +26,19 @@ instead, to paste.
 The keys of `photon` work here too. Exit Desktop in the Start menu, or
 Ctrl+Alt+Backspace, returns to the console.
 
+After a restart (`reboot`, `poweroff`) with the desktop running,
+`classic` opens the apps whose windows were open, each window on the
+display it was on (else the primary), where it was, at its size, and
+maximized, tiled, fullscreen or minimized as it was, stacked as they
+were (the same window on top on each display), the focus where it was.
+Firefox starts once and brings back its own windows. Leaving the
+desktop yourself keeps nothing.
+
+## FILES
+
+- `~/.config/lepton/desktop-windows.json`: the app windows open at the
+  last power-off, used once at the next start.
+
 ## SEE ALSO
 
 photon(1), firefox(1), top(1), https://trylepton.app/docs/desktop.html#the-classic-desktop

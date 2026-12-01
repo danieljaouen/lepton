@@ -160,7 +160,14 @@ defmodule Lepton.Photon do
     notice_history: [],
     notice_id: 0,
     notice_click: false,
-    hide_cursor: false
+    hide_cursor: false,
+    # windows coming back after a restart (expect/2): where each goes, by app,
+    # and the function that keeps the windows' places at power-off (save_session/0)
+    placements: [],
+    session_save: nil,
+    # windows placed so: their stacking (session/1's stack), and the one to have the focus
+    restored: %{},
+    restore_focus: nil
   ]
 
   # -- API ---------------------------------------------------------------------------------
@@ -198,6 +205,30 @@ defmodule Lepton.Photon do
 
   @doc "Clients, windows and the output, for `photon info`."
   def info(server), do: GenServer.call(server, :info)
+
+  @doc """
+  The app windows as they are (`app_id`, `display`, `x`, `y` on it,
+  `width`, `height` when not maximized, `maximized`, `tile`,
+  `fullscreen`, `minimized`), the order they opened in.
+  """
+  def session(server \\ __MODULE__), do: GenServer.call(server, :session)
+
+  @doc """
+  Windows expected back (after a restart): each a map as `session/1`
+  gives; the next window of each `app_id` to open goes where its was, if
+  it opens within `ttl` ms.
+  """
+  def expect(server \\ __MODULE__, placements, ttl \\ 180_000), do: GenServer.cast(server, {:expect, placements, ttl})
+
+  @doc "At power-off: the desktop's app windows kept (its `:save_session` function), to come back."
+  def save_session do
+    case Process.whereis(__MODULE__) do
+      nil -> :ok
+      pid -> GenServer.call(pid, :save_session, 10_000)
+    end
+  catch
+    :exit, _ -> :ok
+  end
 
   @doc """
   Bring the window titled `title` forward, as clicking its taskbar
@@ -301,7 +332,8 @@ defmodule Lepton.Photon do
           started: System.monotonic_time(:millisecond),
           owner: opts[:owner],
           console: opts[:console] == true,
-          shot_save: opts[:screenshot]
+          shot_save: opts[:screenshot],
+          session_save: opts[:save_session]
         }
 
         st = %{st | background: st.wm.background(st.wm_state)}
@@ -348,6 +380,15 @@ defmodule Lepton.Photon do
     {:reply, %{socket: st.socket_path, clients: clients, windows: windows, output: {st.output.width, st.output.height}, wm: st.wm}, st}
   end
 
+  def handle_call(:session, _from, st), do: {:reply, windows_session(st), st}
+
+  def handle_call(:save_session, _from, %{session_save: save} = st) when is_function(save, 1) do
+    save.(windows_session(st))
+    {:reply, :ok, st}
+  end
+
+  def handle_call(:save_session, _from, st), do: {:reply, :ok, st}
+
   def handle_call({:activate, title}, _from, st) do
     case Enum.find(Enum.reverse(st.windows), &(&1.kind != :popup and match?(%{title: ^title}, surface(st, &1.key)))) do
       nil -> {:reply, :none, st}
@@ -388,6 +429,12 @@ defmodule Lepton.Photon do
   end
 
   def handle_call(:sync, _from, st), do: {:reply, :ok, repaint(st)}
+
+  @impl true
+  def handle_cast({:expect, placements, ttl}, st) do
+    until = System.monotonic_time(:millisecond) + ttl
+    {:noreply, %{st | placements: st.placements ++ Enum.map(placements, &Map.put(&1, :until, until))}}
+  end
 
   @impl true
   def handle_info({:accepted, sock}, st) do
@@ -1180,7 +1227,11 @@ defmodule Lepton.Photon do
     bump(st)
   end
 
-  defp map_window(st, key, :toplevel) do
+  defp map_window(st, key, :toplevel), do: st |> map_toplevel(key) |> place_expected(key)
+
+  defp map_window(st, key, :popup), do: map_popup(st, key)
+
+  defp map_toplevel(st, key) do
     s = surface(st, key)
     {cw, ch} = content_size(s)
     {fw, fh} = st.wm.frame_size(cw, ch)
@@ -1203,7 +1254,114 @@ defmodule Lepton.Photon do
     end
   end
 
-  defp map_window(st, key, :popup) do
+  # -- windows that come back ----------------------------------------------------------------
+
+  # The app windows (toplevels) as they are, for coming back after a
+  # restart: the app, the display (its device) and where on it the
+  # window is when neither maximized nor fullscreen (what it goes back
+  # to), and whether it is maximized (tiled), fullscreen or minimized.
+  # In the order they opened.
+  defp windows_session(st) do
+    # (bottom to top: the window on top of each display is the one you see)
+    stack = st.windows |> Enum.filter(&(&1.kind == :toplevel)) |> Enum.with_index() |> Map.new(fn {w, i} -> {w.key, i} end)
+
+    for w <- Enum.sort_by(st.windows, & &1.seq), w.kind == :toplevel, s = surface(st, w.key), s != nil, s.app_id do
+      {cw, ch} = content_size(s)
+
+      {nx, ny, nw, nh} =
+        cond do
+          w.maximized -> w.maximized
+          w.fullscreen -> w.fullscreen
+          true -> {w.x, w.y, cw, ch}
+        end
+
+      d = display_at(st, {w.x + 40, w.y + 8})
+      {dx, dy, _, _} = d.rect
+      %{app_id: s.app_id, title: s.title, display: d.out.path, x: nx - dx, y: ny - dy, width: nw, height: nh, maximized: w.maximized != nil, tile: w.tile, fullscreen: w.fullscreen != nil, minimized: w.minimized, stack: stack[w.key], focused: w.key == st.keyboard_focus}
+    end
+  end
+
+  defp display_at(st, {x, y}) do
+    ds = st.output.displays
+    Enum.find(ds, fn %{rect: {dx, dy, dw, dh}} -> x >= dx and x < dx + dw and y >= dy and y < dy + dh end) || hd(ds)
+  end
+
+  # A new window of an app expected back (expect/2) goes where it was:
+  # on the same display if it's there (else the primary), at its place
+  # and size, maximized, fullscreen or minimized as it was.
+  defp place_expected(st, key) do
+    now = System.monotonic_time(:millisecond)
+    pending = Enum.filter(st.placements, &(&1.until > now))
+    app = surface(st, key) && surface(st, key).app_id
+
+    case app && Enum.find_index(pending, &(&1.app_id == app)) do
+      nil -> %{st | placements: pending}
+      i -> place(%{st | placements: List.delete_at(pending, i)}, key, Enum.at(pending, i))
+    end
+  end
+
+  defp place(st, key, p) do
+    w = window(st, key)
+
+    {dx, dy, _, _} =
+      case Enum.find(st.output.displays, &(&1.out.path == p.display)) do
+        %{rect: r} -> r
+        nil -> hd(st.output.displays).rect
+      end
+
+    st = damage_window(st, key) |> put_window(%{w | x: dx + p.x, y: dy + p.y})
+    w = window(st, key)
+
+    st =
+      if p.maximized do
+        # (its place and size before, to go back to)
+        {ax, ay, _, _} = tile_rect(display_area(st, w), p.tile)
+        st |> put_window(%{w | maximized: {w.x, w.y, p.width, p.height}, tile: p.tile, x: ax, y: ay}) |> reconfigure(key) |> redecorate(key)
+      else
+        st |> keep_in_work_area(key) |> configure(key, p.width, p.height, [@activated]) |> redecorate(key)
+      end
+
+    st =
+      if p.fullscreen do
+        st = fullscreen(st, key, true)
+        w = window(st, key)
+        if p.maximized, do: st, else: put_window(st, %{w | fullscreen: {dx + p.x, dy + p.y, p.width, p.height}})
+      else
+        st
+      end
+
+    st = st |> restack(key, p[:stack]) |> refocus(key, p[:focused] == true)
+    st = if p.minimized, do: minimize(st, key), else: st
+    damage_window(st, key)
+  end
+
+  # A window that comes back goes under those back already that were
+  # above it (so each display's top window is the one it was).
+  defp restack(st, _key, nil), do: st
+
+  defp restack(st, key, stack) do
+    st = %{st | restored: st.restored |> Map.filter(fn {k, _} -> window(st, k) end) |> Map.put(key, stack)}
+    win = window(st, key)
+    rest = List.delete(st.windows, win)
+
+    case Enum.find_index(rest, &(&1.kind == :toplevel and Map.get(st.restored, &1.key, -1) > stack)) do
+      nil -> st
+      i -> %{st | windows: List.insert_at(rest, i, win)}
+    end
+  end
+
+  # The window that had the focus has it again, once it's back (a later
+  # one opening doesn't take it).
+  defp refocus(st, key, focused?) do
+    st = if focused?, do: %{st | restore_focus: key}, else: st
+
+    case st.restore_focus && window(st, st.restore_focus) do
+      %Win{} -> focus(st, st.restore_focus)
+      _ -> st
+    end
+  end
+
+  defp map_popup(st, key) do
     s = surface(st, key)
     {:popup, _, parent, pos} = s.role
     {cw, ch} = content_size(s)

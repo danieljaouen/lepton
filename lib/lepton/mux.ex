@@ -10,7 +10,7 @@ defmodule Lepton.Mux do
   """
 
   alias Lepton.{IO, Keys}
-  alias Lepton.Mux.{Client, Config, Server}
+  alias Lepton.Mux.{Client, Config, Resurrect, Server}
 
   @registry Lepton.Mux.Registry
 
@@ -27,16 +27,33 @@ defmodule Lepton.Mux do
   def find(name), do: Enum.find_value(sessions(), fn {n, pid} -> if n == name, do: pid end)
 
   def cli(args, ctx) do
+    # (sessions a reboot ended come back first, as tmux-continuum brings them back
+    # when tmux starts: Lepton.Mux.Resurrect)
+    restored = if match?([c | _] when c in ["kill-server", "list-keys", "lsk", "source-file", "source", "resurrect"], args), do: [], else: auto_restore(ctx)
+
     case args do
-      [] -> new_session(ctx, nil, nil)
+      [] ->
+        # tmux: the session that was in use, back (a new one when there was none)
+        case ctx.env["TMUX"] in [nil, ""] && restored != [] && find(hd(restored)) do
+          pid when is_pid(pid) -> attach(ctx, pid)
+          _ -> new_session(ctx, nil, nil)
+        end
+
       [cmd | rest] when cmd in ["new", "new-session"] ->
         {opts, command} = Lepton.Args.getopt(rest, "s:n:dc:")
         new_session(ctx, opts["s"], if(command == [], do: nil, else: Enum.join(command, " ")), opts)
 
+      ["resurrect" | rest] ->
+        resurrect(ctx, rest)
+
       [cmd | rest] when cmd in ["a", "at", "attach", "attach-session"] ->
         {opts, _} = Lepton.Args.getopt(rest, "t:d")
+        latest = case restored do
+          [name | _] -> find(name)
+          [] -> sessions() |> List.last() |> then(&(&1 && elem(&1, 1)))
+        end
 
-        case opts["t"] && find(opts["t"]) || (sessions() |> List.last() |> then(&(&1 && elem(&1, 1)))) do
+        case opts["t"] && find(opts["t"]) || latest do
           nil -> IO.err(ctx, "no sessions"); 1
           pid -> attach(ctx, pid)
         end
@@ -72,7 +89,43 @@ defmodule Lepton.Mux do
         0
 
       _ ->
-        IO.err(ctx, "usage: tmux [new [-s NAME] [CMD] | attach [-t NAME] | ls | kill-session -t NAME | kill-server | list-keys]")
+        IO.err(ctx, "usage: tmux [new [-s NAME] [CMD] | attach [-t NAME] | ls | kill-session -t NAME | kill-server | list-keys | resurrect [save|restore|ls]]")
+        1
+    end
+  end
+
+  defp auto_restore(ctx) do
+    if Resurrect.auto?(Config.load(Lepton.Ctx.home(ctx))), do: Resurrect.restore(ctx), else: []
+  rescue
+    _ -> []
+  end
+
+  # tmux resurrect [save | restore | ls]: tmux-resurrect's prefix C-s and C-r, from the command line
+  defp resurrect(ctx, args) do
+    case args do
+      ["save"] ->
+        mine = for {_, pid} <- sessions(), Server.user(pid) == ctx.user, do: (Server.save(pid); pid)
+        IO.puts(ctx, "saved #{length(mine)} session#{if length(mine) == 1, do: "", else: "s"} in #{Resurrect.dir(Lepton.Ctx.home(ctx))}")
+        0
+
+      ["restore"] ->
+        case Resurrect.restore(ctx) do
+          [] -> IO.puts(ctx, "nothing to restore")
+          names -> IO.puts(ctx, "restored #{Enum.join(names, ", ")} (tmux attach -t NAME)")
+        end
+
+        0
+
+      args when args in [[], ["ls"]] ->
+        for d <- Resurrect.saved(Lepton.Ctx.home(ctx)) do
+          state = if find(d["name"]), do: "running", else: "saved"
+          IO.puts(ctx, "#{d["name"]}: #{length(d["windows"])} windows, #{map_size(d["panes"])} panes (#{state})")
+        end
+
+        0
+
+      _ ->
+        IO.err(ctx, "usage: tmux resurrect [save | restore | ls]")
         1
     end
   end
@@ -96,7 +149,8 @@ defmodule Lepton.Mux do
     end
   end
 
-  defp next_name do
+  @doc false
+  def next_name do
     taken = MapSet.new(sessions(), &elem(&1, 0))
     Stream.iterate(0, &(&1 + 1)) |> Enum.find(&(not MapSet.member?(taken, to_string(&1)))) |> to_string()
   end
@@ -144,6 +198,7 @@ defmodule Lepton.Mux.Server do
   alias Lepton.Mux.{Layout, PaneBackend}
 
   @registry Lepton.Mux.Registry
+  @autosave 60_000
 
   defmodule Window do
     @moduledoc false
@@ -158,6 +213,9 @@ defmodule Lepton.Mux.Server do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
   def info(pid), do: GenServer.call(pid, :info)
   def stop(pid), do: GenServer.cast(pid, :stop)
+  @doc "Save the session now (`Lepton.Mux.Resurrect`)."
+  def save(pid), do: GenServer.call(pid, :save, 10_000)
+  def user(pid), do: GenServer.call(pid, :user)
   def exec(pid, tokens), do: GenServer.call(pid, {:exec, tokens}, 30_000)
   def snapshot(pid), do: GenServer.call(pid, :snapshot)
   @doc "A pane's scrollback, its lines' text, newest first (for copy mode)."
@@ -190,23 +248,78 @@ defmodule Lepton.Mux.Server do
       next_id: 0,
       clients: %{},
       dirty_timer: nil,
-      started: System.os_time(:second)
+      started: System.os_time(:second),
+      # Lepton.Mux.Resurrect: a save due, what was saved last, when it was last attached
+      save_timer: nil,
+      saved: nil,
+      used: System.os_time(:second)
     }
 
-    {st, _} = new_window(st, opts[:command], opts[:window_name], true)
-    {:ok, st}
+    st =
+      case opts[:restore] do
+        nil -> new_window(st, opts[:command], opts[:window_name], true) |> elem(0)
+        data -> restore(st, data)
+      end
+
+    Process.send_after(self(), :autosave, @autosave)
+    {:ok, schedule_save(st)}
   end
+
+  # A saved session's windows and panes (Lepton.Mux.Resurrect), each pane
+  # in its folder, showing what it showed, running what it ran.
+  defp restore(st, data) do
+    st = %{st | used: data["used"] || st.used}
+
+    {st, ids} =
+      Enum.reduce(data["windows"], {st, %{}}, fn w, {st, ids} ->
+        Enum.reduce(layout_ids(w["layout"]), {st, ids}, fn old, {st, ids} ->
+          p = data["panes"][to_string(old)] || %{}
+          {st, id} = new_pane(st, p["command"], st.size, cwd: p["cwd"], contents: p["contents"], run: p["run"])
+          {st, Map.put(ids, old, id)}
+        end)
+      end)
+
+    st =
+      Enum.reduce(data["windows"], st, fn w, st ->
+        layout = Lepton.Mux.Resurrect.decode_layout(w["layout"], ids)
+        wid = "w#{st.next_id}-#{w["index"]}"
+        active = ids[w["active_pane"]] || hd(Layout.panes(layout))
+        win = %Window{id: wid, index: w["index"], name: w["name"], layout: layout, active: active, zoomed: ids[w["zoomed"]], auto_name: w["auto_name"] != false}
+        st = %{st | windows: Map.put(st.windows, wid, win), next_id: st.next_id + 1}
+        st = if w["active"] || st.active == nil, do: %{st | active: wid}, else: st
+        if w["last"], do: %{st | last: wid}, else: st
+      end)
+
+    st = if st.last == st.active, do: %{st | last: nil}, else: st
+    relayout(st)
+  end
+
+  defp layout_ids(%{"pane" => id}), do: [id]
+  defp layout_ids(%{"children" => ch}), do: Enum.flat_map(ch, fn [t, _] -> layout_ids(t) end)
+
+  defp schedule_save(%{save_timer: nil} = st), do: %{st | save_timer: Process.send_after(self(), :save, 1000)}
+  defp schedule_save(st), do: st
+
+  defp save_now(st) do
+    if st.save_timer, do: Process.cancel_timer(st.save_timer)
+    %{st | save_timer: nil, saved: Lepton.Mux.Resurrect.save(st.ctx, Lepton.Mux.Resurrect.snapshot(st), st.saved)}
+  end
+
+  # (ended on purpose: not to come back)
+  defp forget(st), do: Lepton.Mux.Resurrect.forget(st.ctx, st.name)
 
   # -- calls -----------------------------------------------------------------------------
 
   @impl true
   def handle_call(:info, _from, st), do: {:reply, %{windows: map_size(st.windows), attached: map_size(st.clients), name: st.name}, st}
   def handle_call(:options, _from, st), do: {:reply, st.cfg.options, st}
+  def handle_call(:user, _from, st), do: {:reply, st.ctx.user, st}
+  def handle_call(:save, _from, st), do: {:reply, :ok, save_now(st)}
 
   def handle_call({:attach, client, size}, _from, st) do
     Process.monitor(client)
-    st = %{st | clients: Map.put(st.clients, client, size)} |> apply_size()
-    {:reply, {:ok, st.name}, st}
+    st = %{st | clients: Map.put(st.clients, client, size), used: System.os_time(:second)} |> apply_size()
+    {:reply, {:ok, st.name}, schedule_save(st)}
   end
 
   def handle_call({:scrollback, id}, _from, st) do
@@ -241,9 +354,10 @@ defmodule Lepton.Mux.Server do
     st = notify(st)
 
     if st.windows == %{} do
+      forget(st)
       {:stop, :normal, {:exited, st.name}, st}
     else
-      {:reply, reply, st}
+      {:reply, reply, schedule_save(st)}
     end
   end
 
@@ -260,10 +374,11 @@ defmodule Lepton.Mux.Server do
     {:noreply, st}
   end
 
-  def handle_cast({:detach, client}, st), do: {:noreply, %{st | clients: Map.delete(st.clients, client)} |> apply_size()}
+  def handle_cast({:detach, client}, st), do: {:noreply, %{st | clients: Map.delete(st.clients, client), used: System.os_time(:second)} |> apply_size() |> schedule_save()}
   def handle_cast({:resize, client, size}, st), do: {:noreply, %{st | clients: Map.put(st.clients, client, size)} |> apply_size() |> notify()}
 
   def handle_cast(:stop, st) do
+    forget(st)
     for {c, _} <- st.clients, do: send(c, {:mux_exit, st.name})
     for {_, p} <- st.panes, do: (Lepton.Proc.hangup(p.tty); Process.exit(p.proc, :kill))
     {:stop, :normal, st}
@@ -286,6 +401,12 @@ defmodule Lepton.Mux.Server do
   end
 
   def handle_info(:notify, st), do: {:noreply, notify(%{st | dirty_timer: nil})}
+  def handle_info(:save, st), do: {:noreply, save_now(%{st | save_timer: nil})}
+
+  def handle_info(:autosave, st) do
+    Process.send_after(self(), :autosave, @autosave)
+    {:noreply, schedule_save(st)}
+  end
 
   def handle_info({:DOWN, _, :process, pid, _}, st) do
     cond do
@@ -296,10 +417,11 @@ defmodule Lepton.Mux.Server do
         st = close_pane(st, pane.id)
 
         if st.windows == %{} do
+          forget(st)
           for {c, _} <- st.clients, do: send(c, {:mux_exit, st.name})
           {:stop, :normal, st}
         else
-          {:noreply, notify(st)}
+          {:noreply, st |> notify() |> schedule_save()}
         end
 
       true ->
@@ -380,7 +502,7 @@ defmodule Lepton.Mux.Server do
 
   # -- panes & windows ------------------------------------------------------------------------
 
-  defp new_pane(st, command, size) do
+  defp new_pane(st, command, size, restore \\ []) do
     id = st.next_id
     {rows, cols} = size
     history = st.cfg.options["history-limit"] |> to_string() |> Integer.parse() |> then(fn {n, _} -> n; :error -> 2000 end)
@@ -398,7 +520,8 @@ defmodule Lepton.Mux.Server do
       |> Map.put("COLUMNS", to_string(cols))
       |> Map.put("LINES", to_string(rows))
 
-    pane_ctx = %{ctx | env: env, stdin: tty, stdout: tty, stderr: tty, tty: tty}
+    cwd = if is_binary(restore[:cwd]) and File.dir?(restore[:cwd]), do: restore[:cwd], else: ctx.cwd
+    pane_ctx = %{ctx | env: env, stdin: tty, stdout: tty, stderr: tty, tty: tty, cwd: cwd}
     title = command || "lsh"
 
     {lpid, proc, _ref} =
@@ -408,11 +531,18 @@ defmodule Lepton.Mux.Server do
         if command do
           Lepton.Shell.run_string(command, cwd: pane_ctx.cwd, env: env, stdin: tty, stdout: tty, stderr: tty, tty: tty, rc: true, user: pane_ctx.user)
         else
-          Lepton.Shell.interactive(pane_ctx)
+          Lepton.Shell.interactive(pane_ctx, run: restore[:run])
         end
       end)
 
-    pane = %Pane{id: id, screen: Screen.new(rows, cols, history_limit: history), tty: tty, proc: proc, cmd: command, lepton_pid: lpid}
+    # (a restored pane shows what it showed, its shell's prompt below)
+    screen =
+      case restore[:contents] do
+        [_ | _] = lines -> Screen.new(rows, cols, history_limit: history) |> Screen.feed(Enum.map_join(lines, "", &(&1 <> "\r\n")))
+        _ -> Screen.new(rows, cols, history_limit: history)
+      end
+
+    pane = %Pane{id: id, screen: screen, tty: tty, proc: proc, cmd: command, lepton_pid: lpid}
     {%{st | panes: Map.put(st.panes, id, pane), next_id: id + 1}, id}
   end
 
@@ -639,7 +769,8 @@ defmodule Lepton.Mux.Server do
   defp command(cmd, [name | _], st) when cmd in ["rename-session", "rename"] do
     Registry.unregister(@registry, {:session, st.name})
     Registry.register(@registry, {:session, name}, nil)
-    {:ok, %{st | name: name}}
+    forget(st)
+    {:ok, %{st | name: name, saved: nil}}
   end
 
   defp command(cmd, args, st) when cmd in ["select-layout", "selectl"] do

@@ -6,7 +6,9 @@ terminal, in sessions that keep running when you detach. It reads your
 chains, `if-shell` and `source-file`) on top of tmux's defaults, where
 the prefix is `C-b`.
 
-With no arguments, start a new session.
+With no arguments, start a new session; after a reboot, bring back the
+saved sessions and attach to the one used last (see SESSIONS AFTER A
+REBOOT).
 
 ## COMMANDS
 
@@ -19,13 +21,33 @@ With no arguments, start a new session.
 - `kill-server`: end every session.
 - `list-keys`: list the key bindings.
 - `source-file FILE`: read FILE's commands into the running sessions.
+- `resurrect save`: save your sessions now (`prefix C-s`).
+- `resurrect restore`: bring back saved sessions that aren't running
+  (`prefix C-r`).
+- `resurrect ls`, `resurrect`: list the saved sessions.
+
+## SESSIONS AFTER A REBOOT
+
+Sessions save themselves (windows, layouts, each pane's folder, what it
+showed, and the program its shell ran when it's `le`, `vi`, `man`,
+`less`, `top` and the like) when they change, every minute, and at
+`poweroff` and `reboot`, as tmux-resurrect and tmux-continuum would.
+After a reboot the next tmux command brings them back, and `tmux` with
+no arguments attaches to the one you used last. Ending a session (its
+last shell exits, `kill-session`, `kill-server`) forgets it.
+
+Options in `~/.tmux.conf`: `set -g @continuum-restore 'off'` (restore
+only with `prefix C-r`), `set -g @resurrect-capture-pane-contents 'off'`
+(leave out what panes showed), `set -g @resurrect-processes 'ssh psql'`
+(more programs to run again; `':all:'` any, `'false'` none).
 
 ## KEYS
 
 After the prefix: `d` detach, `c` new window, `n`/`p` next and previous
 window, `0`-`9` select window, `%` and `"` split, arrow keys move
 between panes, `x` kill pane, `z` zoom, `[` copy mode, `]` paste, `:`
-command prompt, `?` list keys. Your `~/.tmux.conf` may change any of
+command prompt, `?` list keys, `C-s` save the
+sessions, `C-r` restore them. Your `~/.tmux.conf` may change any of
 these; `keys tmux` shows the result.
 
 In copy mode (vi keys with `mode-keys vi`), `{` and `}` move by paragraph
@@ -48,6 +70,7 @@ window; the wheel over the status line goes to the next or previous one.
 ## FILES
 
 - `~/.tmux.conf`: configuration.
+- `~/.local/share/tmux/resurrect/NAME.json`: session NAME, saved.
 
 ## SEE ALSO
 

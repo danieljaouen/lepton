@@ -1093,6 +1093,16 @@ defmodule Lepton.Photon.WM.Classic do
   # search knows them (Firefox's own; Lepton's apps: lepton.<title>).
   def launch_opts(opts), do: Keyword.put_new(opts, :app_id, app_id(opts))
 
+  @doc """
+  How to open a window of app `app_id` again (after a restart): the
+  launch options of the menu item or desktop icon that opens it, or nil.
+  """
+  def relaunch(app_id) do
+    (Enum.filter(@menu, &match?({_, _, [_ | _]}, &1)) ++ [{"Terminal", :terminal, []}] ++ icons())
+    |> Enum.map(fn {_, _, opts} -> launch_opts(opts) end)
+    |> Enum.find(&(&1[:app_id] == app_id))
+  end
+
   defp app_id(opts) do
     cond do
       opts[:app] -> opts[:app]

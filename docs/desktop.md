@@ -236,6 +236,23 @@ Photon with a different window manager, styled after Windows 95:
   window, marked *open*: choosing it brings that window to the front
   (restoring it if minimized) instead of opening a second one
 
+### After a restart
+
+When you restart (`reboot`) or power off with the classic desktop
+running, it notes its app windows; the next time you start `classic`,
+those apps open again instead of a terminal. Each window goes back to
+the display it was on (the primary one if that display isn't plugged in
+any more), where it was, at its size, and maximized (or tiled to a
+half), fullscreen or minimized as it was. They stack as they did, so
+each display shows the same window on top, and the window that had the
+focus has it again. Firefox opens once and
+brings back its own windows and tabs; each of them takes its old
+place. Apps open again as from the Start menu: a terminal starts a new
+shell (for tmux sessions, which come back too, see
+[tmux](tmux.html#sessions-come-back-after-a-reboot)). Leaving the
+desktop yourself (Exit Desktop, Ctrl+Alt+Backspace) doesn't keep
+anything: the next `classic` starts fresh.
+
 ### Emoji
 
 Click the yellow smiley beside the clock for the emoji picker: a tab

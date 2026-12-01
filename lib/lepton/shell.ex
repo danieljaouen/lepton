@@ -74,12 +74,21 @@ defmodule Lepton.Shell do
   end
 
   @doc "An interactive (non-login) shell, e.g. inside a multiplexer pane."
-  def interactive(ctx) do
+  def interactive(ctx, opts \\ []) do
     shell = new(ctx, interactive: true) |> load_rc() |> load_history()
-    repl(shell)
+
+    # (a restored tmux pane: the program it was running, run again)
+    shell =
+      case opts[:run] do
+        nil -> shell
+        src -> publish_cwd(shell); eval(src, shell)
+      end
+
+    if shell.exit, do: exit_trap(shell).exit, else: repl(shell)
   end
 
   defp repl(shell) do
+    publish_cwd(shell)
     {notices, shell} = Exec.reap(shell)
     Enum.each(notices, &Lepton.IO.puts(shell.ctx.stderr, &1))
     flush_signals()
@@ -142,6 +151,14 @@ defmodule Lepton.Shell do
                 end
             end
         end
+    end
+  end
+
+  # (tmux saves where each pane's shell is: Lepton.Mux.Resurrect)
+  defp publish_cwd(%{ctx: %{pid: pid, cwd: cwd}}) do
+    if Process.get(:lsh_published_cwd) != cwd do
+      Process.put(:lsh_published_cwd, cwd)
+      Lepton.Proc.put(pid, cwd: cwd)
     end
   end
 

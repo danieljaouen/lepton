@@ -991,9 +991,99 @@ defmodule Lepton.Git do
             {:ok, "Already up to date (local branch is ahead)."}
 
           _ ->
-            {:error, "Not possible to fast-forward: the branches have diverged, and Lepton's git merges by fast-forward only.\nTo put your commits on top: git reset --soft HEAD~N (N: your commits), git stash, git pull, git stash pop, git commit.\n(Or merge on GitHub: gh pr create, gh pr merge.)"}
+            {:error, "Not possible to fast-forward: the branches have diverged, and Lepton's git merges by fast-forward only.\nTo put your commits on top: git pull --rebase.\n(Or merge on GitHub: gh pr create, gh pr merge.)"}
         end
     end
+  end
+
+  # -- rebase ---------------------------------------------------------------------------------
+
+  @doc """
+  Put the current branch's own commits on top of `upstream` (a sha),
+  as `git rebase` does when they don't clash: each is made again on
+  `upstream` (its author and message kept), with the files it changed.
+  A commit changing a file `upstream` changed too (differently) stops
+  it before anything is changed: `{:error, why}`. Merges aren't
+  replayed. ORIG_HEAD keeps where the branch was.
+  """
+  def rebase(repo, upstream) do
+    head = head_sha(repo)
+
+    cond do
+      head == nil or head == upstream ->
+        fast_forward(repo, upstream)
+
+      not clean?(repo) ->
+        {:error, "cannot rebase: You have unstaged changes. Commit or stash them first."}
+
+      true ->
+        case commits_apart(repo, [head], [upstream]) do
+          {[], _} -> fast_forward(repo, upstream)
+          {_, []} -> {:ok, "Current branch is up to date."}
+          {mine, _} -> replay(repo, head, upstream, chain(repo, head, MapSet.new(mine), []))
+        end
+    end
+  end
+
+  # The branch's own commits oldest first, by their parents (commits made
+  # in the same second can't be ordered by time).
+  defp chain(repo, sha, mine, acc) do
+    if MapSet.member?(mine, sha) do
+      case read_commit(repo, sha).parents do
+        [parent] -> chain(repo, parent, mine, [sha | acc])
+        _ -> [sha | acc]
+      end
+    else
+      acc
+    end
+  end
+
+  defp replay(repo, head, upstream, mine) do
+    commits = Enum.map(mine, &read_commit(repo, &1))
+    base = hd(commits).parents
+
+    with true <- Enum.all?(commits, &(length(&1.parents) == 1)) || {:error, "cannot rebase: the commits to move include a merge"},
+         [base] <- base do
+      tree_of = fn sha -> flatten_tree(repo, read_commit(repo, sha).tree) end
+      base_tree = tree_of.(base)
+      theirs = tree_of.(upstream)
+      changed_upstream = tree_changes(base_tree, theirs)
+
+      result =
+        Enum.reduce_while(commits, {:ok, upstream, theirs}, fn c, {:ok, parent, tree} ->
+          changes = tree_changes(tree_of.(hd(c.parents)), tree_of.(c.sha))
+          clash = Enum.find(changes, fn {path, new} -> Map.has_key?(changed_upstream, path) and changed_upstream[path] != new end)
+
+          if clash do
+            {:halt, {:error, "could not apply #{String.slice(c.sha, 0, 7)}... #{c.subject}: #{elem(clash, 0)} was changed upstream too\nNothing was changed. Merge by hand: git reset --soft HEAD~#{length(commits)}, git stash, git pull, git stash pop, git commit."}}
+          else
+            tree = Enum.reduce(changes, tree, fn {path, :deleted}, t -> Map.delete(t, path); {path, v}, t -> Map.put(t, path, v) end)
+            sha = write_tree(repo, Map.new(tree, fn {p, {mode, s}} -> {p, %{mode: String.to_integer(mode, 8), sha: s}} end))
+            body = ["tree #{sha}\n", "parent #{parent}\n", "author #{c.author}\n", "committer #{identity(repo)}\n", "\n", c.message]
+            {:cont, {:ok, Object.write(repo, :commit, IO.iodata_to_binary(body)), tree}}
+          end
+        end)
+
+      case result do
+        {:ok, new_head, tree} ->
+          File.write!(Path.join(repo.git_dir, "ORIG_HEAD"), head <> "\n")
+          write_worktree(repo, tree_of.(head), tree)
+          update_head(repo, new_head)
+          {:ok, "Successfully rebased #{length(commits)} commit#{if length(commits) == 1, do: "", else: "s"} onto #{String.slice(upstream, 0, 7)}."}
+
+        err ->
+          err
+      end
+    else
+      {:error, _} = err -> err
+      _ -> {:error, "cannot rebase: no common history"}
+    end
+  end
+
+  # What changed from tree `a` to tree `b`: %{path => {mode, sha} | :deleted}.
+  defp tree_changes(a, b) do
+    gone = for {p, _} <- a, not Map.has_key?(b, p), into: %{}, do: {p, :deleted}
+    for({p, v} <- b, a[p] != v, into: gone, do: {p, v})
   end
 
   # -- stash ----------------------------------------------------------------------------------

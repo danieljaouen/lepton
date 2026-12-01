@@ -450,7 +450,8 @@ defmodule Lepton.Git.Remote do
       case Git.resolve_ref(repo, "refs/remotes/#{remote}/#{branch}") do
         nil -> {:ok, fetched}
         sha ->
-          case Git.fast_forward(repo, sha) do
+          # (--rebase: the branch's own commits on top of the remote's)
+          case if(opts[:rebase], do: Git.rebase(repo, sha), else: Git.fast_forward(repo, sha)) do
             {:ok, msg} -> {:ok, fetched <> "\n" <> msg}
             err -> err
           end

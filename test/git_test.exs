@@ -75,6 +75,54 @@ defmodule Lepton.GitTest do
     assert File.read!(Path.join(dir, "f")) == "changed\n"
   end
 
+  # (git pull --rebase does this with the remote's branch)
+  test "rebase: your commits on top of another branch's, unless they change what it changed" do
+    dir = tmp_dir("gitrb")
+    repo = Repo.init(dir)
+    w = fn name, text -> File.mkdir_p!(Path.dirname(Path.join(dir, name))); File.write!(Path.join(dir, name), text) end
+    w.("f", "1\n")
+    w.("site/x", "x\n")
+    Git.add(repo, [dir])
+    {:ok, _} = Git.commit(repo, "one")
+    :ok = Git.create_branch(repo, "up")
+    :ok = Git.checkout(repo, "up")
+    w.("site/x", "x2\n")
+    Git.add(repo, [dir])
+    {:ok, up} = Git.commit(repo, "upstream moves site")
+    :ok = Git.checkout(repo, "main")
+    w.("f", "mine\n")
+    w.("new/g", "g\n")
+    Git.add(repo, [dir])
+    {:ok, a} = Git.commit(repo, "mine: f and g")
+    File.rm!(Path.join(dir, "new/g"))
+    Git.rm(repo, ["new/g"], true)
+    {:ok, _} = Git.commit(repo, "mine: no g")
+
+    env = %{"HOME" => dotfiles_home()}
+    assert {out, 0} = sh("git rebase up", cwd: dir, env: env)
+    assert out =~ "Successfully rebased 2 commits"
+    [c2, c1] = Git.log(repo, 2)
+    assert {c2.subject, c1.subject} == {"mine: no g", "mine: f and g"}
+    assert c1.parents == [up] and c1.author == Git.read_commit(repo, a).author
+    assert File.read!(Path.join(dir, "f")) == "mine\n" and File.read!(Path.join(dir, "site/x")) == "x2\n"
+    refute File.exists?(Path.join(dir, "new/g"))
+    assert Git.clean?(repo)
+    assert Git.resolve_ref(repo, "ORIG_HEAD") || File.exists?(Path.join(repo.git_dir, "ORIG_HEAD"))
+    assert {"Current branch is up to date.\n", 0} = sh("git rebase up", cwd: dir, env: env)
+
+    # The same file changed on both sides: refused, nothing changed.
+    :ok = Git.checkout(repo, "up")
+    w.("f", "theirs\n")
+    Git.add(repo, [dir])
+    {:ok, _} = Git.commit(repo, "upstream changes f")
+    :ok = Git.checkout(repo, "main")
+    head = Git.head_sha(repo)
+    assert {:error, why} = Git.rebase(repo, Git.rev_parse(repo, "up"))
+    assert why =~ "f was changed upstream too"
+    assert Git.head_sha(repo) == head and File.read!(Path.join(dir, "f")) == "mine\n"
+    assert {_, 1} = sh("git rebase -i up", cwd: dir, env: env)
+  end
+
   test "reset --soft / --mixed / --hard HEAD~1, ORIG_HEAD; stash, catch up with the remote, stash pop merges" do
     dir = tmp_dir("gitreset")
     run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end

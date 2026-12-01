@@ -31,7 +31,7 @@ defmodule Lepton.Commands.Dev do
     end
   end
 
-  defcmd "tmux", "terminal multiplexer (key table from ~/.tmux.conf)", usage: "tmux [new [-s NAME] | attach [-t NAME] | ls | kill-session -t NAME | list-keys]" do
+  defcmd "tmux", "terminal multiplexer (key table from ~/.tmux.conf)", usage: "tmux [new [-s NAME] | attach [-t NAME] | ls | kill-session -t NAME | list-keys | resurrect [save|restore|ls]]" do
     Lepton.Mux.cli(args, ctx)
   end
 
@@ -737,9 +737,12 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd("pull", rest, ctx) do
     repo = repo!(ctx)
     {quiet, rest} = quiet_flag(rest)
+    rebase = Enum.any?(rest, &(&1 in ["-r", "--rebase"]))
+    # (--ff-only: what a pull does without --rebase)
+    rest = Enum.reject(rest, &(&1 in ["-r", "--rebase", "--ff-only", "--no-rebase"]))
     remote = List.first(rest) || "origin"
 
-    case Remote.pull(repo, remote, Enum.at(rest, 1) || Git.current_branch(repo), home: Ctx.home(ctx), env: ctx.env) do
+    case Remote.pull(repo, remote, Enum.at(rest, 1) || Git.current_branch(repo), home: Ctx.home(ctx), env: ctx.env, rebase: rebase) do
       {:ok, msg} -> quiet || IO.puts(ctx, msg); 0
       {:error, e} -> IO.err(ctx, "fatal: #{e}"); 1
     end
@@ -790,7 +793,25 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd("--version", _, ctx), do: git_cmd("version", [], ctx)
   defp git_cmd("help", _, ctx), do: git_usage(ctx)
 
-  defp git_cmd(cmd, _rest, ctx) when cmd in ["rebase", "cherry-pick", "revert"] do
+  defp git_cmd("rebase", [upstream], ctx) when upstream not in ["-i", "--interactive", "--continue", "--abort", "--skip"] do
+    repo = repo!(ctx)
+
+    case Git.rev_parse(repo, upstream) do
+      nil -> IO.err(ctx, "fatal: invalid upstream '#{upstream}'"); 1
+      sha ->
+        case Git.rebase(repo, sha) do
+          {:ok, msg} -> IO.puts(ctx, msg); 0
+          {:error, e} -> IO.err(ctx, e); 1
+        end
+    end
+  end
+
+  defp git_cmd("rebase", _rest, ctx) do
+    IO.err(ctx, "usage: git rebase UPSTREAM (your commits on top of UPSTREAM, when they don't change what it changed; no -i, --continue or --abort)")
+    1
+  end
+
+  defp git_cmd(cmd, _rest, ctx) when cmd in ["cherry-pick", "revert"] do
     IO.err(ctx, "git: '#{cmd}' isn't available in Lepton's git (merges are fast-forward only).")
     IO.err(ctx, "To put your commits on top of the remote's: git reset --soft HEAD~N (N: your commits), git stash, git pull, git stash pop, git commit.")
     1
@@ -808,7 +829,7 @@ defmodule Lepton.Commands.Dev do
     start a working area      init, clone
     work on the current change add, rm, restore, reset, stash
     examine the history        status, log, show, diff, ls-files, cat-file
-    grow and tweak history     branch, checkout, switch, commit, merge (ff), tag
+    grow and tweak history     branch, checkout, switch, commit, merge (ff), rebase, tag
     collaborate (GitHub)       fetch, pull, push, remote, ls-remote
     aliases from ~/.gitconfig  #{ctx |> Ctx.home() |> Config.global() |> Config.section("alias") |> Enum.map_join(" ", &elem(&1, 0))}
     """)
