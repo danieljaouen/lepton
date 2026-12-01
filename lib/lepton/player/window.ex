@@ -13,9 +13,11 @@ defmodule Lepton.Player.Window do
   (`{:start_video, url, seconds, live}`, `:stop_video`) and sends its
   status for the bar; keys and clicks go back to it.
 
-  In a virtual machine the picture is at most 768x672, black around it in
-  a bigger window or full screen, and only it (and the bar) is redrawn:
-  UTM's display stopped showing a bigger moving picture (see
+  Only the picture (and the bar) is redrawn. In a virtual machine whose
+  displays Photon doesn't drive through KMS (`PHOTON_KMS=0`, a plain
+  framebuffer) the picture is at most 768x672, black around it in a
+  bigger window or full screen: UTM's display stopped showing a bigger
+  moving picture written through the framebuffer device (see
   `Lepton.SNES.Window`). Each picture goes once the compositor has shown
   the last (its frame callback).
 
@@ -102,7 +104,7 @@ defmodule Lepton.Player.Window do
       pointer: {0, 0},
       last_click: nil,
       fullscreen: false,
-      cap: Keyword.get_lazy(opts, :max_picture, fn -> if Lepton.Sys.qemu?(), do: @vm_picture end),
+      cap: Keyword.get_lazy(opts, :max_picture, fn -> if Lepton.Sys.qemu?() and not Lepton.Photon.kms?(), do: @vm_picture end),
       cleared: false,
       shown: nil,
       last_bar: nil,

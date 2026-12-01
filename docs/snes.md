@@ -90,11 +90,11 @@ and Series pads, and Nintendo's, aren't supported yet.
 
 The games themselves are yours to bring: Lepton doesn't come with any.
 
-In a virtual machine the picture is at most three times the SNES's
-(768x672): full screen, or a bigger window, shows it that size in the
-middle, black around it. UTM's display stopped showing a bigger moving
-picture (the screen kept its old one while the game played on); on a
-computer of its own, the picture fills the screen. Any size shows every
-frame the game makes (60 a second), as fast as the display shows them.
+The picture fills the window, or the screen, at the SNES's shape (8:7),
+black at the sides. Any size shows every frame the game makes (60 a
+second), as fast as the display shows them. (In a virtual machine whose
+desktop doesn't draw through KMS, `PHOTON_KMS=0`, the picture is at most
+three times the SNES's, 768x672, black around it: UTM's display stopped
+showing a bigger moving picture drawn that way.)
 
 <!-- commands: snes -->

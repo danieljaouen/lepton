@@ -1693,6 +1693,15 @@ defmodule Lepton.PhotonTest do
     Client.close(win.c)
   end
 
+  test "kms?: whether the desktop draws every display through KMS (videos and games in a VM size themselves by it)" do
+    refute Process.whereis(Photon)
+    refute Photon.kms?()
+    # a desktop on a file (as on a plain framebuffer): no
+    {ph, _out, _env} = start_photon(name: Photon)
+    assert Process.whereis(Photon) == ph
+    refute Photon.kms?()
+  end
+
   # Inside Lepton: a virtio-gpu display (the self-tests' VM has one, when
   # its QEMU does), driven through DRM: Photon's pixels go to a dumb
   # buffer the display shows, and the kernel hears which rectangles changed.

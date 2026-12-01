@@ -290,6 +290,22 @@ defmodule Lepton.Photon do
   @doc "The displays: `%{mode, displays: [%{path, driver, width, height, x, y}]}`."
   def displays(server), do: GenServer.call(server, :displays)
 
+  @doc """
+  Whether the running desktop draws every display through KMS (false
+  when it isn't running). In a virtual machine, programs that redraw a
+  big area every frame (video, games) keep it to 768x672 otherwise: UTM
+  stopped showing bigger moving pictures written through the
+  framebuffer device, and shows them through KMS.
+  """
+  def kms? do
+    case Process.whereis(__MODULE__) do
+      nil -> false
+      pid -> Enum.all?(displays(pid).displays, &(&1.via == :kms))
+    end
+  catch
+    :exit, _ -> false
+  end
+
   @doc "Extend the desktop across the displays (`:extend`) or mirror it (`:mirror`)."
   def display_mode(server, mode) when mode in [:extend, :mirror], do: GenServer.call(server, {:display_mode, mode}, 30_000)
 

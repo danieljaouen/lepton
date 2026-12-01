@@ -68,9 +68,11 @@ The keys, in the terminal and in the window:
 | `q`, Esc | stop (in the window: close it) |
 
 A click on the picture pauses; a click on the progress line goes there.
-In a virtual machine, a video is at most 768 pixels wide and 672 tall,
-black around it in a bigger window or full screen: UTM's display stopped
-showing a bigger moving picture.
+A video fills its window, or the screen. (In a virtual machine whose
+desktop doesn't draw through KMS, `PHOTON_KMS=0`, it is at most 768
+pixels wide and 672 tall, black around it: UTM's display stopped showing
+a bigger moving picture drawn that way. See [How the screen is
+drawn](desktop.html#how-the-screen-is-drawn).)
 When a video ends, its window stays, on its last picture: Space (or a
 click) plays it again; closing the window ends it, and `play` goes on to
 the next file. `open video.mp4` opens a video (or music) in the Media

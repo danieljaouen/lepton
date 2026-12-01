@@ -278,7 +278,7 @@ defmodule Lepton.MediaPlayerTest do
   end
 
   @tag timeout: 120_000
-  test "the window's picture: all of the video area, or (in a virtual machine) at most 768x672 in the middle" do
+  test "the window's picture: all of the video area, or (in a VM without KMS) at most 768x672 in the middle" do
     assert Window.box(1280, 770, nil) == {0, 0, 1280, 770}
     assert Window.box(1280, 770, {768, 672}) == {256, 49, 768, 672}
     assert Window.box(640, 360, {768, 672}) == {0, 0, 640, 360}

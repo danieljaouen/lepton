@@ -122,12 +122,12 @@ defmodule Lepton.SNES.Window do
     # buttons go with the keyboard's.
     pads = if opts[:pads] != false, do: Lepton.SNES.Pads.start(self())
     Process.send_after(self(), :watchdog, @watchdog_ms)
-    # In a virtual machine, the picture is at most 3x (768x672), in a
-    # bigger window or full screen black around it: UTM's display (SPICE)
-    # stopped showing a bigger moving picture (914x800, full screen at
-    # 1280x800) while smaller ones played on. On a computer of its own,
-    # as big as the window.
-    cap = Keyword.get_lazy(opts, :max_picture, fn -> if Lepton.Sys.qemu?(), do: @vm_picture end)
+    # As big as the window. In a virtual machine whose displays Photon
+    # writes through their framebuffer devices (PHOTON_KMS=0), at most 3x
+    # (768x672), black around it: UTM's display (SPICE) stopped showing a
+    # bigger moving picture (914x800, full screen at 1280x800) written
+    # that way, while smaller ones played on. Through KMS it shows them.
+    cap = Keyword.get_lazy(opts, :max_picture, fn -> if Lepton.Sys.qemu?() and not Lepton.Photon.kms?(), do: @vm_picture end)
     if cap, do: (fn {cw, ch} -> Port.command(port, <<?C, cw::16, ch::16>>) end).(cap)
     Map.merge(st, %{port: port, audio: nil, pads: pads, pad: %{0 => 0, 1 => 0}, cap: cap})
   end
