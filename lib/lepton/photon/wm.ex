@@ -16,7 +16,10 @@ defmodule Lepton.Photon.WM do
       changes
     * input: `click/5` and `motion/3` see the pointer before the windows
       do, `desktop_click/4` gets clicks that reach the desktop, and
-      `menu/2` answers the menu key (Ctrl+Esc)
+      `menu/2` answers the menu key (Ctrl+Esc); the optional `search/2`
+      answers Ctrl+Alt+Space, and `key/3` sees keys (named as
+      `Lepton.Wayland.Keymap.key_name/3` does) before the focused window:
+      `{:handled, state, actions}` keeps one from it
 
   Window managers return actions for Photon to carry out: `{:focus, key}`
   (also restores a minimized window), `{:minimize, key}`,
@@ -46,7 +49,9 @@ defmodule Lepton.Photon.WM do
   @callback motion(term, list, {number, number}) :: term
   @callback menu(term, list) :: term
   @callback typed(term, :typed | :copied, String.t()) :: term
-  @optional_callbacks typed: 3
+  @callback search(term, list) :: term
+  @callback key(term, list, String.t()) :: {:handled, term, list} | {:pass, term, list}
+  @optional_callbacks typed: 3, search: 2, key: 3
 
   @doc "The window manager called `name` (`\"photon\"`, `\"classic\"`)."
   def get("classic"), do: Lepton.Photon.WM.Classic

@@ -920,48 +920,59 @@ defmodule Lepton.PhotonTest do
     assert Enum.any?(evs, &match?({_, "xdg_toplevel", :configure, [w, h, _]} when w == 640 - bw and h == 480 - 28 - bh, &1)) or
              match?([%{maximized: true, x: 0, y: 0} | _], Photon.info(ph).windows)
 
+    # Ctrl+Alt+J: the bottom half of the work area, above the taskbar; again: back.
+    ctrl_alt_j = fn -> for {k, down} <- [{29, true}, {56, true}, {36, true}, {36, false}, {56, false}, {29, false}], do: Photon.input(ph, {:key, k, down}) end
+    ctrl_alt_j.()
+    Photon.sync(ph)
+    assert Enum.any?(Photon.info(ph).windows, &match?(%{focused: true, tile: :bottom, x: 0, y: 226}, &1))
+    ctrl_alt_j.()
+    Photon.sync(ph)
+    assert Enum.any?(Photon.info(ph).windows, &match?(%{focused: true, tile: nil, maximized: false, x: x} when x == top.x, &1))
+    # (maximized again, as it was)
+    click.(top.x + fw - 32, top.y + 10)
+
     # The Start menu: Firefox first, then Firefox (Tor), Terminal; Ctrl+Esc opens it too.
     menu_top = 480 - 28 - 398 + 2
     click.(20, 470)
     Photon.sync(ph)
     assert pixel_at(out, 100, 480 - 28 - 20) == Render.rgb("#c0c0c0")
     click.(80, menu_top + 10)
-    assert_receive {:spawned, [app: "firefox", title: "Firefox"]}, 1000
+    assert_receive {:spawned, [app_id: _, app: "firefox", title: "Firefox"]}, 1000
     # Firefox (Tor), the second: Firefox through Tor (or what's missing for it)
     click.(20, 470)
     click.(80, menu_top + 3 + 24 + 10)
-    assert_receive {:spawned, [tor_firefox: true, title: "Firefox (Tor)"]}, 1000
+    assert_receive {:spawned, [app_id: _, tor_firefox: true, title: "Firefox (Tor)"]}, 1000
     click.(20, 470)
     click.(80, menu_top + 3 + 2 * 24 + 10)
-    assert_receive {:spawned, []}, 1000
+    assert_receive {:spawned, [app_id: "lepton.term"]}, 1000
     # The Typst Editor, the fifth: le on a Typst file
     click.(20, 470)
     click.(80, menu_top + 3 + 4 * 24 + 10)
-    assert_receive {:spawned, [command: "le --typst", title: "Typst Editor"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "le --typst", title: "Typst Editor"]}, 1000
     # The Media Player, the seventh: play's folder view in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 6 * 24 + 10)
-    assert_receive {:spawned, [command: "play", title: "Media Player"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "play", title: "Media Player"]}, 1000
     # IRC, the tenth: irc in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 9 * 24 + 10)
-    assert_receive {:spawned, [command: "irc", title: "IRC"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "irc", title: "IRC"]}, 1000
     # SNES, the eleventh: the game chooser in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 10 * 24 + 10)
-    assert_receive {:spawned, [command: "snes", title: "SNES"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "snes", title: "SNES"]}, 1000
     # Burn ISO, the twelfth: burn in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 11 * 24 + 10)
-    assert_receive {:spawned, [command: "burn", title: "Burn ISO"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "burn", title: "Burn ISO"]}, 1000
     # Printers, the thirteenth: the chooser in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 12 * 24 + 10)
-    assert_receive {:spawned, [command: "printers" <> _, title: "Printers"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "printers" <> _, title: "Printers"]}, 1000
     # Passwords, the fourteenth: the password manager's window
     click.(20, 470)
     click.(80, menu_top + 3 + 13 * 24 + 10)
-    assert_receive {:spawned, [vault: true, title: "Passwords"]}, 1000
+    assert_receive {:spawned, [app_id: _, vault: true, title: "Passwords"]}, 1000
     for {k, down} <- [{29, true}, {1, true}, {1, false}, {29, false}], do: Photon.input(ph, {:key, k, down})
     Photon.sync(ph)
     assert pixel_at(out, 100, 480 - 28 - 20) == Render.rgb("#c0c0c0")
@@ -985,22 +996,90 @@ defmodule Lepton.PhotonTest do
     # The Text Editor icon (the third) opens le.
     click.(500, 300)
     assert double.(60, 12 + 2 * 76 + 20)
-    assert_receive {:spawned, [command: "le", title: "Text Editor"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "le", title: "Text Editor"]}, 1000
     # ... Burn ISO (the eleventh: at the top of the third column, each
     # holding five above this screen's taskbar), and Passwords below it.
     assert Classic.icon_rect(10, 480) == {252, 12, 112, 56}
     assert Classic.icon_rect(8, 400) == {252, 12, 112, 56}
     assert double.(300, 12 + 20)
-    assert_receive {:spawned, [command: "burn", title: "Burn ISO"]}, 1000
+    assert_receive {:spawned, [app_id: _, command: "burn", title: "Burn ISO"]}, 1000
     # (its left edge: a test window covers the rest)
     assert double.(258, 12 + 76 + 20)
-    assert_receive {:spawned, [vault: true, title: "Passwords"]}, 1000
+    assert_receive {:spawned, [app_id: _, vault: true, title: "Passwords"]}, 1000
 
     # Exit Desktop... quits.
     ref = Process.monitor(ph)
     click.(20, 470)
     click.(80, 480 - 28 - 10)
     assert_receive {:DOWN, ^ref, _, _, :normal}, 2000
+  end
+
+  test "the classic search (Ctrl+Alt+Space): apps and windows; an open app's window is focused, not opened again" do
+    alias Lepton.Photon.WM.Classic
+    me = self()
+    {ph, out, env} = start_photon(wm: "classic", size: {640, 480}, spawn: fn opts -> send(me, {:spawned, opts}) end)
+    keys = fn codes -> for code <- codes, down <- [true, false], do: Photon.input(ph, {:key, code, down}) end
+    search = fn -> for {k, down} <- [{29, true}, {56, true}, {57, true}, {57, false}, {56, false}, {29, false}], do: Photon.input(ph, {:key, k, down}) end
+    spot = fn -> Photon.sync(ph); :sys.get_state(ph).wm_state.spot end
+
+    # A "System Monitor" (its app id, as the desktop opens it), then another window on top.
+    mon = window(env, 100, 50, Render.px(1, 1, 1))
+    Client.request(mon.c, mon.top, :set_app_id, ["lepton.system-monitor"])
+    _other = window(env, 100, 50, Render.px(2, 2, 2))
+    Photon.sync(ph)
+    focused = fn -> Enum.find(Photon.info(ph).windows, & &1.focused).app_id end
+    assert focused.() == nil
+
+    # Which: the open window as its app, not a second System Monitor; the rest by name.
+    info = [%{key: :k, title: "top - 3 tasks", app_id: "lepton.system-monitor"}]
+    assert [%{label: "System Monitor", detail: "top - 3 tasks", action: {:focus, :k}}] = Classic.spot_items(info, "system")
+    assert [%{label: "Media Player", action: {:spawn, [app_id: "lepton.media-player", command: "play", title: "Media Player"]}}] = Classic.spot_items(info, "media")
+    assert [%{label: "Text Editor"} | _] = Classic.spot_items(info, "te")
+    assert [%{label: "Firefox"}, %{label: "Firefox (Tor)"} | _] = Classic.spot_items(info, "ffx")
+    assert Classic.spot_items(info, "zzz") == []
+    assert Enum.count(Classic.spot_items(info, ""), &(&1.label == "System Monitor")) == 1
+
+    # Ctrl+Alt+Space, "syst", Return: the System Monitor's window comes forward.
+    search.()
+    assert %{query: ""} = spot.()
+    Photon.sync(ph)
+    assert pixel_at(out, 320, 480 * 0 + div(480 - 28, 5) + 3) == Render.rgb("#c0c0c0")
+    keys.([31, 21, 31, 20])
+    assert %{query: "syst"} = spot.()
+    keys.([28])
+    assert spot.() == nil
+    assert focused.() == "lepton.system-monitor"
+    refute_received {:spawned, _}
+
+    # "media", Down/Up, Backspace, Return: opens the Media Player.
+    search.()
+    keys.([50, 18, 32, 23, 30, 30, 14])
+    assert %{query: "media"} = spot.()
+    keys.([108, 103, 28])
+    assert_receive {:spawned, [app_id: "lepton.media-player", command: "play", title: "Media Player"]}, 1000
+
+    # Esc closes it; so does Ctrl+Alt+Space again, and a click outside it.
+    search.()
+    keys.([1])
+    assert spot.() == nil
+    search.()
+    search.()
+    assert spot.() == nil
+    search.()
+    Photon.input(ph, {:abs_px, 5, 5, 0})
+    Photon.input(ph, {:button, 0x110, true})
+    Photon.input(ph, {:button, 0x110, false})
+    assert spot.() == nil
+
+    # A click on a result opens it (the first, with nothing typed: the open windows).
+    search.()
+    keys.([31, 21, 31])
+    {x, y} = {div(640 - 480, 2) + 100, div(480 - 28, 5) + 36 + 5}
+    Photon.input(ph, {:abs_px, x, y, 0})
+    Photon.input(ph, {:button, 0x110, true})
+    Photon.input(ph, {:button, 0x110, false})
+    assert spot.() == nil
+    refute_received {:spawned, _}
   end
 
   # A window's process killed (not closed): its connection goes with it,
@@ -1340,6 +1419,58 @@ defmodule Lepton.PhotonTest do
     assert [%{x: 0, y: 0, maximized: true}] = Photon.info(ph).windows
     for {code, down} <- [{56, true}, {42, true}, {106, true}, {106, false}, {42, false}, {56, false}], do: Photon.input(ph, {:key, code, down})
     assert [%{x: 640, y: 0}] = Photon.info(ph).windows
+
+    {_evs, c} = events(c)
+
+    # Ctrl+Alt+F, H, L, K, J: maximized, or a half of the display; the same key again puts it back.
+    Client.request(c, a.top, :unset_maximized, [])
+    Photon.sync(ph)
+    [%{x: ox, y: oy, maximized: false, width: ow, height: oh}] = Photon.info(ph).windows
+    ctrl_alt = fn code -> for {k, down} <- [{29, true}, {56, true}, {code, true}, {code, false}, {56, false}, {29, false}], do: Photon.input(ph, {:key, k, down}) end
+    told = fn c, size ->
+      {evs, c} = events(c)
+      assert Enum.any?(evs, fn {id, _, :configure, [w, h, _]} -> id == a.top and [w, h] == size; _ -> false end), inspect({size, evs})
+      c
+    end
+
+    # (it's on the second display)
+    assert ox >= 640
+    ctrl_alt.(38)
+    c = told.(c, [160 - bw, 200 - bh])
+    assert [%{x: 800, y: 0, maximized: true, tile: :right}] = Photon.info(ph).windows
+    # (none further right)
+    ctrl_alt.(106)
+    assert [%{x: 800, y: 0}] = Photon.info(ph).windows
+    # Ctrl+Alt+Left: the display to the left, the same half of it
+    ctrl_alt.(105)
+    c = told.(c, [320 - bw, 400 - bh])
+    assert [%{x: 320, y: 0, tile: :right}] = Photon.info(ph).windows
+    ctrl_alt.(106)
+    c = told.(c, [160 - bw, 200 - bh])
+    assert [%{x: 800, y: 0, tile: :right}] = Photon.info(ph).windows
+    ctrl_alt.(105)
+    c = told.(c, [320 - bw, 400 - bh])
+    ctrl_alt.(36)
+    c = told.(c, [640 - bw, 200 - bh])
+    assert [%{x: 0, y: 200, tile: :bottom}] = Photon.info(ph).windows
+    ctrl_alt.(37)
+    c = told.(c, [640 - bw, 200 - bh])
+    assert [%{x: 0, y: 0, tile: :top}] = Photon.info(ph).windows
+    ctrl_alt.(35)
+    c = told.(c, [320 - bw, 400 - bh])
+    assert [%{x: 0, y: 0, tile: :left}] = Photon.info(ph).windows
+    ctrl_alt.(33)
+    c = told.(c, [640 - bw, 400 - bh])
+    assert [%{x: 0, y: 0, maximized: true, tile: nil}] = Photon.info(ph).windows
+    # again: back where it was before any of them
+    ctrl_alt.(33)
+    c = told.(c, [ow, oh])
+    assert [%{x: ^ox, y: ^oy, maximized: false, tile: nil}] = Photon.info(ph).windows
+    ctrl_alt.(35)
+    c = told.(c, [160 - bw, 200 - bh])
+    ctrl_alt.(35)
+    _c = told.(c, [ow, oh])
+    assert [%{x: ^ox, y: ^oy, maximized: false}] = Photon.info(ph).windows
 
     # Mirrored: one 640x400 desktop, shown at half size on the second display.
     assert %{mode: :mirror} = Photon.display_mode(ph, :mirror)

@@ -138,7 +138,8 @@ pointer (UTM's and QEMU's tablet) belongs to one display. UTM has one,
 for the first display. `mix lepton.qemu --displays 2` gives each window
 its own. To move a window from the keyboard, press **Alt+Shift+Right**
 (or **Left**): the focused window moves to the next (or previous)
-display.
+display. **Ctrl+Alt+Right** (or **Left**) moves it to the display beside
+it on that side.
 
 **Mirrored**: every display shows the primary display's picture, scaled
 to fit and centred, with black bars where the shapes differ.

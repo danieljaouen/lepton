@@ -22,7 +22,9 @@ defmodule Lepton.Photon do
     delivered to clients as `wl_keyboard`/`wl_pointer` events with a US
     XKB keymap (`Lepton.Wayland.Keymap`).
   * **Keys**: Alt+Return opens a terminal, Alt+Tab cycles windows, Alt+F4
-    closes one, Ctrl+Alt+Backspace quits.
+    closes one, Ctrl+Alt+F maximizes, Ctrl+Alt+H/L/K/J fill a half of
+    the display, Ctrl+Alt+Left/Right move to the display beside,
+    Ctrl+Alt+Backspace quits.
 
   Buffers are copied when committed (from the client's memory file) and
   released at once, so clients never wait on Photon. Lepton's own clients
@@ -96,7 +98,7 @@ defmodule Lepton.Photon do
     # x, y: the frame's top-left (toplevels) or the content's (popups)
     # seq: the order windows opened in (taskbars keep it)
     # fullscreen: nil, or where the window was and its size, to go back to
-    defstruct [:key, :kind, :x, :y, :title_rows, :parent, :seq, maximized: nil, fullscreen: nil, minimized: false]
+    defstruct [:key, :kind, :x, :y, :title_rows, :parent, :seq, maximized: nil, tile: nil, fullscreen: nil, minimized: false]
   end
 
   defstruct [
@@ -340,7 +342,7 @@ defmodule Lepton.Photon do
     windows =
       for w <- Enum.reverse(st.windows) do
         s = surface(st, w.key)
-        %{title: s.title, app_id: s.app_id, kind: w.kind, x: w.x, y: w.y, width: s.w, height: s.h, focused: w.key == st.keyboard_focus, minimized: w.minimized, maximized: w.maximized != nil, fullscreen: w.fullscreen != nil}
+        %{title: s.title, app_id: s.app_id, kind: w.kind, x: w.x, y: w.y, width: s.w, height: s.h, focused: w.key == st.keyboard_focus, minimized: w.minimized, maximized: w.maximized != nil, tile: w.tile, fullscreen: w.fullscreen != nil}
       end
 
     {:reply, %{socket: st.socket_path, clients: clients, windows: windows, output: {st.output.width, st.output.height}, wm: st.wm}, st}
@@ -1400,11 +1402,53 @@ defmodule Lepton.Photon do
 
   defp display_area(st, %Win{x: x, y: y}), do: display_area(st, {x + 40, y + 8})
 
-  # The content size of a window that fills its display's work area.
+  # The part of a display's work area a maximized window fills: all of it
+  # (tile nil), or a half (Ctrl+Alt+h, l, k, j).
+  defp tile_rect({x, y, w, h}, nil), do: {x, y, w, h}
+  defp tile_rect({x, y, w, h}, :left), do: {x, y, div(w, 2), h}
+  defp tile_rect({x, y, w, h}, :right), do: {x + div(w, 2), y, w - div(w, 2), h}
+  defp tile_rect({x, y, w, h}, :top), do: {x, y, w, div(h, 2)}
+  defp tile_rect({x, y, w, h}, :bottom), do: {x, y + div(h, 2), w, h - div(h, 2)}
+
+  defp maximized_rect(st, w), do: tile_rect(display_area(st, w), w.tile)
+
+  # The content size of a window that fills its display's work area (or its half of it).
   defp maximized_size(st, w) do
-    {_ax, _ay, aw, ah} = display_area(st, w)
+    {_ax, _ay, aw, ah} = maximized_rect(st, w)
     {bw, bh} = st.wm.frame_size(0, 0)
     {aw - bw, ah - bh}
+  end
+
+  # A maximized window goes back to its place on its display (after a move
+  # to another display, or a new screen) and is told its size.
+  defp replace_maximized(st, key) do
+    w = window(st, key)
+    {ax, ay, _, _} = maximized_rect(st, w)
+    st |> put_window(%{w | x: ax, y: ay}) |> reconfigure(key) |> redecorate(key)
+  end
+
+  # Ctrl+Alt+f (tile nil), h, l, k, j: the window fills its display's work
+  # area, or a half of it; again (the same key) puts it back where it was.
+  defp arrange(st, key, tile) do
+    case window(st, key) do
+      %Win{kind: :toplevel, fullscreen: nil, maximized: m, tile: ^tile} when m != nil ->
+        maximize(st, key, false)
+
+      %Win{kind: :toplevel, fullscreen: nil} = w ->
+        restore =
+          w.maximized ||
+            (
+              {cw, ch} = content_size(surface(st, key))
+              {w.x, w.y, cw, ch}
+            )
+
+        {ax, ay, _, _} = tile_rect(display_area(st, w), tile)
+        st = damage_window(st, key) |> put_window(%{w | maximized: restore, tile: tile, x: ax, y: ay})
+        st |> reconfigure(key) |> redecorate(key) |> damage_window(key)
+
+      _ ->
+        st
+    end
   end
 
   defp maximize(st, key, on?) do
@@ -1417,13 +1461,13 @@ defmodule Lepton.Photon do
         {cw, ch} = content_size(surface(st, key))
 
         if on? do
-          st = damage_window(st, key) |> put_window(%{w | maximized: {w.x, w.y, cw, ch}, x: ax, y: ay})
+          st = damage_window(st, key) |> put_window(%{w | maximized: {w.x, w.y, cw, ch}, tile: nil, x: ax, y: ay})
           {mw, mh} = maximized_size(st, window(st, key))
           configure(st, key, mw, mh, [@maximized, @activated]) |> redecorate(key) |> damage_window(key)
         else
           case w.maximized do
             {x, y, pw, ph} ->
-              st = damage_window(st, key) |> put_window(%{w | maximized: nil, x: x, y: y})
+              st = damage_window(st, key) |> put_window(%{w | maximized: nil, tile: nil, x: x, y: y})
               configure(st, key, pw, ph, [@activated]) |> redecorate(key)
 
             nil ->
@@ -1511,8 +1555,7 @@ defmodule Lepton.Photon do
 
           %Win{kind: :toplevel, maximized: m} = w, st when m != nil ->
             {ax, ay, _, _} = display_area(st, %{w | x: min(w.x, screen.width - 1)})
-            st = put_window(st, %{w | x: ax, y: ay})
-            st |> reconfigure(w.key) |> redecorate(w.key)
+            st |> put_window(%{w | x: ax, y: ay}) |> replace_maximized(w.key)
 
           %Win{kind: :toplevel} = w, st ->
             keep_in_work_area(st, w.key)
@@ -1630,7 +1673,7 @@ defmodule Lepton.Photon do
 
   defp wm_info(st) do
     for %Win{kind: :toplevel} = w <- Enum.sort_by(st.windows, & &1.seq), s = surface(st, w.key), s != nil do
-      %{key: w.key, title: s.title || s.app_id || "", focused: w.key == st.keyboard_focus, minimized: w.minimized}
+      %{key: w.key, title: s.title || s.app_id || "", app_id: s.app_id, focused: w.key == st.keyboard_focus, minimized: w.minimized}
     end
   end
 
@@ -2363,6 +2406,8 @@ defmodule Lepton.Photon do
 
   @key_capslock 58
   @key_ctrl_l 29
+  # Ctrl+Alt+f: maximize; h, l, k, j: the left, right, top, bottom half
+  @arrange_keys %{33 => nil, 35 => :left, 38 => :right, 37 => :top, 36 => :bottom}
 
   # `keyboard caps ctrl`: Caps Lock is another (left) Ctrl, for Photon's
   # shortcuts and for programs alike.
@@ -2400,6 +2445,7 @@ defmodule Lepton.Photon do
     alt? = band(st.mods, Keymap.alt() ||| Keymap.super()) != 0
     ctrl? = band(st.mods, Keymap.ctrl()) != 0
     shift? = band(st.mods, Keymap.shift()) != 0
+    ctrl_alt? = ctrl? and band(st.mods, Keymap.alt()) != 0 and not shift?
 
     binding =
       cond do
@@ -2419,11 +2465,18 @@ defmodule Lepton.Photon do
         code == @key_volumeup -> {:volume, 5}
         alt? and shift? and code == @key_right -> {:display, 1}
         alt? and shift? and code == @key_left -> {:display, -1}
+        ctrl_alt? and code == @key_right -> {:display, {:beside, :right}}
+        ctrl_alt? and code == @key_left -> {:display, {:beside, :left}}
+        ctrl_alt? and Map.has_key?(@arrange_keys, code) -> {:arrange, @arrange_keys[code]}
         ctrl? and code == @key_esc -> :menu
+        ctrl_alt? and code == @key_space -> :search
         band(st.mods, Keymap.super()) != 0 and code == @key_space -> :next_source
         shift? and not ctrl? and not alt? and code == @key_space and st.kb.current == "ko" -> :toggle_hangul
         true -> nil
       end
+
+    # (the window manager's own keys first: classic's search, while it's open)
+    wm = if pressed? and binding == nil, do: wm_key(st, code)
 
     cond do
       binding != nil ->
@@ -2432,11 +2485,27 @@ defmodule Lepton.Photon do
       not pressed? and MapSet.member?(st.bound_keys, code) ->
         %{st | bound_keys: MapSet.delete(st.bound_keys, code)}
 
+      wm != nil ->
+        {wm_state, actions} = wm
+        %{st | wm_state: wm_state, bound_keys: MapSet.put(st.bound_keys, code)} |> run_actions(actions) |> schedule()
+
       true ->
         case pressed? && ((composing?(st) && compose(st, code)) || accent(st, code)) do
           %__MODULE__{} = st -> st
           _ -> send_key(st, code, pressed?)
         end
+    end
+  end
+
+  # A key for the window manager (`key/3`, as `Keymap.key_name/3` names
+  # it): `{wm_state, actions}` when it takes it, nil when it goes on.
+  defp wm_key(st, code) do
+    with true <- function_exported?(st.wm, :key, 3),
+         name when name != nil <- Keymap.key_name(code, st.mods, group(st)),
+         {:handled, wm_state, actions} <- st.wm.key(st.wm_state, wm_info(st), name) do
+      {wm_state, actions}
+    else
+      _ -> nil
     end
   end
 
@@ -2603,6 +2672,11 @@ defmodule Lepton.Photon do
   end
   defp run_binding(st, :menu), do: %{st | wm_state: st.wm.menu(st.wm_state, wm_info(st))} |> schedule()
 
+  # Ctrl+Alt+Space: the window manager's search (classic: find an app or a window).
+  defp run_binding(st, :search) do
+    if function_exported?(st.wm, :search, 2), do: %{st | wm_state: st.wm.search(st.wm_state, wm_info(st))} |> schedule(), else: st
+  end
+
   defp run_binding(st, :next) do
     case Enum.filter(st.windows, &(&1.kind == :toplevel)) do
       [first | _] = all when length(all) > 1 -> st |> restore(first.key) |> focus(first.key)
@@ -2618,28 +2692,33 @@ defmodule Lepton.Photon do
 
   # The focused window moves to the next (or previous) display, at the same
   # place on it; a maximized window fills the new display.
-  defp run_binding(st, {:display, step}) do
+  # (Alt+Shift+Right/Left: the next display in order, round and round;
+  # Ctrl+Alt+Right/Left: the display to the right or left of this one, if any)
+  defp run_binding(st, {:display, how}) do
     rects = Screen.rects(st.output)
 
     with key when key != nil <- st.keyboard_focus,
          %Win{kind: :toplevel} = w <- window(st, key),
-         true <- length(rects) > 1 do
-      {fx, fy, _, _} = from = Screen.rect_at(st.output, {w.x + 40, w.y + 8})
-      i = Enum.find_index(rects, &(&1 == from)) || 0
-      {tx, ty, _, _} = Enum.at(rects, rem(i + step + length(rects), length(rects)))
-      st = damage_window(st, key) |> put_window(%{w | x: w.x - fx + tx, y: w.y - fy + ty})
+         true <- length(rects) > 1,
+         from = Screen.rect_at(st.output, {w.x + 40, w.y + 8}),
+         {tx, ty, tw, th} <- next_display(rects, from, how) do
+      {fx, fy, _, _} = from
+      st = damage_window(st, key)
 
       st =
         cond do
           w.fullscreen ->
-            st |> put_window(%{window(st, key) | x: tx, y: ty}) |> reconfigure(key)
+            st |> put_window(%{w | x: tx, y: ty}) |> reconfigure(key)
 
           w.maximized ->
-            {ax, ay, _, _} = display_area(st, window(st, key))
-            st |> put_window(%{window(st, key) | x: ax, y: ay}) |> reconfigure(key) |> redecorate(key)
+            st |> put_window(%{w | x: tx, y: ty}) |> replace_maximized(key)
 
           true ->
-            keep_in_work_area(st, key)
+            # (at the same place on the new display, but all of its title bar on it)
+            {_, _, fw, _} = window_rect(st, w, surface(st, key))
+            x = (w.x - fx + tx) |> min(tx + tw - fw) |> max(tx)
+            y = (w.y - fy + ty) |> min(ty + th - 20) |> max(ty)
+            st |> put_window(%{w | x: x, y: y}) |> keep_in_work_area(key)
         end
 
       damage_window(st, key)
@@ -2648,7 +2727,29 @@ defmodule Lepton.Photon do
     end
   end
 
+  defp run_binding(st, {:arrange, tile}), do: if(st.keyboard_focus, do: arrange(st, st.keyboard_focus, tile), else: st)
+
   defp run_binding(st, :close), do: if(st.keyboard_focus, do: close(st, st.keyboard_focus), else: st)
+
+  # The display a window moves to from `from`: `step` along the list, or the
+  # nearest one beside it (`{:beside, :left | :right}`; those overlapping
+  # it vertically first), nil when there's none that way.
+  defp next_display(rects, from, step) when is_integer(step) do
+    i = Enum.find_index(rects, &(&1 == from)) || 0
+    Enum.at(rects, rem(i + step + length(rects), length(rects)))
+  end
+
+  defp next_display(rects, {fx, fy, fw, fh}, {:beside, side}) do
+    rects
+    |> Enum.filter(fn {x, _, w, _} -> if side == :left, do: x + w <= fx, else: x >= fx + fw end)
+    |> Enum.min_by(
+      fn {x, y, w, h} ->
+        apart = if side == :left, do: fx - (x + w), else: x - (fx + fw)
+        {if(y < fy + fh and y + h > fy, do: 0, else: 1), apart, abs(y - fy)}
+      end,
+      fn -> nil end
+    )
+  end
 
   # The new client talks to us: start it from another process.
   defp launch(st, opts) do

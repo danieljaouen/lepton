@@ -31,6 +31,23 @@ defmodule Lepton.BridgeTest do
     assert out =~ "command not found"
   end
 
+  test "arguments, the directory and the environment that aren't ASCII arrive as they were, whatever the locale", %{path: path, dir: dir} do
+    sub = Path.join(dir, "café")
+    File.mkdir_p!(sub)
+
+    for locale <- ["C", "C.UTF-8"] do
+      env = [{"LC_ALL", locale}, {"LANG", locale}]
+      assert {"a — b ✓\n", 0} = lepton(path, ["echo", "a — b ✓"], env: [{"LEPTON_BRIDGE", path} | env])
+      assert {"x\n", 0} = lepton(path, ["-c", "echo 'a — b' | sed 's/a — b/x/'"], env: [{"LEPTON_BRIDGE", path} | env])
+      # (the shell sets it: the test's own VM may not pass such a value on)
+      escript = System.find_executable("escript") || "/usr/bin/escript"
+      set = "GREETING=$(printf 'h\\303\\251llo \\342\\234\\223') exec #{escript} #{if File.exists?(@client), do: @client, else: "/usr/bin/lepton"} -c 'echo $GREETING'"
+      assert {"héllo ✓\n", 0} = System.cmd("/bin/sh", ["-c", set], env: [{"LEPTON_BRIDGE", path} | env])
+      {out, 0} = lepton(path, ["pwd"], cd: sub, env: [{"LEPTON_BRIDGE", path} | env])
+      assert String.ends_with?(String.trim(out), "café"), inspect({locale, out})
+    end
+  end
+
   test "a command line, and input sent with -i", %{path: path} do
     assert {"a\nb\n", 0} = lepton(path, ["-c", "echo a; echo b | grep b"])
     escript = System.find_executable("escript") || "/usr/bin/escript"

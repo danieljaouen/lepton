@@ -11,13 +11,15 @@ defmodule Lepton.Sed do
 
   Commands: `{addr, cmd}` with addr nil, `{:one, a}`, `{:range, a, b}`
   or `{:not, addr}`, a being `{:line, n}`, `:last`, `{:re, regex}` or
-  (a range's end) `{:plus, n}`; cmd `:d`, `:p`, `:q` or `{:s, regex,
+  (a range's end) `{:plus, n}`; cmd `:d`, `:p`, `:q`, `:n`, `:N`, `:=`,
+  `{:block, i}` (ADDR{: on to command i, its `:close`, when ADDR doesn't
+  select), `{:y, map}`, `{:a | :i | :c, text}` or `{:s, regex,
   replacement, which, print?}` (which: `:all` or the Nth match).
   """
 
   @doc "Parse SCRIPT: `{:ok, commands}` or `{:error, message}`."
   def parse(script, ere \\ false) do
-    {:ok, commands(script, ere, [])}
+    {:ok, script |> commands(ere, []) |> blocks()}
   catch
     {:sed_error, msg} -> {:error, msg}
   end
@@ -27,8 +29,32 @@ defmodule Lepton.Sed do
   defp commands(s, ere, acc) do
     case skip(s) do
       "" -> Enum.reverse(acc)
+      "}" <> rest -> commands(rest, ere, [{nil, :close} | acc])
       s -> {cmd, rest} = command(s, ere); commands(rest, ere, [cmd | acc])
     end
+  end
+
+  # ADDR{ ... }: the `{` becomes `{:block, i}`, i being the index of its
+  # `}` (`:close`), where the commands go on when ADDR doesn't select.
+  defp blocks(cmds) do
+    {closes, open} =
+      cmds
+      |> Enum.with_index()
+      |> Enum.reduce({%{}, []}, fn
+        {{_, :open}, i}, {closes, open} -> {closes, [i | open]}
+        {{_, :close}, _}, {_, []} -> fail("unexpected `}'")
+        {{_, :close}, i}, {closes, [o | open]} -> {Map.put(closes, o, i), open}
+        _, acc -> acc
+      end)
+
+    if open != [], do: fail("unmatched `{'")
+
+    cmds
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {{addr, :open}, i} -> {addr, {:block, closes[i]}}
+      {cmd, _} -> cmd
+    end)
   end
 
   defp skip(<<c, r::binary>>) when c in [?\s, ?\t, ?\n, ?;], do: skip(r)
@@ -99,6 +125,21 @@ defmodule Lepton.Sed do
   defp verb("d" <> r, _), do: {:d, finish(r)}
   defp verb("p" <> r, _), do: {:p, finish(r)}
   defp verb("q" <> r, _), do: {:q, finish(r)}
+  defp verb("n" <> r, _), do: {:n, finish(r)}
+  defp verb("N" <> r, _), do: {:N, finish(r)}
+  defp verb("=" <> r, _), do: {:=, finish(r)}
+  defp verb("{" <> r, _), do: {:open, r}
+
+  # r FILE: the file's contents after the line (as `a` text; none if it
+  # can't be read). FILE runs to the end of the line.
+  defp verb("r" <> r, _) do
+    case String.split(blanks(r), "\n", parts: 2) do
+      [""] -> fail("missing filename in r/R/w/W commands")
+      ["" | _] -> fail("missing filename in r/R/w/W commands")
+      [file] -> {{:r, file}, ""}
+      [file, rest] -> {{:r, file}, rest}
+    end
+  end
 
   defp verb(<<"s", d::utf8, r::binary>>, ere) when d not in [?\n, ?\\] do
     {pat, r} = delimited(r, d, :re)

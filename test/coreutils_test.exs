@@ -198,6 +198,36 @@ defmodule Lepton.CoreutilsTest do
     assert {"x\n", 0} = sed.(~S"p -n", "x\\n")
   end
 
+  test "sed blocks ADDR{...} (nested, with !), n, N and =", %{dir: dir} do
+    sed = fn script, input -> sh("printf '#{input}' | sed #{script}", cwd: dir) end
+    five = "1\\n2\\n3\\n4\\n5\\n"
+    assert {"1\n>2\n>4\n5\n", 0} = sed.(~S"'/2/,/4/{s/^/>/;/3/d}'", five)
+    assert {"2\n2\n", 0} = sed.(~S"-n '/2/{p;p}'", five)
+    assert {"1!\n2\n3\n4\n5!\n", 0} = sed.(~S"'2,4!{s/$/!/}'", five)
+    assert {"1\n2\n3three\n4\n5\n", 0} = sed.(~S"'/3/{/3/{s/$/three/}}'", five)
+    assert {"a\na\na\nb\nb\nb\n", 0} = sed.(~S"'{p};{p}'", "a\\nb\\n")
+    # n: the line printed, the next in its place; N: the next added; =: the line's number
+    assert {"1\n2 (after 1)\n3\n4\n5\n", 0} = sed.(~S"'/1/{n;s/$/ (after 1)/}'", five)
+    assert {"1\n3\n5\n", 0} = sed.(~S"'n;d'", five)
+    assert {"1+2\n3+4\n5\n", 0} = sed.(~S"'$!N;s/\n/+/'", five)
+    assert {"a b\n", 0} = sed.(~S"'/a/{N;s/\n/ /;}'", "a\\nb\\n")
+    assert {"5\n", 0} = sed.(~S"-n '$='", five)
+    assert {"1\na\n2\nb\n", 0} = sed.(~S"'='", "a\\nb\\n")
+    # (a script file: a block over lines, with a\ inside)
+    File.write!(Path.join(dir, "block.sed"), "/^- x/{\nn\na\\\n- added\n}\n")
+    assert {"- x\n  more\n- added\n- end\n", 0} = sed.("-f block.sed", "- x\\n  more\\n- end\\n")
+    assert {out, 1} = sed.(~S"'{p' 2>&1", "a\\n")
+    assert out =~ "unmatched `{'"
+    assert {out, 1} = sed.(~S"'p}' 2>&1", "a\\n")
+    assert out =~ "unexpected `}'"
+    # r FILE: its contents after the line (in a block, too); none when it can't be read
+    File.write!(Path.join(dir, "extra.txt"), "- one\n- two\n")
+    assert {"a\n- one\n- two\nb\n", 0} = sed.(~S"'/a/r extra.txt'", "a\\nb\\n")
+    File.write!(Path.join(dir, "read.sed"), "/a/{\nr extra.txt\n}\n")
+    assert {"a\n- one\n- two\nb\n", 0} = sed.("-f read.sed", "a\\nb\\n")
+    assert {"a\nb\n", 0} = sed.(~S"'1r nothere'", "a\\nb\\n")
+  end
+
   test "sed addresses: ranges (N,M  /a/,/b/  N,$  /a/,+N  0,/a/) and !", %{dir: dir} do
     File.write!(Path.join(dir, "six"), "a\nb\nc\nd\ne\nf\n")
     sed = fn script -> sh("sed #{script} six", cwd: dir) end

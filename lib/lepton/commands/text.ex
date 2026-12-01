@@ -494,12 +494,15 @@ defmodule Lepton.Commands.Text do
 
   # -- sed (Lepton.Sed: s///, p, d, q; addresses and ranges) ------------------------------------
 
-  defcmd "sed", "stream editor (s, y, d, p, a, i, c, q; addresses and ranges)",
+  defcmd "sed", "stream editor (s, y, d, p, a, i, c, q, n, N, =, r, {}; addresses and ranges)",
     usage: "sed [-n] [-i] [-E] [-e SCRIPT]... [-f FILE] [SCRIPT] [FILE...]" do
     with {:ok, opts, scripts, files} <- sed_options(args, %{}, [], ctx),
          {scripts, files} = if(scripts == [] and files != [], do: {[hd(files)], tl(files)}, else: {scripts, files}),
          :ok <- if(scripts == [], do: {:error, "usage: sed [-n] [-i] [-E] [-e SCRIPT]... [SCRIPT] [FILE...]"}, else: :ok),
          {:ok, cmds} <- Lepton.Sed.parse(Enum.join(scripts, "\n"), opts["E"] == true) do
+      # (r FILE: from the working directory)
+      cmds = Enum.map(cmds, fn {addr, {:r, f}} -> {addr, {:r, Ctx.path(ctx, f)}}; c -> c end)
+
       if opts["i"] do
         Enum.reduce(files, 0, fn f, status ->
           path = Ctx.path(ctx, f)
@@ -570,46 +573,100 @@ defmodule Lepton.Commands.Text do
     # (each range's state: nil, :active, or {:until, line}; 0,/RE/ starts active)
     ranges = for {{a, _}, i} <- cmds, match?({:range, {:line, 0}, {:re, _}}, unnot(a)), into: %{}, do: {i, :active}
 
-    lines
-    |> Enum.with_index(1)
-    |> Enum.reduce_while({[], ranges}, fn {line, n}, {out, ranges} ->
-      # (appends: a's text, printed after the line, even with -n)
-      {line, out, action, ranges, appends} =
-        Enum.reduce_while(cmds, {line, out, :print, ranges, []}, fn {{addr, cmd}, i}, {line, out, _, ranges, appends} ->
-          {hit, state} = sed_match(addr, line, n, total, Map.get(ranges, i))
-          ranges = Map.put(ranges, i, state)
+    # (appends: a's text, printed after the line, even with -n)
+    st = %{prog: List.to_tuple(cmds), rest: Enum.with_index(lines, 1), n: 0, total: total, ranges: ranges, out: [], appends: [], quiet: opts["n"] == true}
+    sed_cycles(st) |> Enum.reverse()
+  end
 
-          if hit do
-            case cmd do
-              {:s, re, parts, which, p} ->
-                {new, replaced} = Lepton.Sed.substitute(line, re, parts, which)
-                out = if p and replaced, do: [new | out], else: out
-                {:cont, {new, out, :print, ranges, appends}}
+  # Each cycle: the next line through the script, then printed (unless
+  # -n, d or c) with what `a` appended.
+  defp sed_cycles(%{rest: []} = st), do: st.out
 
-              {:y, map} -> {:cont, {Lepton.Sed.translate(line, map), out, :print, ranges, appends}}
-              {:a, text} -> {:cont, {line, out, :print, ranges, [text | appends]}}
-              {:i, text} -> {:cont, {line, [text | out], :print, ranges, appends}}
-              # (over a range, its text once, at the end; with !, for each line)
-              {:c, text} ->
-                last = not match?({:range, _, _}, addr) or state == nil
-                {:halt, {line, if(last, do: [text | out], else: out), :delete, ranges, appends}}
+  defp sed_cycles(%{rest: [{line, n} | rest]} = st) do
+    {action, line, st} = sed_exec(%{st | rest: rest, n: n}, 0, line)
+    st = st |> sed_flush(if(action in [:print, :quit], do: line))
+    if action == :quit, do: st.out, else: sed_cycles(st)
+  end
 
-              :d -> {:halt, {line, out, :delete, ranges, appends}}
-              :p -> {:cont, {line, [line | out], :print, ranges, appends}}
-              :q -> {:halt, {line, out, :quit, ranges, appends}}
-              _ -> {:cont, {line, out, :print, ranges, appends}}
-            end
-          else
-            {:cont, {line, out, :print, ranges, appends}}
-          end
-        end)
+  # The line (nil: none), unless -n, then the appended text.
+  defp sed_flush(st, line) do
+    out = if line != nil and not st.quiet, do: [line | st.out], else: st.out
+    %{st | out: Enum.reduce(Enum.reverse(st.appends), out, &[&1 | &2]), appends: []}
+  end
 
-      out = if action in [:print, :quit] && !opts["n"], do: [line | out], else: out
-      out = Enum.reverse(appends) |> Enum.reduce(out, &[&1 | &2])
-      if action == :quit, do: {:halt, {out, ranges}}, else: {:cont, {out, ranges}}
-    end)
-    |> elem(0)
-    |> Enum.reverse()
+  # Command pc on the line: `{:print | :delete | :quit, line, st}` at the end.
+  defp sed_exec(st, pc, line) when pc >= tuple_size(st.prog), do: {:print, line, st}
+
+  defp sed_exec(st, pc, line) do
+    {{addr, cmd}, i} = elem(st.prog, pc)
+    {hit, state} = sed_match(addr, line, st.n, st.total, Map.get(st.ranges, i))
+    st = %{st | ranges: Map.put(st.ranges, i, state)}
+    next = pc + 1
+
+    case {hit, cmd} do
+      # (ADDR{ that doesn't select: on after its })
+      {false, {:block, close}} ->
+        sed_exec(st, close + 1, line)
+
+      {false, _} ->
+        sed_exec(st, next, line)
+
+      {true, {:s, re, parts, which, p}} ->
+        {new, replaced} = Lepton.Sed.substitute(line, re, parts, which)
+        st = if p and replaced, do: %{st | out: [new | st.out]}, else: st
+        sed_exec(st, next, new)
+
+      {true, {:y, map}} ->
+        sed_exec(st, next, Lepton.Sed.translate(line, map))
+
+      {true, {:a, text}} ->
+        sed_exec(%{st | appends: [text | st.appends]}, next, line)
+
+      {true, {:r, path}} ->
+        case File.read(path) do
+          {:ok, ""} -> sed_exec(st, next, line)
+          {:ok, text} -> sed_exec(%{st | appends: [String.replace_suffix(text, "\n", "") | st.appends]}, next, line)
+          {:error, _} -> sed_exec(st, next, line)
+        end
+
+      {true, {:i, text}} ->
+        sed_exec(%{st | out: [text | st.out]}, next, line)
+
+      # (over a range, its text once, at the end; with !, for each line)
+      {true, {:c, text}} ->
+        last = not match?({:range, _, _}, addr) or state == nil
+        {:delete, line, if(last, do: %{st | out: [text | st.out]}, else: st)}
+
+      {true, :d} ->
+        {:delete, line, st}
+
+      {true, :p} ->
+        sed_exec(%{st | out: [line | st.out]}, next, line)
+
+      {true, :=} ->
+        sed_exec(%{st | out: [Integer.to_string(st.n) | st.out]}, next, line)
+
+      {true, :q} ->
+        {:quit, line, st}
+
+      # n: print the line (unless -n), the next one in its place; N: the
+      # next one added to it after a newline. With no next line, as GNU
+      # sed: printed, and the end.
+      {true, :n} ->
+        case st.rest do
+          [] -> {:quit, line, st}
+          [{l, n} | rest] -> sed_exec(%{sed_flush(st, line) | rest: rest, n: n}, next, l)
+        end
+
+      {true, :N} ->
+        case st.rest do
+          [] -> {:quit, line, st}
+          [{l, n} | rest] -> sed_exec(%{st | rest: rest, n: n}, next, line <> "\n" <> l)
+        end
+
+      {true, _} ->
+        sed_exec(st, next, line)
+    end
   end
 
   defp unnot({:not, a}), do: a

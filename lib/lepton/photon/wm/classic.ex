@@ -6,7 +6,7 @@ defmodule Lepton.Photon.WM.Classic do
   close buttons; a teal desktop with icons (double-click to open); a
   taskbar with a Start button and menu, a button for each window (click
   to focus, again to minimize), a tray (Wi-Fi, Bluetooth, the volume,
-  an emoji picker) and a clock. Ctrl+Esc opens the Start menu. Drawn with `Lepton.Photon.Canvas` and Lepton's own pixel art.
+  an emoji picker) and a clock. Ctrl+Esc opens the Start menu; Ctrl+Alt+Space, the search (apps and open windows). Drawn with `Lepton.Photon.Canvas` and Lepton's own pixel art.
   """
 
   @behaviour Lepton.Photon.WM
@@ -71,7 +71,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   # The taskbar is on the primary display (`bar_w` wide); the desktop may extend past it.
-  def init(w, h, {pw, _ph}), do: %{w: w, h: h, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil}
+  def init(w, h, {pw, _ph}), do: %{w: w, h: h, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil, spot: nil}
 
   # -- frames ----------------------------------------------------------------------------------
 
@@ -166,7 +166,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   def signature(s, info) do
-    {s.menu, s.hover, s.selected, s.volume, s.wifi, s.bluetooth, s.emoji, s.w, s.h, s.bar_w, clock(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
+    {s.menu, s.hover, s.selected, s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.w, s.h, s.bar_w, clock(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
   end
 
   @impl true
@@ -188,7 +188,7 @@ defmodule Lepton.Photon.WM.Classic do
     above =
       [taskbar(s, info)] ++
         if(s.menu, do: [menu(s)], else: []) ++ if(s.volume, do: [volume_popup(s)], else: []) ++ if(s.wifi, do: [wifi_popup(s)], else: []) ++ if(s.bluetooth, do: [bt_popup(s)], else: []) ++
-        if(s.emoji, do: [emoji_popup(s)], else: [])
+        if(s.emoji, do: [emoji_popup(s)], else: []) ++ if(s.spot, do: [spot_layer(s, info)], else: [])
     {icons, above}
   end
 
@@ -842,6 +842,14 @@ defmodule Lepton.Photon.WM.Classic do
     on_emoji? = on_bar? and px >= tray.emoji - 2 and px < tray.emoji + 18
 
     cond do
+      # The search: a click on a result opens it; anywhere else closes it, and the click goes on.
+      s.spot ->
+        case spot_hit(s, info, pos) do
+          :outside -> click(%{s | spot: nil}, info, pos, 0, double?)
+          {:item, item, _} -> {:handled, %{s | spot: nil}, [item.action]}
+          _ -> {:handled, s, []}
+        end
+
       # The input source: the next one (Photon hears of it and tells the programs).
       on_keyboard? ->
         _ = Lepton.Keyboard.next()
@@ -921,7 +929,7 @@ defmodule Lepton.Photon.WM.Classic do
   end
 
   defp action_for(:quit), do: :quit
-  defp action_for(opts), do: {:spawn, opts}
+  defp action_for(opts), do: {:spawn, launch_opts(opts)}
 
   @impl true
   def desktop_click(s, _info, {px, py}, double?) do
@@ -932,13 +940,20 @@ defmodule Lepton.Photon.WM.Classic do
       end)
 
     case hit do
-      {{_, _, opts}, i} when double? -> {%{s | selected: i}, [{:spawn, opts}]}
+      {{_, _, opts}, i} when double? -> {%{s | selected: i}, [{:spawn, launch_opts(opts)}]}
       {_, i} -> {%{s | selected: i}, []}
       nil -> {%{s | selected: nil}, []}
     end
   end
 
   @impl true
+  def motion(%{spot: %{} = sp} = s, info, pos) do
+    case spot_hit(s, info, pos) do
+      {:item, _, i} when i != sp.sel -> %{s | spot: %{sp | sel: i}}
+      _ -> s
+    end
+  end
+
   def motion(%{menu: true} = s, _info, pos) do
     case menu_hit(s, pos) do
       {i, _} -> %{s | hover: i}
@@ -964,6 +979,213 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   def menu(s, _info), do: %{s | menu: not s.menu, hover: if(s.menu, do: nil, else: 0)}
+
+  # -- the search (Ctrl+Alt+Space) -------------------------------------------------------------------
+
+  @spot_rows 8
+  @spot_row_h 22
+
+  @impl true
+  # Ctrl+Alt+Space opens it (closing the other menus), and closes it again.
+  def search(%{spot: nil} = s, _info), do: %{s | spot: %{query: "", sel: 0, top: 0}, menu: false, hover: nil, volume: false, wifi: false, bluetooth: false, emoji: nil}
+  def search(s, _info), do: %{s | spot: nil}
+
+  @impl true
+  # While the search is open it takes every key: typing narrows the list,
+  # Up/Down (C-p/C-n, Tab) choose, Return opens, Esc (C-g) closes.
+  def key(%{spot: nil} = s, _info, _key), do: {:pass, s, []}
+
+  def key(%{spot: sp} = s, info, key) do
+    items = spot_items(info, sp.query)
+    last = max(length(items) - 1, 0)
+    query = fn q -> {:handled, %{s | spot: %{sp | query: q, sel: 0, top: 0}}, []} end
+
+    case key do
+      k when k in ["ESC", "C-g"] ->
+        {:handled, %{s | spot: nil}, []}
+
+      "RET" ->
+        case Enum.at(items, sp.sel) do
+          nil -> {:handled, s, []}
+          item -> {:handled, %{s | spot: nil}, [item.action]}
+        end
+
+      k when k in ["<down>", "C-n", "C-j", "TAB"] ->
+        {:handled, %{s | spot: spot_select(sp, min(sp.sel + 1, last))}, []}
+
+      k when k in ["<up>", "C-p", "C-k"] ->
+        {:handled, %{s | spot: spot_select(sp, max(sp.sel - 1, 0))}, []}
+
+      "DEL" ->
+        query.(sp.query |> String.graphemes() |> Enum.drop(-1) |> Enum.join())
+
+      "C-u" ->
+        query.("")
+
+      "SPC" ->
+        query.(sp.query <> " ")
+
+      k ->
+        if String.length(k) == 1, do: query.(sp.query <> k), else: {:handled, s, []}
+    end
+  end
+
+  @doc false
+  # The apps (the Start menu's and the desktop's) and the open windows,
+  # those matching `query` first-best. An app with a window open is that
+  # window: choosing it focuses the window rather than opening another.
+  def spot_items(info, query) do
+    apps =
+      (Enum.filter(@menu, &match?({_, _, [_ | _]}, &1)) ++ [{"Terminal", :terminal, []}] ++ icons())
+      |> Enum.uniq_by(&elem(&1, 0))
+      |> Enum.map(fn {label, kind, opts} -> {label, kind, launch_opts(opts)} end)
+
+    windows =
+      for win <- info do
+        case Enum.find(apps, fn {_, _, opts} -> opts[:app_id] == win.app_id end) do
+          {label, kind, _} -> %{label: label, detail: win.title, kind: kind, action: {:focus, win.key}}
+          nil -> %{label: win.title, detail: nil, kind: :terminal, action: {:focus, win.key}}
+        end
+      end
+
+    open = MapSet.new(info, & &1.app_id)
+    rest = for {label, kind, opts} <- apps, not MapSet.member?(open, opts[:app_id]), do: %{label: label, detail: nil, kind: kind, action: {:spawn, opts}}
+
+    q = query |> String.trim() |> String.downcase()
+
+    (windows ++ rest)
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {item, i} ->
+      case spot_score(item, q) do
+        nil -> []
+        score -> [{score, i, item}]
+      end
+    end)
+    |> Enum.sort()
+    |> Enum.map(&elem(&1, 2))
+  end
+
+  # How well an item matches: its name starting with the query, then
+  # containing it, then the window's title containing it, then the
+  # query's letters in order (as fzf matches); nil: not at all.
+  defp spot_score(_item, ""), do: 0
+
+  defp spot_score(item, q) do
+    label = String.downcase(item.label)
+    all = label <> " " <> String.downcase(item.detail || "")
+
+    cond do
+      String.starts_with?(label, q) -> 0
+      String.contains?(label, q) -> 1
+      String.contains?(all, q) -> 2
+      in_order?(String.graphemes(q), String.graphemes(all)) -> 3
+      true -> nil
+    end
+  end
+
+  defp in_order?([], _), do: true
+  defp in_order?(_, []), do: false
+  defp in_order?([c | q], [c | t]), do: in_order?(q, t)
+  defp in_order?(q, [_ | t]), do: in_order?(q, t)
+
+  @doc false
+  # What the desktop opens an app with: its windows' app id too, so the
+  # search knows them (Firefox's own; Lepton's apps: lepton.<title>).
+  def launch_opts(opts), do: Keyword.put_new(opts, :app_id, app_id(opts))
+
+  defp app_id(opts) do
+    cond do
+      opts[:app] -> opts[:app]
+      opts[:tor_firefox] -> "firefox-tor"
+      opts[:vault] -> "lepton.vault"
+      t = opts[:title] -> "lepton." <> (t |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "-"))
+      true -> "lepton.term"
+    end
+  end
+
+  # In the middle of the primary display, a fifth of the way down.
+  defp spot_rect(s, n) do
+    w = min(480, s.bar_w - 24)
+    h = 6 + 26 + 4 + max(min(n, @spot_rows), 1) * @spot_row_h + 6
+    {div(s.bar_w - w, 2), div(s.h - @taskbar, 5), w, h}
+  end
+
+  # Choosing a result scrolls the list (`top`: the first shown) to keep it in sight.
+  defp spot_select(sp, sel), do: %{sp | sel: sel, top: sp.top |> min(sel) |> max(sel - @spot_rows + 1)}
+
+  defp spot_layer(s, info) do
+    sp = s.spot
+    items = spot_items(info, sp.query)
+    {x, y, w, h} = spot_rect(s, length(items))
+    face = Render.rgb(@face)
+    white = Render.rgb(@white)
+    navy = Render.rgb(@navy)
+    dark = Render.rgb(@dark)
+
+    c =
+      Canvas.new(w, h, face)
+      |> Canvas.bevel(0, 0, w, h, :raised)
+      |> Canvas.bevel(6, 6, w - 12, 26, :sunken, @white)
+
+    shown = if sp.query == "", do: {"Search apps and windows", Render.rgb(@shadow)}, else: {sp.query, dark}
+    {text, fg} = shown
+    c = Canvas.text(c, 12, 11, text, fg, white, max_w: w - 28)
+    caret = 12 + if(sp.query == "", do: 0, else: min(Canvas.text_width(sp.query), w - 30))
+    c = Canvas.fill(c, caret, 10, 1, 18, dark)
+
+    first = sp.top
+
+    c =
+      if items == [] do
+        Canvas.text(c, 12, 36 + 3, "Nothing matches.", Render.rgb(@shadow), face)
+      else
+        items
+        |> Enum.with_index()
+        |> Enum.slice(first, @spot_rows)
+        |> Enum.reduce(c, fn {item, i}, c ->
+          ry = 36 + (i - first) * @spot_row_h
+          sel? = i == sp.sel
+          bg = if sel?, do: navy, else: face
+          fg = if sel?, do: white, else: dark
+          dim = if sel?, do: white, else: Render.rgb(@shadow)
+          c = c |> Canvas.fill(4, ry, w - 8, @spot_row_h, bg) |> icon(10, ry + 3, item.kind, 16)
+          tag = if match?({:focus, _}, item.action), do: "open", else: ""
+          tw = Canvas.text_width(tag)
+          lw = Canvas.text_width(item.label)
+          c = Canvas.text(c, 34, ry + 3, item.label, fg, bg, max_w: w - 34 - tw - 20)
+
+          c =
+            if item.detail && item.detail != item.label && 34 + lw + 16 < w - tw - 20,
+              do: Canvas.text(c, 34 + lw + 12, ry + 3, item.detail, dim, bg, max_w: w - tw - 20 - (34 + lw + 12)),
+              else: c
+
+          Canvas.text(c, w - 10 - tw, ry + 3, tag, dim, bg)
+        end)
+      end
+
+    layer(c, x, y)
+  end
+
+  # What a point is: a result (`{:item, item, index}`), elsewhere on the box, or :outside.
+  defp spot_hit(s, info, {px, py}) do
+    items = spot_items(info, s.spot.query)
+    {x, y, w, h} = spot_rect(s, length(items))
+
+    cond do
+      px < x or px >= x + w or py < y or py >= y + h ->
+        :outside
+
+      py >= y + 36 and py < y + 36 + @spot_rows * @spot_row_h ->
+        i = s.spot.top + div(trunc(py) - y - 36, @spot_row_h)
+        case Enum.at(items, i) do
+          nil -> :box
+          item -> {:item, item, i}
+        end
+
+      true ->
+        :box
+    end
+  end
 
   # -- pixel art ---------------------------------------------------------------------------------------
 

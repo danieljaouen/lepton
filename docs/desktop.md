@@ -30,11 +30,16 @@ When you quit, the text console comes back as you left it.
 | Alt+Tab | focus the next window |
 | Alt+F4, or the × button | close the window |
 | Alt+Shift+Right / Left | move the window to the next / previous [display](usb.html) |
+| Ctrl+Alt+Right / Left | move the window to the display to the right / left of this one |
+| Ctrl+Alt+F | maximize the window on its display (again: put it back) |
+| Ctrl+Alt+H / L | the window fills the left / right half of its display (again: put it back) |
+| Ctrl+Alt+K / J | the window fills the top / bottom half of its display (again: put it back) |
 | Super+Space | the next input source: keyboard layout or Korean ([Languages and keyboards](keyboard.html)) |
 | the volume keys | mute, quieter, louder ([Sound](sound.html)) |
 | Print, or Super+Shift+3 | [screenshot](#screenshots) of the whole desktop |
 | Alt+Print, or Super+Shift+5 | screenshot of the focused window |
 | Shift+Print, or Super+Shift+4 | screenshot of a region: drag it, or click a window |
+| Ctrl+Alt+Space | on the classic desktop: [search](#the-classic-desktop) for an app or an open window |
 | Ctrl+Alt+Backspace | quit Photon |
 | click a window | focus it and bring it to the front |
 | drag the title bar (or Alt+drag anywhere) | move the window |
@@ -224,6 +229,12 @@ Photon with a different window manager, styled after Windows 95:
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
   manager), Help and Exit Desktop
+- **search** (Ctrl+Alt+Space): type part of a name to find an app or an
+  open window (letters in order are enough: `sm` finds System Monitor);
+  Up and Down (or Ctrl+P and Ctrl+N) choose, Return or a click opens it,
+  Esc closes the search. An app that is already open is listed as its
+  window, marked *open*: choosing it brings that window to the front
+  (restoring it if minimized) instead of opening a second one
 
 ### Emoji
 

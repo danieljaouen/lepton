@@ -89,6 +89,7 @@ defmodule Lepton.Tor.Firefox do
     Lepton.Users.own(ctx, Path.join(dir, "user.js"))
 
     # (a separate instance: the usual Firefox and this one don't hand pages to each other)
-    Apps.launch("firefox", ["--new-instance", "--profile", dir] ++ urls, ctx)
+    # (--name: its windows' app id, so the desktop tells them from Firefox's own)
+    Apps.launch("firefox", ["--new-instance", "--name", "firefox-tor", "--profile", dir] ++ urls, ctx)
   end
 end

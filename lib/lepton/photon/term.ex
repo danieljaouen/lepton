@@ -94,7 +94,7 @@ defmodule Lepton.Photon.Term do
     {c, xdg} = Client.create(c, wm, :get_xdg_surface, "xdg_surface", [:new, surface])
     {c, top} = Client.create(c, xdg, :get_toplevel, "xdg_toplevel")
     title = opts[:title] || "#{opts[:user] || "root"}@#{Lepton.Sys.hostname()}"
-    c = c |> Client.request(top, :set_title, [title]) |> Client.request(top, :set_app_id, ["lepton.term"])
+    c = c |> Client.request(top, :set_title, [title]) |> Client.request(top, :set_app_id, [opts[:app_id] || "lepton.term"])
     c = Client.request(c, surface, :commit, [])
 
     size = opts[:text_size] || text_size()

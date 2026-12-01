@@ -16,7 +16,9 @@
 %%
 %% At Lepton's own prompt, `lepton` is a command of Lepton's that does the same.
 
-main(Args) ->
+main(Args0) ->
+    %% (the VM may read arguments as Latin-1 bytes: no UTF-8 locale)
+    Args = [text(A) || A <- Args0],
     {Stdin, Rest} = case Args of
         ["-i" | R] -> {true, R};
         ["-n" | R] -> {false, R};
@@ -35,7 +37,8 @@ main(Args) ->
     end,
     case gen_tcp:connect({local, Path}, 0, [binary, {packet, 4}, {active, false}]) of
         {ok, S} ->
-            {ok, Cwd} = file:get_cwd(),
+            {ok, Cwd0} = file:get_cwd(),
+            Cwd = text(Cwd0),
             ok = gen_tcp:send(S, term_to_binary({run, unicode:characters_to_binary(Line), unicode:characters_to_binary(Cwd), Stdin, env()})),
             Stdin andalso spawn_link(fun() -> send_stdin(S) end),
             process_flag(trap_exit, true),
@@ -63,8 +66,22 @@ terminal() ->
 %% The environment, as #{Name => Value} binaries; Lepton drops (again)
 %% what describes the native side.
 env() ->
-    maps:from_list([{unicode:characters_to_binary(K), unicode:characters_to_binary(V)}
+    maps:from_list([{unicode:characters_to_binary(text(K)), unicode:characters_to_binary(text(V))}
                     || KV <- os:getenv(), [K, V] <- [string:split(KV, "=")], not lists:member(K, native_only())]).
+
+%% A string from the system (an argument, the environment, a path) as
+%% characters: when the VM took it as Latin-1, its bytes are UTF-8 to
+%% decode (an em dash came through as three characters, each encoded
+%% again); bytes that aren't UTF-8 stay as they were.
+text(S) ->
+    case file:native_name_encoding() of
+        utf8 -> S;
+        latin1 ->
+            case unicode:characters_to_list(list_to_binary(S)) of
+                L when is_list(L) -> L;
+                _ -> S
+            end
+    end.
 
 native_only() ->
     ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "SHLVL", "_", "TERM", "HOSTNAME",

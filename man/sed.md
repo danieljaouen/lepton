@@ -37,6 +37,15 @@ The commands are:
 - `d`: delete the line (do not print it).
 - `p`: print the line (again).
 - `q`: print the line and stop.
+- `n`: print the line (unless `-n`) and go on with the next one in its
+  place; `N`: add the next line to this one, after a newline (`\n` in a
+  regex). With no next line, both print the line and stop.
+- `=`: print the line's number.
+- `r FILE`: print FILE's contents after the line (as `a` does; nothing if
+  it can't be read). FILE runs to the end of the line.
+- `ADDR{ COMMANDS }`: run COMMANDS (any number, separated by `;` or
+  newlines, blocks inside blocks too) only on the lines ADDR selects:
+  `/^#/{s/#//;p}`, `2,4!{...}`.
 
 Regular expressions are POSIX basic ones, as GNU sed's are: `\(...\)`,
 `\{N,M\}`, `\|`, `\+` and `\?` are the operators, and `(`, `{`, `|`,
@@ -67,6 +76,9 @@ way `[[:digit:]]`-style classes, `\<` and `\>` (word boundaries), and
     sed -e 's/a/b/' -e '/^$/d' list.txt
     sed '$a the last line' notes.txt
     sed '/^server/i # added by setup' config.ini
+    sed '/^\[db\]/,/^\[/{s/^port=.*/port=5432/}' config.ini
+    sed '$!N;s/\n/ /' pairs.txt
+    sed -n '$=' file.txt
 
 ## SEE ALSO
 

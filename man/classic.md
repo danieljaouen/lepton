@@ -8,6 +8,13 @@ button for each window, the Wi-Fi signal, Bluetooth, the volume, an
 emoji picker and a clock; and the Start menu (click Start or press
 Ctrl+Esc).
 
+Ctrl+Alt+Space opens the search: type part of an app's or a window's
+name (its letters in order are enough), choose with Up and Down (or
+Ctrl+P and Ctrl+N), and press Return (or click) to open it; Esc closes
+it. An app that is already open is listed as its window (marked
+*open*): choosing it brings that window forward rather than opening
+another.
+
 A window that goes fullscreen (a video in Firefox) fills its display
 with no frame, over the taskbar while it has the focus.
 

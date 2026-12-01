@@ -29,6 +29,13 @@ For a Windows 95-style desktop with a taskbar and Start menu, run
   window ends its shell and everything running in it.
 - `Alt+Shift+Right`, `Alt+Shift+Left`: move the window to the next or
   previous display.
+- `Ctrl+Alt+Right`, `Ctrl+Alt+Left`: move the window to the display to
+  the right or left of this one (a maximized window fills it).
+- `Ctrl+Alt+F`: maximize the window on its display; again: put it back.
+- `Ctrl+Alt+H`, `Ctrl+Alt+L`: the window fills the left or right half
+  of its display; `Ctrl+Alt+K`, `Ctrl+Alt+J`: the top or bottom half.
+  The same key again puts it back where it was; the other keys move it
+  straight to their place.
 - `Ctrl+Shift+V`: paste in a terminal window (bracketed, for programs
   that ask: the shell keeps pasted lines until Return).
 - `Shift+Enter`: in a terminal window, a new line in the command rather
@@ -40,6 +47,8 @@ For a Windows 95-style desktop with a taskbar and Start menu, run
   `~/Pictures`; `Alt+Print` (`Super+Shift+5`): the focused window;
   `Shift+Print` (`Super+Shift+4`): a region you drag, or a window you
   click (Esc cancels). A notice says where it went.
+- `Ctrl+Alt+Space`: on the classic desktop, search for an app or an open
+  window (classic(1)).
 - `Ctrl+Alt+Backspace`: quit.
 - Drag a title bar (or Alt+drag anywhere) to move a window; drag the
   bottom-right corner (or Alt+right-drag) to resize it.
