@@ -15,6 +15,9 @@ For a Windows 95-style desktop with a taskbar and Start menu, run
 - `term [COMMAND...]`: open a terminal window (running COMMAND instead
   of the shell, if given).
 - `info`: the display size, window manager, clients and windows.
+- `stats`: the last ten seconds of drawing: frames, the time composing
+  and writing them (on average and at most), pixels changed per frame,
+  and how each display is driven.
 - `display extend`, `display mirror`: with two displays, put them side
   by side or show the same picture on both.
 - `screenshot FILE.png`: save the screen as a PNG (`screenshot`(1) does
@@ -59,6 +62,19 @@ Super works in place of Alt.
 
 Programs in Photon's windows get `WAYLAND_DISPLAY` and
 `XDG_RUNTIME_DIR`, so Wayland programs such as Firefox can connect.
+
+`PHOTON_KMS=0`: drive the displays through their framebuffer devices
+(`/dev/fbN`) rather than DRM/KMS, as Photon did before 1.69 (for a
+display that stays dark).
+
+## DISPLAYS
+
+Each display with a DRM driver (virtio-gpu in a VM, USB display
+adapters) is driven through KMS: Photon keeps the display's mode,
+draws into a buffer the display shows, and tells the kernel which
+rectangles of each frame changed, all at once. Other displays get their
+rows through `/dev/fbN`. Quitting gives each display back to the text
+console.
 
 ## SEE ALSO
 

@@ -42,7 +42,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
 
       opts[:test] ->
         commands = ["lepton-test"]
-        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick() ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-test.wav"])}"), commands, opts[:timeout] || 300_000, login)
+        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick() ++ test_gpu() ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-test.wav"])}"), commands, opts[:timeout] || 300_000, login)
         IO.write(output)
         unless output =~ ~r/\d+ tests?, 0 failures/, do: Mix.raise("in-OS test suite failed")
 
@@ -64,6 +64,18 @@ defmodule Mix.Tasks.Lepton.Qemu do
   end
 
   def qemu, do: System.find_executable("qemu-system-aarch64") || Mix.raise("qemu-system-aarch64 not found (brew install qemu)")
+
+  # The self-tests' second display, a virtio-gpu one (headless), for the
+  # tests of Photon through DRM (test/drm_test.exs): when this QEMU has
+  # the device (Alpine's needs its module, which the qemu app installs).
+  defp test_gpu do
+    data_dir()
+    {help, _} = System.cmd(qemu(), ["-device", "help"], stderr_to_stdout: true)
+
+    if help =~ ~s("virtio-gpu-pci"),
+      do: ["-device", "virtio-gpu-pci"],
+      else: tap([], fn _ -> Mix.shell().info("(this QEMU has no virtio-gpu: the DRM tests are skipped)") end)
+  end
 
   @doc """
   How to run the guest's CPU: Hypervisor.framework on an Apple Silicon

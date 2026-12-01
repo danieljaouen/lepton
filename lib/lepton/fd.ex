@@ -12,16 +12,27 @@ defmodule Lepton.FD do
   calls. (`mount` is here for FUSE: the kernel takes the `/dev/fuse`
   descriptor from the process that mounts, so a helper program can't.)
 
-  The library is about 1 KB: an ELF header, three program headers, a
-  dynamic table and three functions of aarch64 code. `nif_init` fills in
+  Displays driven through DRM (`Lepton.DRM`) need memory shared with the
+  kernel: `mmap/5` maps a dumb buffer, `poke/2` and `peek/2` copy bytes
+  into and out of it, and `syscall/2` makes calls (an `ioctl` whose
+  structure points at other memory) with plain numbers. These work on
+  raw addresses: a wrong one takes the whole VM down, so only code that
+  checks its bounds (`Lepton.DRM`) uses them.
+
+  The library is about 1.5 KB: an ELF header, three program headers, a
+  dynamic table and six functions of aarch64 code. `nif_init` fills in
   the `ErlNifEntry` (its pointers are computed with PC-relative `adr`).
   `close(Fd)` shifts the small-integer term to a number and calls `svc #0`
   with `x8 = 57`. `ioctl(Fd, Request, Binary)` copies the binary into a
   new one, passes it to `svc #0` with `x8 = 29` and returns both; it calls
   four of the VM's `enif_` functions through a GOT the loader fills in
   (`R_AARCH64_GLOB_DAT` relocations), and runs on a dirty I/O scheduler.
-  The library is written to `/run/lepton` and loaded on first use, on
-  aarch64 Linux only; elsewhere both return `{:error, :unsupported}`.
+  `poke` and `peek` call libc's `memcpy` through the same GOT. The
+  library is written to `/run/lepton` (a VM of a user's own: its runtime
+  folder), named after its contents so that a new version never
+  overwrites one a running VM has loaded, and loaded on first use, on
+  aarch64 Linux only; elsewhere the functions return
+  `{:error, :unsupported}`.
   """
 
   import Bitwise
@@ -31,16 +42,43 @@ defmodule Lepton.FD do
   @doc false
   def init do
     if supported?() do
-      dir = "/run/lepton"
-      path = Path.join(dir, "lepton_fd")
+      lib = library()
+      name = "lepton_fd-" <> (:erlang.md5(lib) |> binary_part(0, 6) |> Base.encode16(case: :lower))
 
-      with :ok <- File.mkdir_p(dir), :ok <- File.write(path <> ".so", library()) do
-        _ = :erlang.load_nif(String.to_charlist(path), 0)
-      end
+      Enum.find_value(nif_dirs(), fn dir ->
+        path = Path.join(dir, name)
+
+        with :ok <- File.mkdir_p(dir), :ok <- write_new(path <> ".so", lib) do
+          _ = :erlang.load_nif(String.to_charlist(path), 0)
+          true
+        else
+          _ -> nil
+        end
+      end)
     end
 
     # Loading the module never fails because of the NIF: close/1 says so instead.
     :ok
+  end
+
+  # /run/lepton is root's; a VM of a user's own writes its runtime folder (or the temporary one).
+  defp nif_dirs do
+    user = System.get_env("XDG_RUNTIME_DIR")
+    ["/run/lepton"] ++ if(user, do: [Path.join(user, "lepton")], else: []) ++ [Path.join(System.tmp_dir!(), "lepton-#{System.get_env("USER", "user")}")]
+  end
+
+  # A library already there (the same contents: its name says so) is kept:
+  # rewriting it in place would change the code under a VM that has it loaded.
+  defp write_new(path, lib) do
+    if File.read(path) == {:ok, lib} do
+      :ok
+    else
+      tmp = path <> ".#{System.unique_integer([:positive])}"
+
+      with :ok <- File.write(tmp, lib) do
+        File.rename(tmp, path)
+      end
+    end
   end
 
   @doc "Close descriptor `fd` of this process."
@@ -102,7 +140,82 @@ defmodule Lepton.FD do
   @doc false
   def nif_mount(_bin), do: :erlang.nif_error(:unsupported)
 
-  @errnos %{2 => :enoent, 4 => :eintr, 5 => :eio, 9 => :ebadf, 11 => :eagain, 16 => :ebusy, 19 => :enodev, 22 => :einval, 25 => :enotty, 32 => :epipe, 77 => :ebadfd}
+  # Small integers (60 bits, signed): every address and size here is one.
+  defguardp small(n) when is_integer(n) and n >= -0x7FFFFFFFFFFFFFF and n <= 0x7FFFFFFFFFFFFFF
+
+  @doc """
+  A system call by number (aarch64: `ioctl` 29, `mmap` 222, `munmap`
+  215), with up to six integer arguments. Returns `{:ok, result}` or
+  `{:error, errno}`.
+  """
+  def syscall(nr, args) when small(nr) and is_list(args) and length(args) <= 6 do
+    if Enum.all?(args, &small/1) do
+      [a, b, c, d, e, g] = args ++ List.duplicate(0, 6 - length(args))
+
+      case nif_syscall(nr, a, b, c, d, e, g) do
+        n when n < 0 and n > -4096 -> {:error, errno(-n)}
+        n -> {:ok, n}
+      end
+    else
+      {:error, :einval}
+    end
+  catch
+    :error, :unsupported -> {:error, :unsupported}
+  end
+
+  @doc false
+  def nif_syscall(_nr, _a, _b, _c, _d, _e, _f), do: :erlang.nif_error(:unsupported)
+
+  @doc """
+  Map `len` bytes of descriptor `fd` (a raw file or a number; `-1`, with
+  `flags` including MAP_ANONYMOUS, for plain memory) at `offset`, shared.
+  Returns `{:ok, address}`.
+  """
+  def mmap(len, prot, flags, fd, offset) do
+    syscall(222, [0, len, prot, flags, fd_number(fd), offset])
+  end
+
+  @doc "Unmap what `mmap/5` mapped."
+  def munmap(addr, len), do: with({:ok, _} <- syscall(215, [addr, len]), do: :ok)
+
+  @doc """
+  `ioctl(2)` with `arg` an address (memory mapped with `mmap/5`): for
+  structures that point at other memory, which `ioctl/3`'s copy can't.
+  """
+  def ioctl_at(fd, request, addr), do: syscall(29, [fd_number(fd), request, addr])
+
+  defp fd_number(fd) when is_integer(fd), do: fd
+
+  defp fd_number(file) do
+    <<fd::native-32>> = :prim_file.get_handle(file)
+    fd
+  end
+
+  @doc """
+  Copy `bytes` to address `addr`. Nothing is checked: the caller makes
+  sure the memory is mapped and large enough.
+  """
+  def poke(addr, bytes) when small(addr) and addr > 0 and is_binary(bytes) do
+    nif_poke(addr, bytes)
+    :ok
+  catch
+    :error, :unsupported -> {:error, :unsupported}
+  end
+
+  @doc "`len` bytes at address `addr`, as a binary (unchecked, as `poke/2`)."
+  def peek(addr, len) when small(addr) and addr > 0 and is_integer(len) and len >= 0 do
+    nif_peek(addr, len)
+  catch
+    :error, :unsupported -> {:error, :unsupported}
+  end
+
+  @doc false
+  def nif_poke(_addr, _bytes), do: :erlang.nif_error(:unsupported)
+  @doc false
+  def nif_peek(_addr, _len), do: :erlang.nif_error(:unsupported)
+
+  @errnos %{1 => :eperm, 2 => :enoent, 4 => :eintr, 5 => :eio, 9 => :ebadf, 11 => :eagain, 12 => :enomem, 13 => :eacces, 16 => :ebusy, 19 => :enodev, 22 => :einval,
+            25 => :enotty, 28 => :enospc, 32 => :epipe, 38 => :enosys, 77 => :ebadfd, 95 => :eopnotsupp}
   defp errno(n), do: Map.get(@errnos, n, n)
 
   def supported? do
@@ -141,7 +254,8 @@ defmodule Lepton.FD do
     0, 0, 0, 0, 0, 0, 0, 0
   ]
   @ioctl_got 52 * 4
-  @imports ["enif_inspect_binary", "enif_make_new_binary", "enif_make_tuple_from_array", "enif_make_badarg"]
+  # (memcpy is libc's, which the VM has loaded: poke and peek copy with it)
+  @imports ["enif_inspect_binary", "enif_make_new_binary", "enif_make_tuple_from_array", "enif_make_badarg", "memcpy"]
 
   # nif_mount(env, argc, argv): mount(p + p[0], p + p[1], p + p[2], p[3],
   # p + p[4]) where p is the binary's data: offsets of the source, target,
@@ -162,6 +276,89 @@ defmodule Lepton.FD do
     0xF9400D23, 0xF940112A, 0x8B0A0124, 0xD2800508, 0xD4000001, 0xD37CEC00, 0xB2400C00, 0x14000004,
     0xAA1303E0, :got3, 0xD63F0200, 0xF9400BF3, 0xA8C57BFD, 0xD65F03C0
   ]
+
+  # nif_syscall(env, argc, argv): Nr and six arguments, small integers;
+  # returns x0 (a result, or -errno) as one.
+  defp syscall_fn do
+    [
+      ldp(9, 10, 2, 0),
+      ldp(11, 12, 2, 16),
+      ldp(13, 14, 2, 32),
+      ldr(15, 2, 48),
+      asr4(8, 9),
+      asr4(0, 10),
+      asr4(1, 11),
+      asr4(2, 12),
+      asr4(3, 13),
+      asr4(4, 14),
+      asr4(5, 15),
+      # svc #0
+      0xD4000001,
+      # lsl x0, x0, #4 ; orr x0, x0, #0xf
+      0xD37CEC00,
+      0xB2400C00,
+      ret()
+    ]
+  end
+
+  # nif_poke(env, argc, argv): memcpy(Addr, Binary's data, its size);
+  # returns 0. `at` is where it goes, `got` the GOT's address.
+  defp poke_fn(at, got) do
+    [
+      stp_pre(29, 30, 31, -80),
+      # mov x29, sp
+      0x910003FD,
+      stp(19, 20, 31, 16),
+      mov(20, 0),
+      ldr(19, 2, 0),
+      ldr(1, 2, 8),
+      add(2, 31, 32),
+      ldr_literal(16, got + 0 * 8, at + 7 * 4),
+      blr16(),
+      # cbz x0, badarg (word 19)
+      cbz(0, (19 - 9) * 4),
+      asr4(0, 19),
+      ldr(1, 31, 40),
+      ldr(2, 31, 32),
+      ldr_literal(16, got + 4 * 8, at + 13 * 4),
+      blr16(),
+      movz(0, 0xF),
+      # out (word 16)
+      ldp(19, 20, 31, 16),
+      ldp_post(29, 30, 31, 80),
+      ret(),
+      # badarg (word 19)
+      mov(0, 20),
+      ldr_literal(16, got + 3 * 8, at + 20 * 4),
+      blr16(),
+      b(16 - 22)
+    ]
+  end
+
+  # nif_peek(env, argc, argv): a new binary of Len bytes, memcpy'd from Addr.
+  defp peek_fn(at, got) do
+    [
+      stp_pre(29, 30, 31, -48),
+      0x910003FD,
+      stp(19, 20, 31, 16),
+      ldr(9, 2, 0),
+      asr4(19, 9),
+      ldr(9, 2, 8),
+      asr4(20, 9),
+      mov(1, 20),
+      add(2, 31, 32),
+      ldr_literal(16, got + 1 * 8, at + 9 * 4),
+      blr16(),
+      mov(1, 19),
+      mov(2, 20),
+      ldr_literal(16, got + 4 * 8, at + 13 * 4),
+      blr16(),
+      ldr(0, 31, 32),
+      ldp(19, 20, 31, 16),
+      ldp_post(29, 30, 31, 48),
+      ret()
+    ]
+  end
 
   @doc "The NIF library's bytes (an ELF64 aarch64 shared object)."
   def library do
@@ -185,7 +382,10 @@ defmodule Lepton.FD do
     dyn_count = 9
     strings = dynamic + dyn_count * 16
 
-    strs = [module: @module, variant: "beam.vanilla", min_erts: "erts-14.0", close: "nif_close", ioctl: "nif_ioctl", mount: "nif_mount"]
+    # {name, arity, flags}: flags 2 runs it on a dirty I/O scheduler
+    # (ioctl may block, draining sound say; so may mount and syscall).
+    nifs = [{"close", 1, 0}, {"ioctl", 3, 2}, {"mount", 1, 2}, {"syscall", 7, 2}, {"poke", 2, 0}, {"peek", 2, 0}]
+    strs = [module: @module, variant: "beam.vanilla", min_erts: "erts-14.0"] ++ for({n, _, _} <- nifs, do: {String.to_atom(n), "nif_" <> n})
 
     {str_off, strings_end} =
       Enum.map_reduce(strs, strings, fn {k, s}, off -> {{k, off}, off + byte_size(s) + 1} end)
@@ -193,7 +393,7 @@ defmodule Lepton.FD do
     str_off = Map.new(str_off)
     entry = align(strings_end, 8)
     funcs = entry + 96
-    code = funcs + 3 * 32
+    code = funcs + length(nifs) * 32
 
     # nif_close(env, argc, argv): close(argv[0] >> 4). Success returns
     # argv[0]; failure returns -errno as a small integer.
@@ -216,38 +416,44 @@ defmodule Lepton.FD do
     ]
 
     # nif_init(): fill in the entry's and the functions' pointers, return the entry.
-    init_len = 23
+    init_len = 10 + 4 * length(nifs) + 1
     close_at = code + init_len * 4
     # (nif_ioctl's GOT must be 8-byte aligned)
     ioctl_at = align(close_at + length(close_fn) * 4, 8)
     got = ioctl_at + @ioctl_got
     mount_at = got + length(@imports) * 8
+    syscall_at = mount_at + length(@mount_code) * 4
+    poke_at = syscall_at + length(syscall_fn()) * 4
+    peek_at = poke_at + length(poke_fn(0, 0)) * 4
+    at = %{"close" => close_at, "ioctl" => ioctl_at, "mount" => mount_at, "syscall" => syscall_at, "poke" => poke_at, "peek" => peek_at}
 
-    init = [
-      adr(0, entry, code + 0),
-      adr(1, str_off.module, code + 4),
+    head = [
+      {:adr, 0, entry},
+      {:adr, 1, str_off.module},
       str(1, 0, 8),
-      adr(1, funcs, code + 12),
+      {:adr, 1, funcs},
       str(1, 0, 24),
-      adr(1, str_off.variant, code + 20),
+      {:adr, 1, str_off.variant},
       str(1, 0, 64),
-      adr(1, str_off.min_erts, code + 28),
+      {:adr, 1, str_off.min_erts},
       str(1, 0, 88),
-      adr(2, funcs, code + 36),
-      adr(1, str_off.close, code + 40),
-      str(1, 2, 0),
-      adr(1, close_at, code + 48),
-      str(1, 2, 16),
-      adr(1, str_off.ioctl, code + 56),
-      str(1, 2, 32),
-      adr(1, ioctl_at, code + 64),
-      str(1, 2, 48),
-      adr(1, str_off.mount, code + 72),
-      str(1, 2, 64),
-      adr(1, mount_at, code + 80),
-      str(1, 2, 80),
-      ret()
+      {:adr, 2, funcs}
     ]
+
+    per_nif =
+      nifs
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {{n, _, _}, i} ->
+        [{:adr, 1, str_off[String.to_atom(n)]}, str(1, 2, i * 32), {:adr, 1, at[n]}, str(1, 2, i * 32 + 16)]
+      end)
+
+    init =
+      (head ++ per_nif ++ [ret()])
+      |> Enum.with_index()
+      |> Enum.map(fn
+        {{:adr, rd, target}, i} -> adr(rd, target, code + i * 4)
+        {w, _} -> w
+      end)
 
     ^init_len = length(init)
 
@@ -261,7 +467,10 @@ defmodule Lepton.FD do
         {w, _} -> w
       end)
 
-    code_bin = pad(words.(init ++ close_fn), ioctl_at - code) <> words.(@ioctl_code) <> words.(mount_fn)
+    code_bin =
+      # (@ioctl_code ends with room for four GOT slots; the fifth is padding)
+      pad(pad(words.(init ++ close_fn), ioctl_at - code) <> words.(@ioctl_code), mount_at - code) <> words.(mount_fn) <>
+        words.(syscall_fn()) <> words.(poke_fn(poke_at, got)) <> words.(peek_fn(peek_at, got))
     size = code + byte_size(code_bin)
 
     header =
@@ -300,13 +509,11 @@ defmodule Lepton.FD do
     # ErlNifEntry {major, minor, name, num_of_funcs, funcs, load, reload,
     # upgrade, unload, vm_variant, options, sizeof(ErlNifResourceTypeInit),
     # min_erts}: the pointers are filled in by nif_init.
-    entry_bin = <<2::little-32, 17::little-32, 0::64, 3::little-32, 0::32, 0::64, 0::64, 0::64, 0::64, 0::64, 0::64, 1::little-32, 0::32, 40::little-64, 0::64>>
-    # ErlNifFunc {name, arity, fptr, flags}: close/1, and ioctl/3 on a
-    # dirty I/O scheduler (flags 2: it may block, draining sound say).
-    # mount/1 on a dirty I/O scheduler too.
-    funcs_bin =
-      <<0::64, 1::little-32, 0::32, 0::64, 0::little-32, 0::32>> <> <<0::64, 3::little-32, 0::32, 0::64, 2::little-32, 0::32>> <>
-        <<0::64, 1::little-32, 0::32, 0::64, 2::little-32, 0::32>>
+    entry_bin =
+      <<2::little-32, 17::little-32, 0::64, length(nifs)::little-32, 0::32, 0::64, 0::64, 0::64, 0::64, 0::64, 0::64, 1::little-32, 0::32, 40::little-64, 0::64>>
+
+    # ErlNifFunc {name, arity, fptr, flags}
+    funcs_bin = for {_, arity, flags} <- nifs, into: <<>>, do: <<0::64, arity::little-32, 0::32, 0::64, flags::little-32, 0::32>>
 
     [
       {0, header},
@@ -350,4 +557,19 @@ defmodule Lepton.FD do
 
   @doc false
   def ret, do: 0xD65F03C0
+
+  # (register 31 is sp in these: stp, ldp, add, ldr, str)
+  defp stp_pre(t1, t2, n, imm), do: 0xA9800000 ||| (div(imm, 8) &&& 0x7F) <<< 15 ||| t2 <<< 10 ||| n <<< 5 ||| t1
+  defp ldp_post(t1, t2, n, imm), do: 0xA8C00000 ||| (div(imm, 8) &&& 0x7F) <<< 15 ||| t2 <<< 10 ||| n <<< 5 ||| t1
+  defp stp(t1, t2, n, imm), do: 0xA9000000 ||| (div(imm, 8) &&& 0x7F) <<< 15 ||| t2 <<< 10 ||| n <<< 5 ||| t1
+  defp ldp(t1, t2, n, imm), do: 0xA9400000 ||| (div(imm, 8) &&& 0x7F) <<< 15 ||| t2 <<< 10 ||| n <<< 5 ||| t1
+  # mov xD, xM (orr xD, xzr, xM)
+  defp mov(d, m), do: 0xAA0003E0 ||| m <<< 16 ||| d
+  defp add(d, n, imm), do: 0x91000000 ||| imm <<< 10 ||| n <<< 5 ||| d
+  # asr xD, xN, #4: a small-integer term to its number
+  defp asr4(d, n), do: 0x9344FC00 ||| n <<< 5 ||| d
+  defp movz(d, imm), do: 0xD2800000 ||| imm <<< 5 ||| d
+  defp blr16, do: 0xD63F0200
+  defp cbz(t, off), do: 0xB4000000 ||| (div(off, 4) &&& 0x7FFFF) <<< 5 ||| t
+  defp b(words), do: 0x14000000 ||| (words &&& 0x3FFFFFF)
 end

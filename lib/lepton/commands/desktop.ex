@@ -6,7 +6,7 @@ defmodule Lepton.Commands.Desktop do
   alias Lepton.Photon.{Output, Term}
 
   defcmd "photon", "the graphical desktop (Photon, a Wayland compositor) and its terminal windows",
-    usage: "photon [start] | term [COMMAND...] | info | display [extend|mirror] | screenshot FILE.png | stop" do
+    usage: "photon [start] | term [COMMAND...] | info | stats | display [extend|mirror] | screenshot FILE.png | stop" do
     photon(args, ctx)
   end
 
@@ -842,9 +842,37 @@ defmodule Lepton.Commands.Desktop do
         for {d, i} <- Enum.with_index(info.displays) do
           where = if info.mode == :extend, do: " at #{d.x},#{d.y}", else: ""
           primary = if i == 0, do: " (primary)", else: ""
-          IO.puts(ctx, "  #{d.path}  #{d.width}x#{d.height}  #{d.driver || "framebuffer"}#{where}#{primary}")
+          IO.puts(ctx, "  #{d.path}  #{d.width}x#{d.height}  #{d.driver || "framebuffer"}#{via(d.via)}#{where}#{primary}")
         end
 
+        0
+    end
+  end
+
+  defp photon(["stats"], ctx) do
+    case Process.whereis(Photon) do
+      nil ->
+        IO.err(ctx, "photon: not running")
+        1
+
+      pid ->
+        %{frames: frames, seconds: secs, displays: displays} = Photon.stats(pid)
+        n = length(frames)
+
+        if n == 0 do
+          IO.puts(ctx, "Photon, the last #{secs} s: no frames (nothing on the screen changed)")
+        else
+          avg = fn key -> Enum.sum(Enum.map(frames, & &1[key])) / n end
+          top = fn key -> Enum.max(Enum.map(frames, & &1[key])) end
+          ms = fn us -> :erlang.float_to_binary(us / 1000, decimals: 1) <> " ms" end
+          IO.puts(ctx, "Photon, the last #{secs} s: #{n} frame#{if n != 1, do: "s"} (#{:erlang.float_to_binary(n / secs, decimals: 1)} a second)")
+          IO.puts(ctx, "  composing:        #{ms.(avg.(:compose))} on average, #{ms.(top.(:compose))} at most")
+          IO.puts(ctx, "  writing:          #{ms.(avg.(:write))} on average, #{ms.(top.(:write))} at most")
+          IO.puts(ctx, "  pixels per frame: #{group(round(avg.(:pixels)))} on average, #{group(top.(:pixels))} at most")
+        end
+
+        IO.puts(ctx, "Displays:")
+        for d <- displays.displays, do: IO.puts(ctx, "  #{d.path}  #{d.width}x#{d.height}  #{d.driver || "framebuffer"}#{via(d.via)}")
         0
     end
   end
@@ -864,9 +892,15 @@ defmodule Lepton.Commands.Desktop do
   end
 
   defp photon(_args, ctx) do
-    IO.err(ctx, "usage: photon [start] | term [COMMAND...] | info | display [extend|mirror] | screenshot FILE.png | stop")
+    IO.err(ctx, "usage: photon [start] | term [COMMAND...] | info | stats | display [extend|mirror] | screenshot FILE.png | stop")
     2
   end
+
+  defp via(:kms), do: ", through KMS"
+  defp via(:fbdev), do: ", through its framebuffer device"
+  defp via(_), do: ""
+
+  defp group(n), do: n |> Integer.to_string() |> String.reverse() |> String.replace(~r/(\d{3})(?=\d)/, "\\1,") |> String.reverse()
 
   defp start(ctx, wm) do
     with nil <- Process.whereis(Photon),
@@ -879,7 +913,9 @@ defmodule Lepton.Commands.Desktop do
       save = fn png -> save_shot(ctx, png, nil) end
       # At power-off the app windows are kept, to come back (classic)
       keep = fn wins -> save_windows(ctx, wins) end
-      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep]
+      # PHOTON_KMS=0: the displays through their framebuffer devices, as before 1.69
+      kms = ctx.env["PHOTON_KMS"] not in ["0", "no", "off"]
+      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep, kms: kms]
 
       case Photon.start(opts) do
         {:ok, pid} ->

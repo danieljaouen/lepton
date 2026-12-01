@@ -8,8 +8,10 @@ defmodule Lepton.Photon do
   client that draws with `wl_shm` buffers can use it, Lepton's own
   terminal (`Lepton.Photon.Term`) included.
 
-  * **Output**: the framebuffer (`Lepton.Photon.Output`); only damaged
-    rectangles are recomposed and written, at most once a frame (60 Hz).
+  * **Output**: the display through DRM/KMS, else its framebuffer
+    device (`Lepton.Photon.Output`; `kms: false` keeps to the latter);
+    only damaged rectangles are recomposed and written, at most once a
+    frame (60 Hz). The last ten seconds of frames are timed (`stats/1`).
     With more than one display (a second virtual display, a USB display
     adapter), the desktop extends across them or is mirrored on them
     (`Lepton.Photon.Screen`); displays that come and go are picked up
@@ -44,6 +46,7 @@ defmodule Lepton.Photon do
 
   @frame_ms 16
   @display_check 2_000
+  @stats_ms 10_000
   @double_click_ms 400
 
   @globals [
@@ -123,6 +126,8 @@ defmodule Lepton.Photon do
     repaint: nil,
     frame_callbacks: [],
     slow_logged: nil,
+    frames: [],
+    kms: true,
     place: 0,
     started: 0,
     owner: nil,
@@ -207,6 +212,13 @@ defmodule Lepton.Photon do
   def info(server), do: GenServer.call(server, :info)
 
   @doc """
+  The frames of the last ten seconds, oldest first, for `photon stats`:
+  each `%{at: ms, compose: us, write: us, pixels: n}` (`at` since
+  Photon started), and the displays (`displays/1`).
+  """
+  def stats(server), do: GenServer.call(server, :stats)
+
+  @doc """
   The app windows as they are (`app_id`, `display`, `x`, `y` on it,
   `width`, `height` when not maximized, `maximized`, `tile`,
   `fullscreen`, `minimized`), the order they opened in.
@@ -289,11 +301,12 @@ defmodule Lepton.Photon do
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
-    out = Output.open(Keyword.fetch!(opts, :output))
+    kms = Keyword.get(opts, :kms, true)
+    out = Output.open(Keyword.fetch!(opts, :output), kms: kms)
     extra =
       case opts[:displays] do
-        :auto -> open_displays(Output.framebuffers() -- [out.path])
-        list when is_list(list) -> Enum.map(list, &Output.open/1)
+        :auto -> open_displays(Output.framebuffers() -- [out.path], kms)
+        list when is_list(list) -> Enum.map(list, &Output.open(&1, kms: kms))
         nil -> []
       end
 
@@ -320,6 +333,7 @@ defmodule Lepton.Photon do
 
         st = %__MODULE__{
           output: screen,
+          kms: kms,
           auto_displays: opts[:displays] == :auto,
           socket_path: path,
           listener: listener,
@@ -363,6 +377,8 @@ defmodule Lepton.Photon do
     File.rm(st.socket_path)
     # The other displays go dark; the console comes back as it was (the TTY unmutes when we exit).
     if st.auto_displays, do: Enum.each(tl(Screen.outputs(st.output)), &Output.clear/1)
+    # (a display driven through DRM shows the console's framebuffer again)
+    Enum.each(Screen.outputs(st.output), &Output.close/1)
     if st.console, do: Output.text_console(true)
     :ok
   end
@@ -378,6 +394,12 @@ defmodule Lepton.Photon do
       end
 
     {:reply, %{socket: st.socket_path, clients: clients, windows: windows, output: {st.output.width, st.output.height}, wm: st.wm}, st}
+  end
+
+  def handle_call(:stats, _from, st) do
+    now = System.monotonic_time(:millisecond) - st.started
+    frames = st.frames |> Enum.filter(&(&1.at > now - @stats_ms)) |> Enum.reverse()
+    {:reply, %{frames: frames, seconds: min(div(@stats_ms, 1000), max(div(now, 1000), 1)), displays: displays_info(st.output)}, st}
   end
 
   def handle_call(:session, _from, st), do: {:reply, windows_session(st), st}
@@ -483,7 +505,7 @@ defmodule Lepton.Photon do
     [primary | others] = Screen.outputs(st.output)
     found = Output.framebuffers()
     keep = Enum.filter(others, &(&1.path in found))
-    added = open_displays(found -- [primary.path | Enum.map(others, & &1.path)])
+    added = open_displays(found -- [primary.path | Enum.map(others, & &1.path)], st.kms)
     gone = others -- keep
 
     if added == [] and gone == [] do
@@ -1671,17 +1693,17 @@ defmodule Lepton.Photon do
 
   # -- displays ------------------------------------------------------------------------------
 
-  defp open_displays(paths) do
+  defp open_displays(paths, kms) do
     for path <- paths, {:ok, o} <- [Output.framebuffer(path)] do
       Output.activate(o)
-      Output.open(o)
+      Output.open(o, kms: kms)
     end
   end
 
   defp displays_info(%Screen{mode: mode, displays: ds}) do
     list =
       for %{out: o, rect: {x, y, _, _}} <- ds,
-          do: %{path: o.path, driver: Output.driver(o.path), width: o.width, height: o.height, x: x, y: y}
+          do: %{path: o.path, driver: Output.driver(o.path), width: o.width, height: o.height, x: x, y: y, via: Output.via(o)}
 
     %{mode: mode, displays: list}
   end
@@ -1782,11 +1804,12 @@ defmodule Lepton.Photon do
     layers = below ++ windows ++ above ++ top ++ shot_layers(st)
     cursor = if st.hide_cursor, do: nil, else: cursor(st)
 
-    t0 = System.monotonic_time(:millisecond)
+    t0 = System.monotonic_time(:microsecond)
     rows = Enum.flat_map(merge(st.damage), &Render.compose(&1, st.background, layers, cursor))
-    t1 = System.monotonic_time(:millisecond)
+    t1 = System.monotonic_time(:microsecond)
     if rows != [], do: Screen.write(st.output, rows)
-    st = slow_repaint(st, t0, t1, System.monotonic_time(:millisecond), length(rows))
+    t2 = System.monotonic_time(:microsecond)
+    st = st |> slow_repaint(div(t0, 1000), div(t1, 1000), div(t2, 1000), length(rows)) |> count_frame(rows, t1 - t0, t2 - t1)
 
     now = System.monotonic_time(:millisecond) - st.started
     st = Enum.reduce(st.frame_callbacks, st, fn {sock, cb}, st ->
@@ -1813,6 +1836,17 @@ defmodule Lepton.Photon do
     else
       st
     end
+  end
+
+  # Each frame written, for `photon stats`: kept for ten seconds.
+  defp count_frame(st, [], _compose, _write), do: st
+
+  defp count_frame(st, rows, compose, write) do
+    now = System.monotonic_time(:millisecond) - st.started
+    pixels = Enum.reduce(rows, 0, fn {_, _, px}, n -> n + div(byte_size(px), 4) end)
+    frames = [%{at: now, compose: compose, write: write, pixels: pixels} | st.frames]
+    frames = if length(frames) > 1200, do: Enum.take_while(frames, &(&1.at > now - @stats_ms)), else: frames
+    %{st | frames: frames}
   end
 
   # The window manager's own surfaces are redrawn when what they show changes.

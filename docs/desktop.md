@@ -137,9 +137,40 @@ From a shell, inside Photon or on the console:
 photon term                 # open another terminal window
 photon term le notes.txt    # a window running a command
 photon info                 # the display, clients and windows
+photon stats                # how fast the screen is being drawn
 photon display mirror       # with two displays: mirror them (or extend)
 photon stop                 # quit
 ```
+
+## How the screen is drawn
+
+Photon composes the screen itself, with the CPU, and redraws only what
+changed, at most 60 times a second. It hands each display the changed
+rectangles of a frame through DRM/KMS (the kernel's display interface)
+in one go: a frame never shows half drawn, and in a virtual machine
+(UTM, QEMU's virtio-gpu) the host gets exactly what changed rather than
+a box around it. A display without a DRM driver behind it (a plain
+firmware framebuffer) gets its rows through its framebuffer device
+instead; `photon display` says which each one uses.
+
+`photon stats` shows the last ten seconds: how many frames were drawn,
+how long composing them and writing them to the displays took, and how
+many pixels changed. Drag a window around or play a video, then run it
+in a terminal:
+
+```
+Photon, the last 10 s: 412 frames (41.2 a second)
+  composing:        3.1 ms on average, 7.6 ms at most
+  writing:          2.2 ms on average, 6.0 ms at most
+  pixels per frame: 310,544 on average, 1,024,000 at most
+Displays:
+  /dev/fb0  1280x800  virtio_gpu, through KMS
+```
+
+When frames are quick here but the picture still stutters, the time goes
+after Photon: in a VM, to the host copying and showing them. If a
+display stays dark with KMS, start the desktop with `PHOTON_KMS=0`
+(`PHOTON_KMS=0 classic`) to use the framebuffer devices as before.
 
 ## Screenshots
 
@@ -313,7 +344,9 @@ programs leave theirs out.
   it lacks (Chinese, Japanese, Korean, ...), GNU Unifont's bitmaps.
 - Japanese and Chinese input ([other languages](keyboard.html) and
   Korean work).
-- Video drivers: programs draw with the CPU.
+- GPU acceleration: Photon and programs draw with the CPU (Mesa, OpenGL
+  composition and buffers shared with the GPU, `linux-dmabuf`, would come
+  first).
 - Arranging displays other than left to right, or changing a display's
   resolution. Wayland programs see one output, the whole desktop.
 

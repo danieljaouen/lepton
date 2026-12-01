@@ -98,11 +98,12 @@ defmodule Lepton.Apps do
     # QEMU, for virtual machines (Lepton.VM, `vm`; and `mix lepton.qemu`
     # in a checkout of Lepton): the arm64 emulator, qemu-img and UEFI
     # firmware (AAVMF). Not a program you open: machines run headless, on
-    # their serial consoles.
+    # their serial consoles. virtio-gpu (a module of its own): a display
+    # for the self-tests' VM, which drives it through DRM.
     "qemu" => %{
       title: "QEMU",
       summary: "QEMU, for virtual machines",
-      packages: ["qemu-system-aarch64", "qemu-img", "aavmf"],
+      packages: ["qemu-system-aarch64", "qemu-img", "aavmf", "qemu-hw-display-virtio-gpu", "qemu-hw-display-virtio-gpu-pci"],
       exclude: ~r/^(busybox.*)$/,
       main: "qemu-system-aarch64",
       exe: nil,

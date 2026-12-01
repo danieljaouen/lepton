@@ -1677,6 +1677,75 @@ defmodule Lepton.PhotonTest do
     assert {"", 2} = sh("photon frobnicate")
   end
 
+  test "stats: each frame's time composing and writing, and how the displays are driven" do
+    {ph, _out, env} = start_photon()
+    assert sh("photon stats") == {"", 1}
+    win = window(env, 64, 32, Render.px(0, 255, 0))
+    Photon.sync(ph)
+
+    %{frames: frames, seconds: secs, displays: %{displays: [d]}} = Photon.stats(ph)
+    assert secs in 1..10
+    assert frames != []
+    assert Enum.all?(frames, &(&1.compose >= 0 and &1.write >= 0 and &1.pixels > 0))
+    # the first frame is the whole screen
+    assert hd(frames).pixels == 640 * 400
+    assert d.via == :file
+    Client.close(win.c)
+  end
+
+  # Inside Lepton: a virtio-gpu display (the self-tests' VM has one, when
+  # its QEMU does), driven through DRM: Photon's pixels go to a dumb
+  # buffer the display shows, and the kernel hears which rectangles changed.
+  @tag :native
+  test "a display through KMS: Photon draws there, others can't take it, and it's given back" do
+    case Enum.find(Output.framebuffers(), &Lepton.DRM.card_for/1) do
+      nil ->
+        IO.puts("(no DRM display in this VM: skipped)")
+
+      fb ->
+        {:ok, desc} = Output.framebuffer(fb)
+        out = Output.open(desc)
+        assert Output.via(out) == :kms
+        assert out.width > 0 and out.height > 0
+        red = Render.px(255, 0, 0)
+        black = <<0, 0, 0, 255>>
+        assert Output.write(out, [{10, 20, :binary.copy(red, 30)}, {10, 21, :binary.copy(red, 30)}]) == :ok
+        assert Output.read(out, 9, 20, 3, 1) == black <> red <> red
+        # past the edge: black
+        assert Output.read(out, out.width - 1, 0, 2, 1) == black <> black
+
+        # While Photon (here, `out`) has the display, another opener gets the framebuffer device.
+        other = Output.open(desc)
+        assert Output.via(other) == :fbdev
+        Output.close(other)
+        Output.close(out)
+        again = Output.open(desc)
+        assert Output.via(again) == :kms
+        Output.close(again)
+        assert Output.via(Output.open(desc, kms: false) |> tap(&Output.close/1)) == :fbdev
+
+        dir = runtime_dir()
+        {:ok, ph} = Photon.start(output: desc, socket: Path.join(dir, "wayland-0"))
+        on_exit(fn -> if Process.alive?(ph), do: Photon.stop(ph) end)
+        env = %{"XDG_RUNTIME_DIR" => dir, "WAYLAND_DISPLAY" => "wayland-0"}
+        yellow = Render.px(255, 255, 0)
+        win = window(env, 64, 32, yellow, "lepton_shm")
+        Photon.sync(ph)
+        assert [_] = Photon.info(ph).windows
+        assert <<0x89, "PNG", _::binary>> = Photon.screenshot(ph)
+        %{frames: frames, displays: %{displays: [d]}} = Photon.stats(ph)
+        assert d.via == :kms and frames != []
+        Client.close(win.c)
+        :file.close(win.file)
+        Photon.stop(ph)
+
+        # Given back: it can be taken again.
+        last = Output.open(desc)
+        assert Output.via(last) == :kms
+        Output.close(last)
+    end
+  end
+
   # Inside Lepton: the real framebuffer (QEMU's ramfb) and input devices.
   @tag :native
   test "the framebuffer and evdev devices of the VM" do
@@ -1685,11 +1754,12 @@ defmodule Lepton.PhotonTest do
     kinds = Input.devices() |> Enum.map(&elem(&1, 1)) |> Enum.sort()
     assert :keyboard in kinds and :tablet in kinds
 
+    # (the framebuffer device itself, which the test reads too; KMS has a test of its own)
     dir = runtime_dir()
-    {:ok, ph} = Photon.start(output: fb, socket: Path.join(dir, "wayland-0"))
+    {:ok, ph} = Photon.start(output: fb, socket: Path.join(dir, "wayland-0"), kms: false)
     on_exit(fn -> if Process.alive?(ph), do: Photon.stop(ph) end)
     env = %{"XDG_RUNTIME_DIR" => dir, "WAYLAND_DISPLAY" => "wayland-0"}
-    fb = Output.open(fb)
+    fb = Output.open(fb, kms: false)
     # (descriptors come and go while listing them: skip those)
     fds = fn -> for f <- File.ls!("/proc/self/fd"), t = elem(File.read_link("/proc/self/fd/" <> f), 1), is_binary(t), do: t end
     before = fds.()

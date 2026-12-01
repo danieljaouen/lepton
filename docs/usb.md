@@ -116,7 +116,10 @@ kernel has a framebuffer for (`/dev/fb0`, `/dev/fb1`, ...):
   Raspberry Pi acting as a monitor, for example) through `gud`.
 
 Displays plugged in while the desktop runs join it within two seconds,
-and a display that goes away leaves it.
+and a display that goes away leaves it. Photon draws on each through
+KMS when a DRM driver is behind it (virtio-gpu, `udl` and `gud` are DRM
+drivers), else through its framebuffer device; see [How the screen is
+drawn](desktop.html#how-the-screen-is-drawn).
 
 ```sh
 photon display           # the displays and how they're arranged

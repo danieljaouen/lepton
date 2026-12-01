@@ -1,8 +1,14 @@
 defmodule Lepton.Photon.Output do
   @moduledoc """
-  Where Photon's pixels go: the Linux framebuffer (`/dev/fb0`, which
-  virtio-gpu and simpledrm provide), or a plain file of the same layout
+  Where Photon's pixels go: a display, or a plain file of the same layout
   (tests, and running on a development machine).
+
+  A display is named by its framebuffer device (`/dev/fb0`, which
+  virtio-gpu and the other DRM drivers provide). When it has a DRM card
+  behind it, `open/2` drives that instead (`Lepton.DRM`: KMS, a dumb
+  buffer, and the changed rectangles sent at once); otherwise (a plain
+  framebuffer such as efifb, or KMS refused) rows go to the framebuffer
+  device.
 
   Pixels are XRGB8888, little-endian (bytes B, G, R, X), which is both the
   framebuffer's usual format and `wl_shm`'s. A 16-bit framebuffer (RGB565:
@@ -13,7 +19,9 @@ defmodule Lepton.Photon.Output do
 
   import Bitwise
 
-  defstruct [:file, :path, :width, :height, :stride, bpp: 32]
+  alias Lepton.DRM
+
+  defstruct [:file, :path, :width, :height, :stride, :drm, bpp: 32]
 
   @doc """
   Describe the framebuffer device. Like `file/3`, this only checks it can
@@ -83,13 +91,31 @@ defmodule Lepton.Photon.Output do
     %__MODULE__{path: path, width: width, height: height, stride: width * div(bpp, 8), bpp: bpp}
   end
 
-  @doc "Open the output for writing, in the calling process."
-  def open(%__MODULE__{path: path} = out) do
-    {:ok, file} = :file.open(String.to_charlist(path), [:raw, :binary, :read, :write])
-    %{out | file: file}
+  @doc """
+  Open the output for writing, in the calling process: through DRM when
+  the display has a card (`kms: false` keeps to the framebuffer device).
+  The size is the display mode's, which may differ from the framebuffer's.
+  """
+  def open(%__MODULE__{path: path} = out, opts \\ []) do
+    with true <- Keyword.get(opts, :kms, true),
+         card when is_binary(card) <- DRM.card_for(path),
+         {:ok, drm} <- DRM.open(card) do
+      %{out | drm: drm, file: nil, width: drm.width, height: drm.height, stride: drm.pitch, bpp: 32}
+    else
+      _ ->
+        {:ok, file} = :file.open(String.to_charlist(path), [:raw, :binary, :read, :write])
+        %{out | file: file}
+    end
   end
 
+  @doc "How rows reach the output: `:kms`, `:fbdev` (a framebuffer device) or `:file`."
+  def via(%__MODULE__{drm: %DRM{}}), do: :kms
+  def via(%__MODULE__{path: "/dev/fb" <> _}), do: :fbdev
+  def via(_out), do: :file
+
   @doc "Write rows: `[{x, y, pixels}]`."
+  def write(%__MODULE__{drm: %DRM{} = drm}, rows), do: DRM.write(drm, rows)
+
   def write(%__MODULE__{file: f, stride: stride, bpp: 16}, rows) do
     :file.pwrite(f, for({x, y, px} <- rows, do: {y * stride + x * 2, to_rgb565(px)}))
   end
@@ -110,8 +136,10 @@ defmodule Lepton.Photon.Output do
   end
 
   @doc "Read a rectangle back as one binary of `w * h` pixels (opening the output if this process hasn't)."
+  def read(%__MODULE__{drm: %DRM{} = drm}, x, y, w, h), do: DRM.read(drm, x, y, w, h)
+
   def read(%__MODULE__{file: nil} = out, x, y, w, h) do
-    out = open(out)
+    out = open(out, kms: false)
 
     try do
       read(out, x, y, w, h)
@@ -127,6 +155,7 @@ defmodule Lepton.Photon.Output do
     if bpp == 16, do: from_rgb565(data), else: data
   end
 
+  def close(%__MODULE__{drm: %DRM{} = drm}), do: DRM.close(drm)
   def close(%__MODULE__{file: f}), do: :file.close(f)
 
   @doc "Fill the output with black."

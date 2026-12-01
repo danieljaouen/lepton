@@ -6,7 +6,7 @@ defmodule Lepton.VMTest do
 
   test "the qemu app: the emulator, qemu-img and UEFI firmware" do
     app = Lepton.Apps.get("qemu")
-    assert app.packages == ["qemu-system-aarch64", "qemu-img", "aavmf"]
+    assert app.packages == ["qemu-system-aarch64", "qemu-img", "aavmf", "qemu-hw-display-virtio-gpu", "qemu-hw-display-virtio-gpu-pci"]
     assert app.exe == nil and app.gtk == false
   end
 
