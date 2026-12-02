@@ -50,7 +50,7 @@ defmodule Mix.Tasks.Lepton.Docs do
   end
 
   defp publish(site, rev, tagged) do
-    git = fn args -> System.cmd("git", ["-C", site | args], stderr_to_stdout: true) end
+    git = fn args -> LeptonBuild.GitHub.git(site, args) end
     git.(["add", "docs", "assets/docs.css" | tagged])
 
     case git.(["diff", "--cached", "--quiet"]) do

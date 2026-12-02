@@ -11,6 +11,10 @@ and `ctx`): that's administering the system.
 
 An executable `*.exs` file can also be run by name, like any command.
 
+In a pipe, your code reads its input (`IO.gets/1`, `IO.stream/2`) as it
+comes, so `tail -f log | elixir filter.exs` works line by line, and an
+input that's never closed doesn't keep the code from starting.
+
 ## OPTIONS
 
 - `-e CODE`: evaluate CODE.

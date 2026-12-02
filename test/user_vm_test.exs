@@ -22,6 +22,25 @@ defmodule Lepton.UserVMTest do
     refute UserVM.separate?(%Lepton.Ctx{user: nil})
   end
 
+  # Gives `lines`, then nothing more without ever ending.
+  defp never_ending_input(lines) do
+    receive do
+      {:io_request, from, ref, req} when elem(req, 0) in [:get_line, :get_chars] ->
+        case lines do
+          [l | rest] ->
+            send(from, {:io_reply, ref, l})
+            never_ending_input(rest)
+
+          [] ->
+            never_ending_input([])
+        end
+
+      {:io_request, from, ref, _} ->
+        send(from, {:io_reply, ref, {:error, :request}})
+        never_ending_input(lines)
+    end
+  end
+
   # Inside Lepton: a user's Elixir runs as that user, in a VM of its own;
   # root's stays in Lepton's, with Lepton's modules.
   @tag :native
@@ -43,6 +62,11 @@ defmodule Lepton.UserVMTest do
       assert {out, s} = sh("elixir -e 'File.write!(\"/etc/uvm-test\", \"x\")' 2>&1", as_user)
       assert s != 0 and out =~ "permission denied" and not File.exists?("/etc/uvm-test")
       assert {"3\n", 0} = sh("echo 'IO.puts(1 + 2)' > t.exs && elixir t.exs", as_user)
+      # An input that stays open (a pipe its writer never closes) doesn't
+      # keep elixir from starting: it reads what has come.
+      open_input = spawn(fn -> never_ending_input(["piped\n"]) end)
+      task = Task.async(fn -> sh(~S|elixir -e 'IO.puts(String.upcase(IO.gets("")))'|, Keyword.put(as_user, :stdin, open_input)) end)
+      assert {"PIPED\n\n", 0} = Task.await(task, 30_000)
       # iex -S mix: a project's code in IEx, as the user
       File.mkdir_p!(Path.join(home, "hi/lib"))
       File.write!(Path.join(home, "hi/mix.exs"), "defmodule Hi.MixProject do\n  use Mix.Project\n  def project, do: [app: :hi, version: \"0.1.0\", deps: []]\nend\n")

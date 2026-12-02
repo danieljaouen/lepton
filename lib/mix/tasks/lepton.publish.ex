@@ -143,16 +143,8 @@ defmodule Mix.Tasks.Lepton.Publish do
   def download_url(owner, name), do: "https://github.com/#{owner}/#{name}/releases/latest/download/lepton.iso"
 
   defp token! do
-    from_gh =
-      if System.find_executable("gh") do
-        case System.cmd("gh", ["auth", "token"], stderr_to_stdout: true) do
-          {t, 0} -> String.trim(t)
-          _ -> nil
-        end
-      end
-
-    System.get_env("GH_TOKEN") || System.get_env("GITHUB_TOKEN") || from_gh ||
-      Mix.raise("creating a GitHub release needs a token: run `gh auth login` (or set GH_TOKEN)")
+    LeptonBuild.GitHub.token() ||
+      Mix.raise("creating a GitHub release needs a token: run `gh auth login` (inside Lepton too), or set GH_TOKEN")
   end
 
   defp ensure_release(token, owner, name, tag, title, body) do
@@ -279,6 +271,7 @@ defmodule Mix.Tasks.Lepton.Publish do
   defp update_submodule(site, rev, push) do
     root = File.cwd!()
     sub = LeptonBuild.Paths.submodule()
+    ensure_submodule!(root, sub)
 
     # The submodule is a read-only HTTPS mirror of a separate SSH checkout:
     # bring it to the checkout's commit (fetched locally, so --no-push works).
@@ -301,6 +294,28 @@ defmodule Mix.Tasks.Lepton.Publish do
     else
       commit_and_push(root, [sub], "Update site submodule for ISO from #{rev}", push)
     end
+  end
+
+  # The submodule must be a checkout of its own before git runs in it: in
+  # an empty folder (a clone made without --recurse-submodules), `git -C
+  # site` is this repository's git, and fetching the site and checking out
+  # its commit would happen here. Set it up, or stop.
+  defp ensure_submodule!(root, sub) do
+    unless submodule_checkout?(Path.join(root, sub)) do
+      info("setting up the #{sub} submodule (git submodule update --init)")
+      git(root, ["submodule", "update", "--init", "--", sub])
+    end
+
+    unless submodule_checkout?(Path.join(root, sub)),
+      do: Mix.raise("#{sub}/ isn't a checkout of its own: run `git submodule update --init #{sub}` and publish again")
+  end
+
+  @doc false
+  # Is `dir` the top of a git checkout of its own (a submodule's `.git`
+  # file, or a folder), rather than inside another one?
+  def submodule_checkout?(dir) do
+    File.exists?(Path.join(dir, ".git")) and
+      System.cmd("git", ["-C", dir, "rev-parse", "--show-prefix"], stderr_to_stdout: true) == {"\n", 0}
   end
 
   @submodule_wait 36
@@ -345,7 +360,7 @@ defmodule Mix.Tasks.Lepton.Publish do
   end
 
   defp git(dir, args, opts \\ []) do
-    case {System.cmd("git", ["-C", dir | args], stderr_to_stdout: true), opts[:allow_fail]} do
+    case {LeptonBuild.GitHub.git(dir, args), opts[:allow_fail]} do
       {{out, 0}, _} -> out
       {{_out, _}, true} -> :failed
       {{out, status}, _} -> Mix.raise("git #{Enum.join(args, " ")} failed in #{dir} (#{status}):\n#{out}")

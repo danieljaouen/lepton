@@ -22,25 +22,104 @@ defmodule Lepton.Apps.Terminal do
       else: batch(argv, ctx, user, env)
   end
 
-  @doc "On a pipe: input from a file, output to `ctx`."
-  def batch(argv, ctx, user, env) do
-    {input, tmp} =
-      if ctx.stdin != nil and not TTY.tty?(ctx.stdin) do
-        tmp = Path.join(System.tmp_dir!(), "lepton-in-#{System.pid()}-#{Base.url_encode64(:crypto.strong_rand_bytes(6), padding: false)}")
-        File.write!(tmp, Lepton.IO.read_all(ctx.stdin))
-        File.chmod(tmp, 0o644)
-        {tmp, tmp}
-      else
-        {"/dev/null", nil}
-      end
+  @doc """
+  On a pipe: input streamed to the program as it comes, output to `ctx`.
 
-    try do
-      cmd = "exec #{Enum.map_join(argv, " ", &sh_quote/1)} < #{sh_quote(input)}"
-      port = open(user, "/bin/sh", ["-c", cmd], ctx, env)
-      drain(port, ctx)
-    after
-      if tmp, do: File.rm(tmp)
+  The input goes through a named pipe, written by a process of ours as
+  `ctx.stdin` gives it and closed at its end, so the program starts at
+  once and reads as the input arrives: a pipe that stays open (`tail -f
+  log | elixir filter.exs`, or a caller that never closes its end)
+  doesn't keep it from starting. (A port can't close a program's standard
+  input on its own, which is why it isn't the port's.)
+  """
+  def batch(argv, ctx, user, env) do
+    piped = ctx.stdin != nil and not TTY.tty?(ctx.stdin)
+    path = Path.join(System.tmp_dir!(), "lepton-in-#{System.pid()}-#{Base.url_encode64(:crypto.strong_rand_bytes(6), padding: false)}")
+
+    cond do
+      not piped ->
+        run_batch(argv, "/dev/null", ctx, user, env)
+
+      Lepton.Sys.mkfifo(path) == :ok ->
+        File.chmod(path, 0o644)
+        me = self()
+        feeder = spawn(fn -> feed(path, ctx.stdin, me) end)
+
+        try do
+          run_batch(argv, path, ctx, user, env)
+        after
+          stop_feeder(feeder, path)
+          File.rm(path)
+        end
+
+      true ->
+        # (no named pipes: all of the input first, from a file)
+        File.rm(path)
+        File.write!(path, Lepton.IO.read_all(ctx.stdin))
+        File.chmod(path, 0o644)
+
+        try do
+          run_batch(argv, path, ctx, user, env)
+        after
+          File.rm(path)
+        end
     end
+  end
+
+  defp run_batch(argv, input, ctx, user, env) do
+    cmd = "exec #{Enum.map_join(argv, " ", &sh_quote/1)} < #{sh_quote(input)}"
+    port = open(user, "/bin/sh", ["-c", cmd], ctx, env)
+    drain(port, ctx)
+  end
+
+  # The pipe's writing end, opened once the program opens the reading end
+  # (as its standard input); the input is copied in as it comes, and the
+  # pipe closed at its end, which the program reads as its end of file.
+  # If the program stops reading, writing fails (no reader) and this
+  # stops. It then waits to be stopped (`stop_feeder/2`).
+  defp feed(path, stdin, parent) do
+    case :file.open(String.to_charlist(path), [:raw, :binary, :write]) do
+      {:ok, w} ->
+        send(parent, {:fifo_open, self()})
+        copy(stdin, w)
+        :file.close(w)
+
+      _ ->
+        :ok
+    end
+
+    receive do: (:never -> :ok)
+  end
+
+  defp copy(stdin, w) do
+    case Lepton.IO.read_line(stdin) do
+      :eof -> :ok
+      data -> if :file.write(w, data) == :ok, do: copy(stdin, w)
+    end
+  end
+
+  # The program has ended. A feeder still waiting to open the pipe (the
+  # program never opened it) waits for a reader: give it one, so that
+  # nothing stays blocked, then stop it.
+  defp stop_feeder(feeder, path) do
+    receive do
+      {:fifo_open, ^feeder} -> :ok
+    after
+      0 ->
+        me = self()
+
+        reader =
+          spawn(fn ->
+            with {:ok, r} <- :file.open(String.to_charlist(path), [:raw, :read]), do: :file.close(r)
+            send(me, {:fifo_unblocked, self()})
+          end)
+
+        # (the feeder stays until the reader has opened: it's the writer
+        # that reader's opening waits for)
+        receive do: ({:fifo_unblocked, ^reader} -> :ok), after: (1_000 -> :ok)
+    end
+
+    Process.exit(feeder, :kill)
   end
 
   defp drain(port, ctx) do

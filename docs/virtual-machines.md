@@ -101,9 +101,13 @@ the system's services.
 - The ISO installs a dotfiles repository into `/root`: the one on GitHub
   (danieljaouen/dotfiles, fetched at each build, so a build here matches
   one on the Mac), or a local checkout that `LEPTON_DOTFILES` names.
-- Publishing needs a GitHub token, in `GH_TOKEN`, and pushes over HTTPS.
-  Point git at it with a `GIT_ASKPASS` script that prints
-  `x-access-token` for the user name and the token for the password.
+- Publishing needs a GitHub token that may push to the three
+  repositories: log in with `gh auth login` (Lepton's `gh`), or set
+  `GH_TOKEN`. Publishing creates the release with it, and git pushes
+  with it over HTTPS: it's handed to git through the environment, never
+  written to disk.
+- `--recurse-submodules` sets up `site/`; if it's missing, publishing
+  sets it up (`git submodule update --init site`) before using it.
 - Commits need your name and email: `GIT_AUTHOR_NAME`,
   `GIT_AUTHOR_EMAIL` (and `GIT_COMMITTER_...`), or `user.name` and
   `user.email` in `~/.gitconfig`.
