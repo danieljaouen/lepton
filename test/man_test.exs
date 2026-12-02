@@ -74,7 +74,7 @@ defmodule Lepton.ManTest do
     {out, 0} = sh("apropos -a disk usb")
     assert out =~ "lsblk(1)" and not (out =~ "eject(1)")
     {out, 0} = sh(~s(apropos "caps lock"))
-    assert out =~ ~r/^keyboard\(1\) +- .*Caps Lock as Ctrl$/m
+    assert out =~ ~r/^keyboard\(1\) +- .*Caps Lock as Ctrl; Alt and Super \(Cmd\) swapped$/m
     assert {"", 16} = sh("apropos loadkeys")
     {out, 0} = sh("apropos -t loadkeys")
     assert out =~ ~r/^keyboard\(1\) +- .*\n    …console \(the kernel's keymap, as loadkeys would set it\)/m

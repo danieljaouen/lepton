@@ -176,4 +176,33 @@ defmodule Lepton.KeyboardTest do
     {:ok, _} = Keyboard.set_caps(:lock)
     assert Lepton.Keyboard.Console.caps() == :lock
   end
+  test "keyboard swap-alt on: Alt and Super (Cmd) swapped, kept in the state file and read again at boot" do
+    on_exit(fn -> Keyboard.set_swap_alt(false) end)
+    assert {out, 0} = sh("keyboard swap-alt")
+    assert out =~ "as they are"
+    assert {out, 0} = sh("keyboard swap-alt on")
+    assert out =~ "swapped" and Keyboard.swap_alt?()
+    assert File.read!(Path.join(System.get_env("LEPTON_STATE_DIR"), "keyboard")) =~ "swap-alt on"
+    :ok = Keyboard.reload()
+    assert Keyboard.swap_alt?() and Keyboard.state().swap_alt
+    assert {out, 0} = sh("keyboard swap-alt")
+    assert out =~ "are swapped"
+    # independent of Caps Lock
+    assert {_, 0} = sh("keyboard caps ctrl")
+    assert Keyboard.swap_alt?() and Keyboard.caps() == :ctrl
+    assert {_, 0} = sh("keyboard swap-alt off")
+    refute Keyboard.swap_alt?()
+    refute File.read!(Path.join(System.get_env("LEPTON_STATE_DIR"), "keyboard")) =~ "swap-alt"
+    assert {_, 2} = sh("keyboard swap-alt maybe")
+  end
+
+  @tag :native
+  test "keyboard swap-alt on: on the console the Super keys type what Alt does, and nothing again after" do
+    on_exit(fn -> Keyboard.set_swap_alt(false) end)
+    refute Lepton.Keyboard.Console.super_alt?()
+    {:ok, _} = Keyboard.set_swap_alt(true)
+    assert Lepton.Keyboard.Console.super_alt?()
+    {:ok, _} = Keyboard.set_swap_alt(false)
+    refute Lepton.Keyboard.Console.super_alt?()
+  end
 end

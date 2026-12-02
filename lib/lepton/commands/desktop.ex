@@ -37,8 +37,8 @@ defmodule Lepton.Commands.Desktop do
     widevine(args, ctx)
   end
 
-  defcmd "keyboard", "input sources on the desktop: keyboard layouts (Thai, Hindi, Arabic, ...) and Korean; accents (Alt+e e: é); Caps Lock as Ctrl",
-    usage: "keyboard [list] | use ID | next | add ID... | remove ID... | set ID... | accents [on | off] | caps [ctrl | lock]" do
+  defcmd "keyboard", "input sources on the desktop: keyboard layouts (Thai, Hindi, Arabic, ...) and Korean; accents (Alt+e e: é); Caps Lock as Ctrl; Alt and Super (Cmd) swapped",
+    usage: "keyboard [list] | use ID | next | add ID... | remove ID... | set ID... | accents [on | off] | caps [ctrl | lock] | swap-alt [on | off]" do
     keyboard(args, ctx)
   end
 
@@ -1328,8 +1328,19 @@ defmodule Lepton.Commands.Desktop do
     0
   end
 
+  defp keyboard(["swap-alt"], ctx) do
+    IO.puts(ctx, if(Lepton.Keyboard.swap_alt?(), do: "Alt and Super are swapped: Super (Cmd on a Mac) is Alt (keyboard swap-alt off: as they were).", else: "Alt and Super are as they are (keyboard swap-alt on: swap them, so Cmd on a Mac is Alt)."))
+    0
+  end
+
+  defp keyboard(["swap-alt", on], ctx) when on in ["on", "off"] do
+    {:ok, _} = Lepton.Keyboard.set_swap_alt(on == "on")
+    IO.puts(ctx, if(on == "on", do: "Alt and Super are now swapped: Super (Cmd on a Mac) is Alt, on the desktop and the console.", else: "Alt and Super are as they were."))
+    0
+  end
+
   defp keyboard(_, ctx) do
-    IO.err(ctx, "usage: keyboard [list] | use ID | next | add ID... | remove ID... | set ID... | accents [on | off] | caps [ctrl | lock]")
+    IO.err(ctx, "usage: keyboard [list] | use ID | next | add ID... | remove ID... | set ID... | accents [on | off] | caps [ctrl | lock] | swap-alt [on | off]")
     2
   end
 

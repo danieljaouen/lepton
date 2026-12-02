@@ -147,7 +147,7 @@ defmodule Lepton.Photon do
     # input sources (Lepton.Keyboard's state), the Hangul being composed
     # (Lepton.Hangul), the accent waiting for its letter (Lepton.Accents)
     # and the keys they took (their releases go nowhere)
-    kb: %{sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock},
+    kb: %{sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock, swap_alt: false},
     compose: [],
     accent: nil,
     consumed: MapSet.new(),
@@ -2051,7 +2051,7 @@ defmodule Lepton.Photon do
   defp handle_input({:button, 0x110, false}, %{notice_click: true} = st), do: %{st | notice_click: false}
   defp handle_input({:button, _, _} = ev, st), do: button(ev, st)
 
-  defp handle_input({:key, code, pressed?}, st), do: key(st, code, pressed?)
+  defp handle_input({:key, code, pressed?}, st), do: key(st, swap_alt(st, code), pressed?)
   defp handle_input(_event, st), do: st
 
   defp button({:button, code, pressed?}, st) do
@@ -2616,6 +2616,12 @@ defmodule Lepton.Photon do
   @key_ctrl_l 29
   # Ctrl+Alt+f: maximize; h, l, k, j: the left, right, top, bottom half
   @arrange_keys %{33 => nil, 35 => :left, 38 => :right, 37 => :top, 36 => :bottom}
+
+  # `keyboard swap-alt on`: Left Alt and Left Super trade places, and the
+  # right ones, before anything else sees the key (Photon's shortcuts and
+  # programs alike): a Mac's Cmd, beside the space bar, is Alt.
+  @alt_swap %{56 => 125, 125 => 56, 100 => 126, 126 => 100}
+  defp swap_alt(st, code), do: if(Map.get(st.kb, :swap_alt), do: Map.get(@alt_swap, code, code), else: code)
 
   # `keyboard caps ctrl`: Caps Lock is another (left) Ctrl, for Photon's
   # shortcuts and for programs alike.

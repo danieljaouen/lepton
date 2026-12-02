@@ -2,7 +2,9 @@ defmodule Lepton.Keyboard.Console do
   @moduledoc """
   The Linux console's own keymap, for the keys Lepton changes on the text
   console (`/dev/tty1`, a real keyboard on bare metal or in a VM): Caps
-  Lock as another Ctrl (`keyboard caps ctrl`).
+  Lock as another Ctrl (`keyboard caps ctrl`), and the Super keys as Alt
+  (`keyboard swap-alt on`: the kernel's keymap gives Super nothing to
+  do, so there Cmd on a Mac becomes Alt and Alt stays Alt).
 
   The kernel turns key presses into the bytes the console reads, so the
   change is made there, as `loadkeys` would: `KDSKBENT` sets key 58 (Caps
@@ -26,6 +28,11 @@ defmodule Lepton.Keyboard.Console do
 
   @consoles ["/dev/tty1", "/dev/tty0", "/dev/console"]
 
+  # Left and Right Super (Meta); Left Alt. K(KT_SPEC, 0): no action.
+  @super_keys [125, 126]
+  @alt_key 56
+  @k_hole 0x0200
+
   @doc "What Caps Lock types for a setting (`:ctrl` or `:lock`), as a kernel keysym."
   def keysym(:ctrl), do: @k_ctrl
   def keysym(_), do: @k_caps
@@ -43,6 +50,41 @@ defmodule Lepton.Keyboard.Console do
       after
         :file.close(f)
       end
+    end
+  end
+
+  @doc """
+  Make the Super keys type as Alt (`true`: in every table, what Left Alt
+  types there) or nothing again (`false`, the kernel's own keymap).
+  """
+  def set_super_alt(on?, devices \\ @consoles) do
+    with {:ok, f} <- open(devices) do
+      try do
+        tables = for t <- 0..(@max_tables - 1), get(f, t, 0) not in [nil, @k_nosuchmap], do: t
+
+        results =
+          for t <- tables, k <- @super_keys do
+            set(f, t, k, if(on?, do: get(f, t, @alt_key) || @k_hole, else: @k_hole))
+          end
+
+        Enum.find(results, :ok, &(&1 != :ok))
+      after
+        :file.close(f)
+      end
+    end
+  end
+
+  @doc "Do the Super keys type as Alt now (the plain table)? nil without a console."
+  def super_alt?(devices \\ @consoles) do
+    with {:ok, f} <- open(devices) do
+      try do
+        alt = get(f, 0, @alt_key)
+        alt != nil and get(f, 0, hd(@super_keys)) == alt
+      after
+        :file.close(f)
+      end
+    else
+      _ -> nil
     end
   end
 

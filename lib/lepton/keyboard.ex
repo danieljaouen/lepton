@@ -24,9 +24,9 @@ defmodule Lepton.Keyboard do
   alias Lepton.Wayland.Layouts
 
   @max_layouts 3
-  @public [:sources, :current, :hangul, :accents, :caps, :scroll]
+  @public [:sources, :current, :hangul, :accents, :caps, :swap_alt, :scroll]
 
-  defstruct sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock, scroll: :natural, watchers: []
+  defstruct sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock, swap_alt: false, scroll: :natural, watchers: []
 
   def start_link(_), do: Agent.start_link(fn -> load() |> console() end, name: __MODULE__)
 
@@ -39,9 +39,11 @@ defmodule Lepton.Keyboard do
     :ok
   end
 
-  # The console starts with the kernel's keymap, where Caps Lock is a lock.
+  # The console starts with the kernel's keymap, where Caps Lock is a lock
+  # and the Super keys type nothing.
   defp console(st) do
     if st.caps == :ctrl, do: Lepton.Keyboard.Console.set_caps(:ctrl)
+    if st.swap_alt, do: Lepton.Keyboard.Console.set_super_alt(true)
     st
   end
 
@@ -58,9 +60,10 @@ defmodule Lepton.Keyboard do
 
   @doc """
   The state: `%{sources: [id], current: id, hangul: bool, accents: bool,
-  caps: :lock | :ctrl}` (`hangul`: Korean types Hangul, not English;
-  `accents`: the Alt keys type accents, `Lepton.Accents`; `caps`: what
-  Caps Lock is, on the desktop and the text console).
+  caps: :lock | :ctrl, swap_alt: bool, scroll: ...}` (`hangul`: Korean
+  types Hangul, not English; `accents`: the Alt keys type accents,
+  `Lepton.Accents`; `caps`: what Caps Lock is, on the desktop and the
+  text console; `swap_alt`: Alt and Super (Cmd on a Mac) trade places).
   """
   def state do
     st = if Process.whereis(__MODULE__), do: Agent.get(__MODULE__, & &1), else: load()
@@ -131,6 +134,21 @@ defmodule Lepton.Keyboard do
     result
   end
 
+  @doc "Are Alt and Super (a Mac's Option and Cmd) swapped?"
+  def swap_alt?, do: state().swap_alt
+
+  @doc """
+  Swap Alt and Super, or put them back: on the desktop (Photon) the Alt
+  keys act as Super and the Super keys as Alt, so a Mac's Cmd, beside
+  the space bar where a PC has Alt, is Alt. The text console has no use
+  for Super: there the Super keys become Alt too (`Lepton.Keyboard.Console`).
+  """
+  def set_swap_alt(on?) when is_boolean(on?) do
+    result = change(&%{&1 | swap_alt: on?})
+    Lepton.Keyboard.Console.set_super_alt(on?)
+    result
+  end
+
   @doc "Which way the mouse scrolls: `:natural` or `:traditional`."
   def scroll, do: state().scroll
 
@@ -166,7 +184,7 @@ defmodule Lepton.Keyboard do
     end
   end
 
-  # -- the file: "sources us ko th", "current ko" (and "accents off", "caps ctrl", "scroll traditional") ---
+  # -- the file: "sources us ko th", "current ko" (and "accents off", "caps ctrl", "swap-alt on", "scroll traditional") ---
 
   defp path, do: Lepton.Persist.state_path("keyboard")
 
@@ -177,7 +195,8 @@ defmodule Lepton.Keyboard do
         sources = for("sources " <> s <- lines, id <- String.split(s), name(id), do: id) |> Enum.uniq()
         sources = if sources == [], do: ["us"], else: sources
         current = Enum.find_value(lines, fn "current " <> c -> String.trim(c); _ -> nil end)
-        %__MODULE__{sources: sources, current: if(current in sources, do: current, else: hd(sources)), accents: "accents off" not in lines, caps: if("caps ctrl" in lines, do: :ctrl, else: :lock), scroll: if("scroll traditional" in lines, do: :traditional, else: :natural)}
+        %__MODULE__{sources: sources, current: if(current in sources, do: current, else: hd(sources)), accents: "accents off" not in lines, caps: if("caps ctrl" in lines, do: :ctrl, else: :lock),
+          swap_alt: "swap-alt on" in lines, scroll: if("scroll traditional" in lines, do: :traditional, else: :natural)}
 
       _ ->
         %__MODULE__{}
@@ -188,7 +207,8 @@ defmodule Lepton.Keyboard do
     File.mkdir_p(Path.dirname(path()))
     accents = if st.accents, do: "", else: "accents off\n"
     caps = if st.caps == :ctrl, do: "caps ctrl\n", else: ""
+    swap = if st.swap_alt, do: "swap-alt on\n", else: ""
     scroll = if st.scroll == :traditional, do: "scroll traditional\n", else: ""
-    File.write(path(), "sources #{Enum.join(st.sources, " ")}\ncurrent #{st.current}\n" <> accents <> caps <> scroll)
+    File.write(path(), "sources #{Enum.join(st.sources, " ")}\ncurrent #{st.current}\n" <> accents <> caps <> swap <> scroll)
   end
 end

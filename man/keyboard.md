@@ -31,6 +31,12 @@ it). Kept across reboots. In a VM or over SSH the key comes from the
 other computer, so make it Ctrl there as well (on a Mac: System
 Settings, Keyboard, Keyboard Shortcuts, Modifier Keys).
 
+Alt and Super can trade places (`keyboard swap-alt on`), so a Mac's
+Cmd, beside the space bar where a PC has Alt, is Alt and Option is
+Super: on the desktop for Photon's shortcuts and every program. The
+text console has no use for Super, so there the Super keys type as Alt
+too. Kept across reboots.
+
 Accents type everywhere, not only on the desktop (the text console,
 terminal windows, SSH, tmux, Firefox): Alt and an accent key, then the
 letter, as with Option on a Mac. Alt+e acute (Alt+e e: é), Alt+` grave,
@@ -55,6 +61,9 @@ capital; Space, or the accent key again, the accent alone. One key: Alt+c
   reboots.
 - `caps`: what Caps Lock is.
 - `caps ctrl`: make Caps Lock another Ctrl; `caps lock`: Caps Lock again.
+- `swap-alt`: whether Alt and Super are swapped.
+- `swap-alt on`: swap them (Cmd on a Mac is Alt); `swap-alt off`: as
+  they were.
 
 ## EXAMPLES
 
@@ -65,6 +74,7 @@ capital; Space, or the accent key again, the accent alone. One key: Alt+c
     keyboard accents
     keyboard accents off
     keyboard caps ctrl
+    keyboard swap-alt on
 
 ## SEE ALSO
 

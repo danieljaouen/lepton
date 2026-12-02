@@ -56,7 +56,8 @@ For a Windows 95-style desktop with a taskbar and Start menu, run
 - Drag a title bar (or Alt+drag anywhere) to move a window; drag the
   bottom-right corner (or Alt+right-drag) to resize it.
 
-Super works in place of Alt.
+Super works in place of Alt. With `keyboard swap-alt on` (keyboard(1)) the Alt
+and Super keys trade places, so a Mac's Cmd is Alt.
 
 ## ENVIRONMENT
 

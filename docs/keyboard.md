@@ -2,7 +2,7 @@
 title: Languages and keyboards
 order: 13
 section: desktop
-summary: Type Korean, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard, switch with Super+Space, compose Hangul in Firefox, make Caps Lock a Ctrl, and choose natural or traditional scrolling.
+summary: Type Korean, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard, switch with Super+Space, compose Hangul in Firefox, make Caps Lock a Ctrl, swap Alt and Cmd, and choose natural or traditional scrolling.
 ---
 
 # Languages and keyboards
@@ -39,6 +39,23 @@ which it is.
 
 In UTM, or over SSH, the keys come from the Mac: there, Caps Lock is
 whatever macOS makes it, so set it on the Mac as well.
+
+## Alt and Super (Cmd) swapped
+
+On a Mac's keyboard, Cmd sits beside the space bar, where a PC has Alt,
+and Lepton gets it as Super. To have it act as Alt (Alt+Tab, Alt+Enter,
+Alt+e for accents, Alt+drag to move a window) and Option as Super:
+
+    keyboard swap-alt on
+
+On the desktop the Alt and Super keys trade places, left and right, for
+Photon's shortcuts and every program. The text console has no use for
+Super, so there the Super keys type as Alt too and Alt stays Alt. The
+setting is kept across reboots; `keyboard swap-alt off` puts the keys
+back, and `keyboard swap-alt` says which it is.
+
+macOS keeps some Cmd shortcuts for itself (Cmd+Tab, Cmd+Space) unless
+UTM has captured the keyboard; those never reach Lepton.
 
 ## Input sources
 

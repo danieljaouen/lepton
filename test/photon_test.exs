@@ -674,6 +674,46 @@ defmodule Lepton.PhotonTest do
     assert keys.(evs) == [{:key, [29, 1]}, {:modifiers, [ctrl, 0, 0]}, {:key, [46, 1]}, {:key, [46, 0]}, {:key, [29, 0]}, {:modifiers, [0, 0, 0]}]
   end
 
+  test "keyboard swap-alt on: Alt reaches programs as Super and Super as Alt (a Mac's Cmd is Alt), the right ones too" do
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("kbstate"))
+    on_exit(fn -> Lepton.Keyboard.set_swap_alt(false); Lepton.Keyboard.set_accents(true); System.delete_env("LEPTON_STATE_DIR") end)
+    # (accents off: Alt+key goes to programs as it is)
+    {:ok, _} = Lepton.Keyboard.set_accents(false)
+    me = self()
+    {ph, _out, env} = start_photon(spawn: fn _ -> send(me, :spawned) end)
+    win = window(env, 100, 60, Render.px(0, 0, 255))
+    {c, kbd} = Client.create(win.c, win.seat, :get_keyboard, "wl_keyboard")
+    {_, c} = events(c)
+    keys = fn evs -> for {^kbd, _, ev, args} <- evs, ev in [:key, :modifiers], do: {ev, if(ev == :key, do: Enum.slice(args, 2, 2), else: Enum.slice(args, 1, 1))} end
+    with_mod = fn mod -> for {k, p} <- [{mod, true}, {59, true}, {59, false}, {mod, false}], do: Photon.input(ph, {:key, k, p}) end
+    {alt, super} = {Lepton.Wayland.Keymap.alt(), Lepton.Wayland.Keymap.super()}
+
+    with_mod.(125)
+    {evs, c} = events(c)
+    assert keys.(evs) == [{:key, [125, 1]}, {:modifiers, [super]}, {:key, [59, 1]}, {:key, [59, 0]}, {:key, [125, 0]}, {:modifiers, [0]}]
+
+    {:ok, _} = Lepton.Keyboard.set_swap_alt(true)
+    {_, c} = events(c)
+
+    # Super (Cmd) is Alt now, and Alt (Option) is Super; the right ones as well.
+    with_mod.(125)
+    {evs, c} = events(c)
+    assert keys.(evs) == [{:key, [56, 1]}, {:modifiers, [alt]}, {:key, [59, 1]}, {:key, [59, 0]}, {:key, [56, 0]}, {:modifiers, [0]}]
+    with_mod.(56)
+    {evs, c} = events(c)
+    assert keys.(evs) == [{:key, [125, 1]}, {:modifiers, [super]}, {:key, [59, 1]}, {:key, [59, 0]}, {:key, [125, 0]}, {:modifiers, [0]}]
+    with_mod.(126)
+    {evs, c} = events(c)
+    assert {:key, [100, 1]} in keys.(evs)
+
+    # Photon's own shortcuts follow: Cmd+Return opens a terminal, as Alt+Return does.
+    for {k, p} <- [{125, true}, {28, true}, {28, false}, {125, false}], do: Photon.input(ph, {:key, k, p})
+    assert_receive :spawned, 2000
+    {:ok, _} = Lepton.Keyboard.set_swap_alt(false)
+    {_, _c} = events(c)
+    assert Lepton.Keyboard.state().swap_alt == false
+  end
+
   test "input: pointer focus and coordinates, buttons, keyboard focus, keys and modifiers" do
     {ph, _out, env} = start_photon()
     win = window(env, 100, 60, Render.px(0, 0, 255))
