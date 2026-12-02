@@ -240,9 +240,9 @@ virtual machine of its own. With nested virtualization (`mix lepton.qemu
 --nested` on an M3 or later Mac) the guest has KVM and the suite takes
 about as long as on the Mac; see docs/virtual-machines.md.
 
-Current results: 673 tests, 0 failures inside the VM (run from the live
+Current results: 676 tests, 0 failures inside the VM (run from the live
 ISO; the 23 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 657 passing plus 38 excluded (native/network) on the host.
+host-only), and 658 passing plus 41 excluded (native/network) on the host.
 
 ## Version updates
 

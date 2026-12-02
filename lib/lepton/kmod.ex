@@ -76,6 +76,7 @@ defmodule Lepton.Kmod do
             {:cont, :ok}
           else
             args = if mod == path, do: params, else: []
+            announce(normalize(mod))
 
             case Lepton.Sys.insmod(Path.join(modules_dir(), mod), args) do
               :ok -> {:cont, :ok}
@@ -132,9 +133,39 @@ defmodule Lepton.Kmod do
     end
   end
 
-  # UAS in QEMU: drives use usb-storage there (Lepton.USB.Storage).
-  defp held_back?("uas"), do: Lepton.Sys.qemu?()
-  defp held_back?(_), do: false
+  # UAS in QEMU: drives use usb-storage there (Lepton.USB.Storage). On a
+  # Mac, the drivers Lepton.Asahi keeps out of these rounds. Anywhere, the
+  # ones the kernel command line turns away (module_blacklist=a,b, as the
+  # kernel itself does, or modprobe.blacklist=a,b).
+  defp held_back?(mod) do
+    (mod == "uas" and Lepton.Sys.qemu?()) or mod in blacklist(Lepton.Sys.cmdline()) or
+      (mod in Lepton.Asahi.held_back() and Lepton.Asahi.mac?())
+  end
+
+  @doc "The modules a kernel command line blacklists (`module_blacklist=a,b`, `modprobe.blacklist=a,b`), normalized."
+  def blacklist(cmdline) do
+    for word <- String.split(cmdline),
+        [key, list] <- [String.split(word, "=", parts: 2)],
+        key in ["module_blacklist", "modprobe.blacklist"],
+        mod <- String.split(list, ",", trim: true),
+        uniq: true,
+        do: normalize(mod)
+  end
+
+  @doc """
+  Have `fun` told each module's name just before it loads (nil: no one).
+  A verbose boot shows them, so a driver that hangs the machine is the
+  last name on the screen.
+  """
+  def announce_with(nil), do: :persistent_term.erase({__MODULE__, :announce})
+  def announce_with(fun) when is_function(fun, 1), do: :persistent_term.put({__MODULE__, :announce}, fun)
+
+  defp announce(mod) do
+    case :persistent_term.get({__MODULE__, :announce}, nil) do
+      nil -> :ok
+      fun -> fun.(mod)
+    end
+  end
 
   def device_aliases do
     for bus <- @hotplug_buses,

@@ -112,6 +112,32 @@ Mac's firmware). A few things are different:
 To see what the kernel found, start the "verbose boot" entry for Macs,
 and look at `dmesg` and `lsmod` once Lepton runs.
 
+## If it stops while starting
+
+Until the Mac's display driver (`appledrm`) runs, the screen shows only
+the kernel's early messages. Lepton writes its own there too, as lines
+starting with `lepton:`. It loads the display driver first, so the
+screen is normally in its hands within a few seconds.
+
+If the Mac stops with nothing more to show, start the **"on a Mac with
+Apple silicon (verbose boot)"** entry. It shows each driver's name
+(`lepton: loading NAME`) just before loading it, so when the Mac stops,
+the last name on the screen is the driver that stopped it. To start
+without that driver:
+
+1. In GRUB's menu, select the Mac entry you use and press `e`.
+2. On the line starting with `linux /boot/asahi`, add
+   `module_blacklist=NAME` before the `--` (several names separated by
+   commas: `module_blacklist=sep,aop`).
+3. Press Ctrl+X (or F10) to start.
+
+That lasts for this start only. Please report the name too, so Lepton
+can leave that driver alone for everyone.
+
+On a Mac, Lepton never loads the drivers for the camera (`apple_isp`),
+the Secure Enclave (`sep`) and the always-on processor (`aop`). It uses
+none of them, and they are the riskiest to start blindly.
+
 ## Testing it without a Mac
 
 `mix lepton.qemu --kernel asahi --test` boots the ISO's Asahi kernel in

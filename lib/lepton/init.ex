@@ -64,13 +64,36 @@ defmodule Lepton.Init do
 
     if Sys.pid1?() do
       early_mounts()
-      File.write("/proc/sys/kernel/printk", "1 4 1 7")
+      mac = Lepton.Asahi.mac?()
+      # On a Mac, until its display driver runs, only the kernel's early
+      # console is on the screen: what Lepton says goes to the kernel log
+      # too, and the log stays loud enough to show it (quiet_console/0).
+      if mac, do: :persistent_term.put({__MODULE__, :kmsg}, true)
+      cond do
+        not mac -> File.write("/proc/sys/kernel/printk", "1 4 1 7")
+        verbose?() -> :ok
+        true -> File.write("/proc/sys/kernel/printk", "6 4 1 7")
+      end
       Sys.set_hostname(hostname())
       configure_logger()
       say("Lepton OS #{version()} booting on Linux #{Sys.kernel_release()}")
-      load_drivers()
+
+      # A verbose boot names each driver before it loads, so one that hangs
+      # the machine is the last name on the screen.
+      if verbose?() do
+        Lepton.Kmod.announce_with(fn mod ->
+          say("loading #{mod}")
+          # (on a Mac, time for the early console to draw it)
+          if mac, do: Process.sleep(20)
+        end)
+      end
+
+      load_drivers(mac)
       # A Mac with Apple silicon: its Wi-Fi and Bluetooth firmware, from its EFI partition
       Lepton.Asahi.setup()
+      Lepton.Kmod.announce_with(nil)
+      # (a display whose driver waited for others the rounds brought)
+      if mac and :persistent_term.get({__MODULE__, :kmsg}, false) and display?(), do: on_screen()
     end
 
     {:ok, _} = Application.ensure_all_started(:lepton)
@@ -135,9 +158,9 @@ defmodule Lepton.Init do
     end
   end
 
-  defp load_drivers do
+  defp load_drivers(mac) do
     Enum.each(@transports, &modprobe/1)
-    load_display()
+    if mac, do: load_mac_display(), else: load_display()
     # (not UAS in QEMU: USB drives use usb-storage there, Lepton.USB.Storage)
     Enum.each(if(Sys.qemu?(), do: @drivers -- ["uas"], else: @drivers), &modprobe/1)
     # Drivers by hardware ID: USB/SDIO Wi-Fi and Ethernet adapters, USB
@@ -161,6 +184,36 @@ defmodule Lepton.Init do
       modprobe("simpledrm")
     end
   end
+
+  # A Mac with Apple silicon: appledrm and what it needs, before any other
+  # driver (Lepton.Asahi.display_modules/0), then a few seconds for DCP to
+  # come up. Once the display has a driver the console is on it: Lepton
+  # stops copying its messages to the kernel log, and quiets the log.
+  defp load_mac_display do
+    Enum.each(Lepton.Asahi.display_modules(), &modprobe/1)
+
+    if wait_for(&display?/0, 200) do
+      on_screen()
+    else
+      say("display: the Mac's screen has no driver yet (appledrm is waiting, or failed); going on")
+    end
+  end
+
+  defp display?, do: Path.wildcard("/sys/class/drm/card?") != []
+
+  defp on_screen do
+    verbose("display: #{Enum.map_join(Path.wildcard("/sys/class/drm/card?"), ", ", &Path.basename/1)}")
+    :persistent_term.erase({__MODULE__, :kmsg})
+    quiet_console()
+  end
+
+  # The kernel's console log level after boot: only emergencies, unless a
+  # verbose boot asked to see everything.
+  defp quiet_console do
+    unless verbose?(), do: File.write("/proc/sys/kernel/printk", "1 4 1 7")
+  end
+
+  defp verbose?, do: Sys.cmdline_flag?("lepton.verbose=1")
 
   # PCI vendor 0x1af4 (virtio), device 0x1050 (virtio-gpu).
   defp virtio_gpu? do
@@ -247,7 +300,7 @@ defmodule Lepton.Init do
   end
 
   defp verbose(msg) do
-    if Sys.cmdline_flag?("lepton.verbose=1"), do: say(msg)
+    if verbose?(), do: say(msg)
     Logger.info(msg)
   end
 
@@ -261,8 +314,12 @@ defmodule Lepton.Init do
     end
   end
 
-  # Write to the kernel console directly (before any session exists).
+  # Write to the kernel console directly (before any session exists). On a
+  # Mac before its display driver runs, to the kernel log as well: the
+  # kernel's early console, all there is on the screen then, shows it.
   def say(msg) do
+    if :persistent_term.get({__MODULE__, :kmsg}, false), do: File.write("/dev/kmsg", "<5>lepton: " <> msg)
+
     case :file.open("/dev/console", [:write, :raw, :binary]) do
       {:ok, fd} ->
         :file.write(fd, "\r[lepton] " <> msg <> "\r\n")

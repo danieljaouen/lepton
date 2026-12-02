@@ -47,6 +47,8 @@ defmodule Lepton.SsTest do
     assert Sockets.service(22, "tcp") in ["ssh"] and Sockets.service(54321, "tcp") == "54321"
   end
 
+  # (Linux: /proc/net)
+  @tag :native
   test "ss -tulnp: this BEAM's listening socket, with its owner; -t -l -n, sport, state, -s, -H, -e" do
     {:ok, l} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
     {:ok, port} = :inet.port(l)

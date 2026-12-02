@@ -180,6 +180,8 @@ defmodule Lepton.LogrotateTest do
     assert b.command == "backup --now"
   end
 
+  # (Linux: flock(2) as Lepton takes it)
+  @tag :native
   test "flock: runs the command holding the lock; -n and -w give up, -E sets the status; shared; the file made" do
     dir = tmp_dir("flock")
     assert {"held\n", 0} = sh("flock new.lock echo held", cwd: dir)

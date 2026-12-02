@@ -4,6 +4,8 @@ defmodule Lepton.TracerouteTest do
 
   alias Lepton.Traceroute
 
+  # (Linux: unprivileged ICMP sockets)
+  @tag :native
   test "this machine: one hop, answered, no root needed" do
     me = self()
     assert {:ok, true} = Traceroute.trace({127, 0, 0, 1}, max: 3, wait: 2000, hop: &send(me, {:hop, &1}))

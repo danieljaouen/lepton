@@ -24,6 +24,27 @@ defmodule Lepton.Asahi do
 
   @firmware "vendorfw/firmware.cpio"
 
+  # The screen first (Lepton.Init, before any other driver): on a Mac the
+  # firmware's framebuffer shows only the kernel's early console (GRUB's
+  # earlycon=efifb; the Asahi kernel has no simpledrm), not Lepton's
+  # console (tty0), until appledrm drives the display through DCP and
+  # the console moves onto it. appledrm needs DCP's IOMMU (apple-dart), the
+  # coprocessors' mailbox and RTKit, and SART; the DisplayPort PHY and the
+  # display crossbar are for the Macs with HDMI behind them.
+  @display ~w(apple-mailbox apple-rtkit apple-sart apple-dart phy-apple-dptx mux-apple-display-crossbar appledrm)
+
+  # Drivers the boot's rounds by hardware ID leave alone on a Mac: the
+  # camera (apple-isp), the Secure Enclave (sep) and the always-on
+  # processor (aop). Asahi's own systems start these on purpose, if at all,
+  # and Lepton uses none of them.
+  @held_back ~w(apple_isp sep aop)
+
+  @doc "The modules that bring up a Mac's display, in order."
+  def display_modules, do: @display
+
+  @doc "Modules never loaded by hardware ID on a Mac (`Lepton.Kmod`)."
+  def held_back, do: @held_back
+
   @doc "Is this a Mac with Apple silicon (its device tree says `apple,...`)?"
   def mac?(compatible \\ "/proc/device-tree/compatible") do
     case File.read(compatible) do

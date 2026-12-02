@@ -77,4 +77,40 @@ defmodule Lepton.AsahiTest do
     refute Asahi.internal_disk?("sda", sys)
     refute Asahi.internal_disk?("vda", sys)
   end
+  test "drivers a kernel command line turns away (module_blacklist=, modprobe.blacklist=), and the ones a Mac holds back" do
+    assert Lepton.Kmod.blacklist("quiet module_blacklist=apple-isp,aop modprobe.blacklist=sep x=1 -- -noshell") == ["apple_isp", "aop", "sep"]
+    assert Lepton.Kmod.blacklist("console=tty0 quiet") == []
+    assert "apple_isp" in Asahi.held_back()
+    refute "appledrm" in Asahi.held_back()
+    # appledrm loads last, after what it needs
+    assert List.last(Asahi.display_modules()) == "appledrm"
+  end
+
+  test "a verbose boot is told each module's name before it loads" do
+    me = self()
+    Lepton.Kmod.announce_with(&send(me, {:loading, &1}))
+
+    try do
+      # (not found here, so nothing loads and nothing is announced)
+      assert {:error, _} = Lepton.Kmod.modprobe("no-such-module-at-all")
+      refute_received {:loading, _}
+    after
+      Lepton.Kmod.announce_with(nil)
+    end
+
+    assert :persistent_term.get({Lepton.Kmod, :announce}, nil) == nil
+  end
+
+  test "on the Asahi kernel, the display's modules and the held-back ones are all there" do
+    dep = Path.join(Lepton.Kmod.modules_dir(), "modules.dep")
+
+    # (runs under the Asahi kernel: mix lepton.qemu --kernel asahi --test)
+    if File.exists?(dep) and File.read!(dep) =~ "appledrm" do
+      names = MapSet.new(Map.keys(Lepton.Kmod.deps()), &Lepton.Kmod.normalize/1)
+
+      for m <- Asahi.display_modules() ++ Asahi.held_back() do
+        assert MapSet.member?(names, Lepton.Kmod.normalize(m)) or Lepton.Kmod.builtin?(m), "#{m} isn't in the Asahi kernel"
+      end
+    end
+  end
 end
