@@ -49,6 +49,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Burn ISO", :burn, [command: "burn", title: "Burn ISO"]},
     {"Printers", :printer, [command: "printers; read -p 'Press Enter to close. ' x", title: "Printers"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]},
+    {"Settings", :settings, [command: "settings", title: "Settings"]},
     {"Help", :help, [command: "help | less", title: "Help"]},
     :separator,
     {"Exit Desktop...", :exit, :quit}
@@ -1527,6 +1528,18 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.fill(x + 14 * s, y + 2 * s, 1, 12 * s, rim)
     |> Canvas.fill(x + 3 * s, y + 15 * s, 10 * s, 1, rim)
     |> Canvas.fill(x + 3 * s, y + 1 * s - 1, 10 * s, 1, rim)
+  end
+
+  # Settings: a control panel, three sliders with their knobs.
+  defp icon(c, x, y, :settings, size) do
+    s = div(size, 16)
+    c = Canvas.bevel(c, x, y + 1 * s, 16 * s, 14 * s, :raised)
+
+    Enum.reduce([{4, 9}, {8, 4}, {12, 7}], c, fn {dy, knob}, c ->
+      c
+      |> Canvas.fill(x + 3 * s, y + dy * s, 10 * s, max(div(s, 2), 1), Render.rgb(@dark))
+      |> Canvas.fill(x + knob * s - s, y + (dy - 1) * s, 2 * s, 2 * s + max(div(s, 2), 1), Render.rgb(@navy))
+    end)
   end
 
   defp icon(c, x, y, :help, size) do

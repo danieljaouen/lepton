@@ -444,7 +444,7 @@ defmodule Lepton.Photon do
         %{title: s.title, app_id: s.app_id, kind: w.kind, x: w.x, y: w.y, width: s.w, height: s.h, focused: w.key == st.keyboard_focus, minimized: w.minimized, maximized: w.maximized != nil, tile: w.tile, fullscreen: w.fullscreen != nil}
       end
 
-    {:reply, %{socket: st.socket_path, clients: clients, windows: windows, output: {st.output.width, st.output.height}, wm: st.wm}, st}
+    {:reply, %{socket: st.socket_path, clients: clients, windows: windows, output: {st.output.width, st.output.height}, pointer: st.pointer, wm: st.wm}, st}
   end
 
   def handle_call(:stats, _from, st) do
@@ -2143,9 +2143,13 @@ defmodule Lepton.Photon do
 
   # -- input ---------------------------------------------------------------------------------
 
+  # A mouse or touchpad moved: by the pointer's speed (`mouse speed`), and
+  # faster on a wide display (Lepton.Photon.Input.speed_factor/2).
   defp handle_input({:motion, dx, dy}, st) do
     {x, y} = st.pointer
-    move_pointer(st, x + dx, y + dy)
+    {_, _, width, _} = Screen.rect_at(st.output, st.pointer)
+    f = Lepton.Photon.Input.speed_factor(Map.get(st.kb, :speed, 5), width)
+    move_pointer(st, x + dx * f, y + dy * f)
   end
 
   defp handle_input({:abs, fx, fy}, st) do

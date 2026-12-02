@@ -191,6 +191,21 @@ defmodule Lepton.Photon.Input do
     end
   end
 
+  # The pointer's speeds (1 to 10): how many times a mouse's or touchpad's
+  # movement it moves, on a display up to 1280 pixels wide.
+  @speeds {0.4, 0.5, 0.63, 0.8, 1.0, 1.25, 1.6, 2.0, 2.5, 3.2}
+  @base_width 1280
+
+  @doc """
+  How many pixels the pointer moves for each pixel of a mouse's or
+  touchpad's movement, at `speed` (1 to 10, 5 the default) on a display
+  `width` pixels wide: on a wider display (a Mac's 2560), as much faster,
+  so a movement crosses as much of the screen as on a 1280-pixel one.
+  """
+  def speed_factor(speed, width) do
+    elem(@speeds, (speed |> max(1) |> min(10)) - 1) * max(width / @base_width, 1.0)
+  end
+
   @doc false
   # A key pressed on a keyboard (not a modifier, not a repeat): typing.
   def typing?(%{kind: :keyboard}, @ev_key, code, 1), do: code < 0x100 and code not in @modifiers

@@ -2,13 +2,36 @@
 title: Languages and keyboards
 order: 13
 section: desktop
-summary: Type Korean, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard, switch with Super+Space, compose Hangul in Firefox, make Caps Lock a Ctrl, swap Alt and Cmd, and choose natural or traditional scrolling.
+summary: Type Korean, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard, switch with Super+Space, compose Hangul in Firefox, make Caps Lock a Ctrl, swap Alt and Cmd, set the pointer's speed and choose natural or traditional scrolling, in Settings or with commands.
 ---
 
 # Languages and keyboards
 
 Accented letters (é ü ñ č) type everywhere with Alt, on the console as
 well as on the desktop: see [Typing accents](accents.html).
+
+## Settings
+
+The Start menu's **Settings** (or `settings` in a terminal) shows the
+pointer's speed, scrolling, Caps Lock and the Alt/Cmd swap on one
+screen. Choose one with the arrow keys and change it with ←/→, Enter or
+a click (a click on the speed bar sets the speed there). Each change
+takes effect at once and is kept across reboots; the commands below set
+the same things.
+
+<!-- commands: settings mouse -->
+
+## Pointer speed
+
+The pointer's speed goes from 1 (slowest) to 10 (fastest), 5 by default,
+for the mouse and the touchpad:
+
+    mouse speed 7
+
+`mouse speed +1` and `mouse speed -1` go a step faster or slower, and
+`mouse speed` says what it is. On a display wider than 1280 pixels, such
+as a MacBook's (2560) or a 4K monitor, the pointer also moves as much
+faster, so the same movement crosses as much of the screen.
 
 ## Scrolling
 

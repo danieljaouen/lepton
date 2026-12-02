@@ -547,6 +547,88 @@ defmodule Lepton.PhotonTest do
     assert {_, 2} = sh("mouse scroll sideways")
   end
 
+  test "pointer speed: `mouse speed` sets it (1 to 10, 5 the default); a wide display moves the pointer as much faster" do
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("speedstate"))
+
+    on_exit(fn ->
+      Lepton.Keyboard.set_speed(5)
+      System.delete_env("LEPTON_STATE_DIR")
+    end)
+
+    {:ok, _} = Lepton.Keyboard.set_speed(5)
+    assert Input.speed_factor(5, 640) == 1.0
+    assert Input.speed_factor(5, 2560) == 2.0
+    assert Input.speed_factor(10, 1280) == 3.2
+    assert Input.speed_factor(1, 1280) == 0.4
+    assert Input.speed_factor(42, 1280) == 3.2
+
+    moved = fn ph, dx ->
+      Photon.input(ph, {:abs_px, 100, 100, 0})
+      Photon.input(ph, {:motion, dx, 0})
+      {x, _} = Photon.info(ph).pointer
+      x - 100
+    end
+
+    {ph, _out, _env} = start_photon()
+    assert moved.(ph, 10) == 10.0
+    {"The pointer's speed is now 10 of 10.\n", 0} = sh("mouse speed 10")
+    assert File.read!(Lepton.Persist.state_path("keyboard")) =~ "speed 10"
+    Photon.sync(ph)
+    assert_in_delta moved.(ph, 10), 32.0, 0.001
+    {"The pointer's speed is now 8 of 10.\n", 0} = sh("mouse speed -2")
+    {"The pointer's speed is now 10 of 10.\n", 0} = sh("mouse speed +5")
+    {out, 0} = sh("mouse speed")
+    assert out =~ "10 of 10"
+    {out, 0} = sh("mouse")
+    assert out =~ "Speed: 10" and out =~ "Scrolling"
+    assert {_, 2} = sh("mouse speed 11")
+    assert {_, 2} = sh("mouse speed fast")
+    {_, 0} = sh("mouse speed 5")
+    refute File.read!(Lepton.Persist.state_path("keyboard")) =~ "speed"
+
+    # A MacBook's 2560-pixel display: twice as far.
+    {wide, _out, _env} = start_photon(size: {2560, 400})
+    assert moved.(wide, 10) == 20.0
+  end
+
+  test "settings: one screen for the pointer's speed, scrolling, Caps Lock and Alt/Cmd; keys and clicks change them" do
+    alias Lepton.Settings
+    v = Settings.values(%{speed: 5, scroll: :natural, caps: :lock, swap_alt: false})
+    st = %{sel: 0}
+
+    # The speed: Right (or Enter) a step faster, Left slower, within 1..10.
+    assert {^st, {:speed, 6}} = Settings.key(st, "<right>", v)
+    assert {^st, {:speed, 4}} = Settings.key(st, "<left>", v)
+    assert {^st, nil} = Settings.key(st, "<right>", %{v | speed: 10})
+    assert {^st, nil} = Settings.key(st, "<left>", %{v | speed: 1})
+    # A click on the bar's 8th cell (the bar starts at column 24, row 2): speed 8.
+    assert {^st, {:speed, 8}} = Settings.key(st, {:mouse, :press, :left, 31, 2, ""}, v)
+
+    # Down to the others; each switches.
+    {st1, nil} = Settings.key(st, "<down>", v)
+    assert {_, {:scroll, :traditional}} = Settings.key(st1, "RET", v)
+    {st2, nil} = Settings.key(st1, "j", v)
+    assert {_, {:caps, :ctrl}} = Settings.key(st2, "<left>", v)
+    {st3, nil} = Settings.key(st2, "<down>", v)
+    assert {_, {:swap_alt, true}} = Settings.key(st3, "SPC", v)
+    assert {^st3, nil} = Settings.key(st3, "<down>", v)
+    assert {_, {:swap_alt, false}} = Settings.key(st3, "RET", %{v | swap_alt: true})
+    # A click on a row chooses it and switches it.
+    assert {%{sel: 2}, {:caps, :ctrl}} = Settings.key(st, {:mouse, :press, :left, 5, 4, ""}, v)
+    assert :quit = Settings.key(st, "q", v)
+    assert :quit = Settings.key(st, "ESC", v)
+
+    # What it shows, the chosen one highlighted.
+    text = Settings.lines(1, %{v | speed: 7, caps: :ctrl}, 80) |> Enum.join("\n")
+    assert text =~ "Mouse speed" and text =~ "███████░░░  7"
+    assert text =~ "\e[7m  Scrolling             Natural"
+    assert text =~ "Caps Lock             Ctrl"
+    assert text =~ "Swap Alt and Cmd      Off"
+
+    # It needs a terminal (without one, the commands set the same things).
+    assert {_, 2} = sh("settings")
+  end
+
   test "input sources: Korean composes over text-input v3, layouts are XKB groups, Super+Space switches" do
     System.put_env("LEPTON_STATE_DIR", tmp_dir("kbstate"))
 
@@ -996,7 +1078,7 @@ defmodule Lepton.PhotonTest do
     click.(top.x + fw - 32, top.y + 10)
 
     # The Start menu: Firefox first, then Firefox (Tor), Terminal; Ctrl+Esc opens it too.
-    menu_top = 480 - 28 - 398 + 2
+    menu_top = 480 - 28 - 422 + 2
     click.(20, 470)
     Photon.sync(ph)
     assert pixel_at(out, 100, 480 - 28 - 20) == Render.rgb("#c0c0c0")

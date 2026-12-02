@@ -12,7 +12,8 @@ defmodule Lepton.Keyboard do
   The mouse's scrolling is set here too (`scroll`): `:natural` (the
   default, as on a Mac or an iPad, where UTM passes the wheel on as it
   turns: the content follows your fingers) or `:traditional` (the wheel
-  moves the view, as on Linux and Windows).
+  moves the view, as on Linux and Windows), and the pointer's speed
+  (`speed`, 1 to 10; 5 the default: `Lepton.Photon.Input.speed_factor/2`).
 
   The setting is the system's, kept in the state directory (`keyboard`)
   across reboots. Photon watches it (`watch/1`, `{:keyboard, state}`) and
@@ -24,9 +25,9 @@ defmodule Lepton.Keyboard do
   alias Lepton.Wayland.Layouts
 
   @max_layouts 3
-  @public [:sources, :current, :hangul, :accents, :caps, :swap_alt, :scroll]
+  @public [:sources, :current, :hangul, :accents, :caps, :swap_alt, :scroll, :speed]
 
-  defstruct sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock, swap_alt: false, scroll: :natural, watchers: []
+  defstruct sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock, swap_alt: false, scroll: :natural, speed: 5, watchers: []
 
   def start_link(_), do: Agent.start_link(fn -> load() |> console() end, name: __MODULE__)
 
@@ -63,7 +64,8 @@ defmodule Lepton.Keyboard do
   caps: :lock | :ctrl, swap_alt: bool, scroll: ...}` (`hangul`: Korean
   types Hangul, not English; `accents`: the Alt keys type accents,
   `Lepton.Accents`; `caps`: what Caps Lock is, on the desktop and the
-  text console; `swap_alt`: Alt and Super (Cmd on a Mac) trade places).
+  text console; `swap_alt`: Alt and Super (Cmd on a Mac) trade places;
+  `speed`: the mouse's and touchpad's speed, 1 to 10).
   """
   def state do
     st = if Process.whereis(__MODULE__), do: Agent.get(__MODULE__, & &1), else: load()
@@ -155,6 +157,19 @@ defmodule Lepton.Keyboard do
   @doc "Make scrolling `:natural` (content follows the fingers) or `:traditional`."
   def set_scroll(how) when how in [:natural, :traditional], do: change(&%{&1 | scroll: how})
 
+  @doc "How fast the pointer moves, from 1 (slowest) to 10 (fastest); 5 the default."
+  def speed, do: state().speed
+
+  @doc "Set the pointer's speed (1 to 10)."
+  def set_speed(n) when n in 1..10, do: change(&%{&1 | speed: n})
+
+  defp speed(lines) do
+    Enum.find_value(lines, 5, fn
+      "speed " <> n -> with({v, ""} when v in 1..10 <- Integer.parse(String.trim(n)), do: v, else: (_ -> nil))
+      _ -> nil
+    end)
+  end
+
   @doc "In Korean: switch between Hangul and English."
   def toggle_hangul, do: change(&%{&1 | hangul: not &1.hangul})
 
@@ -184,7 +199,7 @@ defmodule Lepton.Keyboard do
     end
   end
 
-  # -- the file: "sources us ko th", "current ko" (and "accents off", "caps ctrl", "swap-alt on", "scroll traditional") ---
+  # -- the file: "sources us ko th", "current ko" (and "accents off", "caps ctrl", "swap-alt on", "scroll traditional", "speed 7") ---
 
   defp path, do: Lepton.Persist.state_path("keyboard")
 
@@ -196,7 +211,7 @@ defmodule Lepton.Keyboard do
         sources = if sources == [], do: ["us"], else: sources
         current = Enum.find_value(lines, fn "current " <> c -> String.trim(c); _ -> nil end)
         %__MODULE__{sources: sources, current: if(current in sources, do: current, else: hd(sources)), accents: "accents off" not in lines, caps: if("caps ctrl" in lines, do: :ctrl, else: :lock),
-          swap_alt: "swap-alt on" in lines, scroll: if("scroll traditional" in lines, do: :traditional, else: :natural)}
+          swap_alt: "swap-alt on" in lines, scroll: if("scroll traditional" in lines, do: :traditional, else: :natural), speed: speed(lines)}
 
       _ ->
         %__MODULE__{}
@@ -209,6 +224,7 @@ defmodule Lepton.Keyboard do
     caps = if st.caps == :ctrl, do: "caps ctrl\n", else: ""
     swap = if st.swap_alt, do: "swap-alt on\n", else: ""
     scroll = if st.scroll == :traditional, do: "scroll traditional\n", else: ""
-    File.write(path(), "sources #{Enum.join(st.sources, " ")}\ncurrent #{st.current}\n" <> accents <> caps <> swap <> scroll)
+    speed = if st.speed == 5, do: "", else: "speed #{st.speed}\n"
+    File.write(path(), "sources #{Enum.join(st.sources, " ")}\ncurrent #{st.current}\n" <> accents <> caps <> swap <> scroll <> speed)
   end
 end

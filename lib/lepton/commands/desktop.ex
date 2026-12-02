@@ -52,10 +52,38 @@ defmodule Lepton.Commands.Desktop do
     notifications(args, ctx)
   end
 
-  defcmd "mouse", "the mouse on the desktop: natural or traditional scrolling",
-    usage: "mouse [scroll [natural | traditional]]" do
+  defcmd "mouse", "the mouse and touchpad on the desktop: the pointer's speed; natural or traditional scrolling",
+    usage: "mouse [speed [1-10 | +N | -N] | scroll [natural | traditional]]" do
     case args do
-      a when a in [[], ["scroll"]] ->
+      [] ->
+        IO.puts(ctx, "Speed: #{Lepton.Keyboard.speed()} of 10 (mouse speed N to change it).")
+        IO.puts(ctx, if(Lepton.Keyboard.scroll() == :natural, do: "Scrolling: natural, as on a Mac (mouse scroll traditional: the other way).", else: "Scrolling: traditional (mouse scroll natural: as on a Mac)."))
+        0
+
+      ["speed"] ->
+        IO.puts(ctx, "The pointer's speed is #{Lepton.Keyboard.speed()} of 10 (5 the default; mouse speed N to change it).")
+        0
+
+      ["speed", n] ->
+        now = Lepton.Keyboard.speed()
+
+        new =
+          case Integer.parse(n) do
+            {d, ""} when binary_part(n, 0, 1) in ["+", "-"] -> (now + d) |> max(1) |> min(10)
+            {v, ""} when v in 1..10 -> v
+            _ -> nil
+          end
+
+        if new do
+          {:ok, _} = Lepton.Keyboard.set_speed(new)
+          IO.puts(ctx, "The pointer's speed is now #{new} of 10.")
+          0
+        else
+          IO.err(ctx, "mouse: speed: give 1 to 10, +N or -N")
+          2
+        end
+
+      ["scroll"] ->
         IO.puts(ctx, if(Lepton.Keyboard.scroll() == :natural, do: "Scrolling is natural: the content follows your fingers, as on a Mac (mouse scroll traditional: the other way).", else: "Scrolling is traditional: the wheel moves the view (mouse scroll natural: as on a Mac)."))
         0
 
@@ -65,9 +93,14 @@ defmodule Lepton.Commands.Desktop do
         0
 
       _ ->
-        IO.err(ctx, "usage: mouse [scroll [natural | traditional]]")
+        IO.err(ctx, "usage: mouse [speed [1-10 | +N | -N] | scroll [natural | traditional]]")
         2
     end
+  end
+
+  defcmd "settings", "the mouse's and keyboard's settings on one screen (the Start menu's Settings): pointer speed, scrolling, Caps Lock as Ctrl, Alt and Cmd swapped",
+    usage: "settings" do
+    Lepton.Settings.main(args, ctx)
   end
 
   defcmd "firefox", "the Firefox web browser (installs it the first time; needs Photon)",

@@ -62,7 +62,8 @@ appears.
   While you type, taps are ignored (for half a second after a key, as on
   a Mac), so a palm brushing the pad doesn't click; pressing the pad
   still does.
-  Scrolling follows `mouse scroll` (natural by default). Laptops'
+  Scrolling follows `mouse scroll` (natural by default), and the
+  pointer's speed `mouse speed` (or the Start menu's Settings). Laptops'
   built-in touchpads and touchscreens, which sit on an I2C bus rather
   than USB, work too: HID over I2C (most of them, described by ACPI or
   the device tree), and Elan, Cypress, Atmel and Synaptics ones. Their

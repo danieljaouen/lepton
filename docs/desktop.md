@@ -266,7 +266,8 @@ Photon with a different window manager, styled after Windows 95:
   Terminal, Text Editor, [Typst Editor](typst.html), System Monitor, [Media Player, Radio](media.html),
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
-  manager), Help and Exit Desktop
+  manager), [Settings](keyboard.html#settings) (pointer speed, scrolling,
+  Caps Lock, Alt and Cmd), Help and Exit Desktop
 - **search** (Ctrl+Alt+Space): type part of a name to find an app or an
   open window (letters in order are enough: `sm` finds System Monitor);
   Up and Down (or Ctrl+P and Ctrl+N) choose, Return or a click opens it,
