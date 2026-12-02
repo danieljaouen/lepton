@@ -152,37 +152,50 @@ defmodule Lepton.Asahi do
   `dest/brcm/x.bin`, where the kernel looks; and symbolic links. Names
   that would leave `dest` are skipped. Returns how many files it wrote.
   """
-  def unpack(cpio, dest), do: unpack(cpio, dest, 0)
+  def unpack(cpio, dest), do: unpack(cpio, dest, 0, %{})
 
-  defp unpack(<<"070701", h::binary-size(104), rest::binary>>, dest, n) do
+  # Hard links (one file under several names, as the Mac's firmware has):
+  # in a newc archive the data comes with the group's last name only, the
+  # others with none. Those wait in `links` (by device and inode) for it.
+  defp unpack(<<"070701", h::binary-size(104), rest::binary>>, dest, n, links) do
     fields = for <<f::binary-size(8) <- h>>, do: String.to_integer(f, 16)
-    [_ino, mode, _uid, _gid, _nlink, _mtime, size, _, _, _, _, namesize, _check] = fields
+    [ino, mode, _uid, _gid, nlink, _mtime, size, devmajor, devminor, _, _, namesize, _check] = fields
     name_pad = pad(110 + namesize)
     <<name::binary-size(^namesize - 1), 0, _::binary-size(^name_pad), rest::binary>> = rest
     data_pad = pad(size)
     <<data::binary-size(^size), _::binary-size(^data_pad), rest::binary>> = rest
+    key = {devmajor, devminor, ino}
 
     case {name, kind(mode), place(name, dest)} do
       {"TRAILER!!!", _, _} ->
-        n
+        # (a group that never got data: empty files, as they are)
+        n + Enum.reduce(links, 0, fn {_, paths}, k -> Enum.each(paths, &write_file(&1, "")); k + length(paths) end)
+
+      {_, :file, path} when path != nil and size == 0 and nlink > 1 ->
+        unpack(rest, dest, n, Map.update(links, key, [path], &[path | &1]))
 
       {_, :file, path} when path != nil ->
-        File.mkdir_p!(Path.dirname(path))
-        File.write!(path, data)
-        unpack(rest, dest, n + 1)
+        {waiting, links} = Map.pop(links, key, [])
+        Enum.each([path | waiting], &write_file(&1, data))
+        unpack(rest, dest, n + 1 + length(waiting), links)
 
       {_, :symlink, path} when path != nil ->
         File.mkdir_p!(Path.dirname(path))
         File.rm(path)
         File.ln_s(data, path)
-        unpack(rest, dest, n)
+        unpack(rest, dest, n, links)
 
       _ ->
-        unpack(rest, dest, n)
+        unpack(rest, dest, n, links)
     end
   end
 
-  defp unpack(_other, _dest, n), do: n
+  defp unpack(_other, _dest, n, _links), do: n
+
+  defp write_file(path, data) do
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, data)
+  end
 
   defp pad(len), do: rem(4 - rem(len, 4), 4)
 

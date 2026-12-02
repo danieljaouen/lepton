@@ -137,7 +137,9 @@ defmodule Lepton.AsahiTest do
       [
         %Lepton.USB{name: "usb1", vendor: "1d6b", product_id: "0002", class: "09", drivers: []},
         %Lepton.USB{name: "1-1", vendor: "0bda", product_id: "c811", product: "802.11ac NIC", class: "00", drivers: []},
-        %Lepton.USB{name: "1-2", vendor: "05ac", product_id: "0274", product: "Keyboard", class: "00", drivers: ["usbhid"]}
+        %Lepton.USB{name: "1-2", vendor: "05ac", product_id: "0274", product: "Keyboard", class: "00", drivers: ["usbhid"]},
+        # a USB-C hub's billboard device: never a driver, and nothing wrong
+        %Lepton.USB{name: "1-3", vendor: "291a", product_id: "8346", product: "Anker USB-C Hub Device", class: "11", drivers: []}
       ]
     end
 
@@ -155,7 +157,7 @@ defmodule Lepton.AsahiTest do
       hints = Lepton.Wifi.hints(log, usb)
       assert Enum.at(hints, 0) =~ "the Mac's Wi-Fi firmware wasn't found"
       assert "USB device 0bda:c811 802.11ac NIC: no driver for it" in hints
-      refute Enum.any?(hints, &(&1 =~ "Keyboard" or &1 =~ "1d6b"))
+      refute Enum.any?(hints, &(&1 =~ "Keyboard" or &1 =~ "1d6b" or &1 =~ "Anker"))
       assert "kernel: brcmfmac 0000:01:00.0: Direct firmware load for brcm/brcmfmac4378b1-pcie.apple,shikoku.bin failed with error -2" in hints
       assert Enum.any?(hints, &(&1 =~ "regulatory.db is malformed"))
       refute Enum.any?(hints, &(&1 =~ "new high-speed"))
@@ -165,5 +167,40 @@ defmodule Lepton.AsahiTest do
     after
       :persistent_term.erase({Asahi, :firmware})
     end
+  end
+  # Entries {name, mode, data, ino, nlink}: hard links share an inode.
+  defp cpio_links(entries) do
+    body =
+      Enum.map(entries ++ [{"TRAILER!!!", 0, "", 0, 1}], fn {name, mode, data, ino, nlink} ->
+        hdr = ["070701" | Enum.map([ino, mode, 0, 0, nlink, 0, byte_size(data), 0, 0, 0, 0, byte_size(name) + 1, 0], &(&1 |> Integer.to_string(16) |> String.pad_leading(8, "0")))]
+        head = IO.iodata_to_binary([hdr, name, 0])
+        [head, pad(byte_size(head)), data, pad(byte_size(data))]
+      end)
+
+    IO.iodata_to_binary(body)
+  end
+
+  test "hard links in the Mac's firmware: every name gets the data, which comes with the group's last" do
+    dest = tmp_dir("asahilinks")
+    blob = :crypto.strong_rand_bytes(5000)
+    bt = :crypto.strong_rand_bytes(300)
+
+    archive =
+      cpio_links([
+        # honshu's Wi-Fi firmware is shikoku's: one file, two names (the data with the second)
+        {"vendorfw/brcm/brcmfmac4378b1-pcie.apple,honshu.bin", 0o100644, "", 42, 2},
+        {"vendorfw/brcm/brcmfmac4378b1-pcie.apple,shikoku.bin", 0o100644, blob, 42, 2},
+        {"vendorfw/brcm/brcmbt4378b1-apple,honshu.ptb", 0o100644, bt, 43, 1},
+        # a group that never gets data: empty files, as it is
+        {"vendorfw/brcm/empty-a.txt", 0o100644, "", 44, 2},
+        {"vendorfw/brcm/empty-b.txt", 0o100644, "", 44, 2}
+      ])
+
+    assert Asahi.unpack(archive, dest) == 5
+    assert File.read!(Path.join(dest, "brcm/brcmfmac4378b1-pcie.apple,honshu.bin")) == blob
+    assert File.read!(Path.join(dest, "brcm/brcmfmac4378b1-pcie.apple,shikoku.bin")) == blob
+    assert File.read!(Path.join(dest, "brcm/brcmbt4378b1-apple,honshu.ptb")) == bt
+    assert File.read!(Path.join(dest, "brcm/empty-a.txt")) == ""
+    assert File.read!(Path.join(dest, "brcm/empty-b.txt")) == ""
   end
 end

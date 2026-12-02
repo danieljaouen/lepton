@@ -369,9 +369,10 @@ defmodule Lepton.Wifi do
         {:ok, n, from} -> ["the Mac's Wi-Fi firmware: #{n} files from #{from}"]
       end
 
-    # (hubs have no driver of their own; nor the root hubs)
+    # (hubs have no driver of their own, nor the root hubs; nor a USB-C
+    # hub's "billboard" device, class 11, which only describes it)
     driverless =
-      for d <- usb.(), d.drivers == [], d.class != "09", not String.starts_with?(d.name, "usb"),
+      for d <- usb.(), d.drivers == [], d.class not in ["09", "11"], not String.starts_with?(d.name, "usb"), not billboard?(d),
           do: String.replace("USB device #{d.vendor}:#{d.product_id} #{d.product}: no driver for it", "  ", " ")
 
     said =
@@ -383,6 +384,8 @@ defmodule Lepton.Wifi do
 
     mac ++ driverless ++ said
   end
+
+  defp billboard?(d), do: Enum.any?(Map.get(d, :interfaces) || [], &(is_map(&1) and Map.get(&1, :class) == "11")) or (d.product || "") =~ ~r/billboard/i
 
   defp kernel_log do
     case Lepton.Sys.shim("dmesg", []) do
