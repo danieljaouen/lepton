@@ -58,7 +58,7 @@ defmodule Lepton.Apps.Terminal do
   def interactive(script, argv, ctx, user, env) do
     tty = ctx.tty
     size = TTY.size(tty)
-    env = Map.merge(env, %{"TERM" => TTY.term(tty) || "xterm-256color", "COLORTERM" => "truecolor"})
+    env = env |> Map.merge(%{"TERM" => TTY.term(tty) || "xterm-256color", "COLORTERM" => "truecolor"}) |> script_shell()
     TTY.set_mode(tty, :raw)
     me = self()
     reader = spawn_link(fn -> read_keys(tty, me) end)
@@ -73,6 +73,16 @@ defmodule Lepton.Apps.Terminal do
       TTY.write(tty, "\e[?25h\e[?2004l\e[?1000l\e[?1006l\e[0m")
       TTY.set_mode(tty, :cooked)
     end
+  end
+
+  @doc """
+  `script` runs its command with `$SHELL -c`: a shell that's a program
+  on disk. Lepton's own (`/bin/lsh`, every account's) isn't one, so then
+  busybox's `/bin/sh` instead. (`exists?` is for tests.)
+  """
+  def script_shell(env, exists? \\ &File.regular?/1) do
+    shell = env["SHELL"]
+    if shell && exists?.(shell), do: env, else: Map.put(env, "SHELL", "/bin/sh")
   end
 
   @doc "The `script` command line that runs `argv` on a terminal of `rows` by `cols`."
