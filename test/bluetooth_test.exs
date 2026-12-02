@@ -158,6 +158,44 @@ defmodule Lepton.BluetoothTest do
     assert Bluetooth.pcm_outputs([], [phones]) == []
   end
 
+  test "headphones connected without their audio: connected, then again, then left alone a while" do
+    phones = device("soundcore Space One", "E8:EE:CC:BB:D2:F8", connected: true, kind: :headphones)
+    keyboard = device("MX Keys", "AA:BB:CC:DD:EE:01", connected: true, kind: :keyboard)
+    out = [%{pcm: "/org/bluealsa/x", address: phones.address, name: phones.name, channels: 2, rate: 48000}]
+    # (any origin: the monotonic clock's is arbitrary)
+    t0 = -576_460_751_890
+    step = fn tracked, devices, outputs, at -> Bluetooth.audio_repairs(tracked, devices, outputs, t0 + at) end
+
+    # Playing: nothing to do.
+    assert {[], %{}} = step.(%{}, [phones, keyboard], out, 0)
+
+    # No audio: a grace first (bluealsa takes a moment), keyboards never.
+    {[], tr} = step.(%{}, [phones, keyboard], [], 0)
+    assert Map.keys(tr) == [phones.path]
+    {[], tr} = step.(tr, [phones, keyboard], [], 7_000)
+    {[{:connect, ^phones}], tr} = step.(tr, [phones, keyboard], [], 8_000)
+    {[], tr} = step.(tr, [phones], [], 20_000)
+    {[{:reconnect, ^phones}], tr} = step.(tr, [phones], [], 23_000)
+
+    # Then it rests, through the reconnection too (away, back, still no audio)...
+    away = %{phones | connected: false}
+    {[], tr} = step.(tr, [away], [], 25_000)
+    {[], tr} = step.(tr, [phones], [], 120_000)
+    # ...for ten minutes, then starts over.
+    {[], tr} = step.(tr, [phones], [], 23_000 + 600_000)
+    {[{:connect, _}], _} = step.(tr, [phones], [], 23_000 + 600_000 + 8_000)
+
+    # The audio came: forgotten, so a later drop gets the whole treatment.
+    assert {[], %{}} = step.(tr, [phones], out, 30_000)
+
+    # Away before anything was done: the grace starts when it's back.
+    {[], tr} = step.(%{}, [phones], [], 0)
+    {[], tr} = step.(tr, [away], [], 5_000)
+    assert tr == %{}
+    {[], tr} = step.(tr, [phones], [], 60_000)
+    {[], _} = step.(tr, [phones], [], 67_000)
+  end
+
   test "the classic desktop's Bluetooth applet: devices to pair, connect or disconnect" do
     key = {Bluetooth, :summary}
     # The running Bluetooth service (inside Lepton) would put the real state

@@ -65,6 +65,14 @@ the classic desktop's speaker set their volume. `sound` lists them;
 connected, and `sound use bluetooth` brings it back to them. They play
 in A2DP quality: there's no microphone (headset) mode.
 
+Headphones sometimes connect without their audio: only their buttons
+(or their call channel) are connected, so `sound` doesn't list them.
+Lepton notices after a few seconds and connects their audio; if that
+doesn't bring it, it disconnects and connects them once more (you may
+hear them chime). If they still have no audio, Lepton leaves them alone
+for ten minutes: they may be busy with a phone. `sudo bluetooth
+disconnect` and `connect` do it by hand.
+
 ## What you need
 
 - **A USB Bluetooth adapter.** A Mac's built-in Bluetooth belongs to

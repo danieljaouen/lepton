@@ -83,7 +83,7 @@ defmodule Lepton.Sound.Speakers do
   @impl true
   def init(_opts) do
     if Lepton.Sys.native?() and model() != :error, do: send(self(), :tick)
-    {:ok, %{port: nil, failures: 0, card: nil, retry_at: 0}}
+    {:ok, %{port: nil, failures: 0, card: nil, retry_at: nil}}
   end
 
   @impl true
@@ -121,7 +121,7 @@ defmodule Lepton.Sound.Speakers do
       card == nil ->
         st
 
-      now() < st.retry_at ->
+      not due?(st.retry_at, now()) ->
         st
 
       true ->
@@ -166,5 +166,13 @@ defmodule Lepton.Sound.Speakers do
   defp hold_volume(st), do: st
 
   defp put(status), do: if(status() != status, do: :persistent_term.put({__MODULE__, :status}, status))
+  # (Erlang's monotonic clock has an arbitrary origin, often far below 0:
+  # only differences between two readings mean anything)
   defp now, do: System.monotonic_time(:millisecond)
+
+  @doc false
+  # Is it time to start speakersafetyd (again)? `retry_at` is nil until it
+  # has stopped once.
+  def due?(nil, _now), do: true
+  def due?(retry_at, now), do: now >= retry_at
 end

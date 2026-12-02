@@ -40,6 +40,12 @@ defmodule Lepton.Bluetooth do
   @bluez "org.bluez"
   @bluealsa "org.bluealsa"
   @agent "/org/lepton/agent"
+  # Headphones connected without their audio (A2DP): how long before asking
+  # BlueZ to connect it, before disconnecting and connecting them again,
+  # and before trying again after that (ms).
+  @audio_grace 8_000
+  @audio_retry 15_000
+  @audio_rest 600_000
 
   # -- what there is ------------------------------------------------------------------------------------
 
@@ -273,7 +279,7 @@ defmodule Lepton.Bluetooth do
   @impl true
   def init(_opts) do
     if Lepton.Sys.native?(), do: send(self(), :tick)
-    {:ok, %{daemons: %{}, conn: nil, agent_registered: false, adapter: nil, prompter: nil, stop_discovery: nil}}
+    {:ok, %{daemons: %{}, conn: nil, agent_registered: false, adapter: nil, prompter: nil, stop_discovery: nil, audio: %{}}}
   end
 
   @impl true
@@ -305,7 +311,7 @@ defmodule Lepton.Bluetooth do
   def handle_info(:tick, st) do
     Process.send_after(self(), :tick, @tick)
     st = if Apps.installed?(@app), do: st |> update() |> ensure_daemons() |> ensure_conn(), else: st
-    {:noreply, refresh_state(st)}
+    {:noreply, st |> refresh_state() |> repair_audio()}
   end
 
   def handle_info(:stop_discovery, %{conn: c, adapter: a} = st) when c != nil and a != nil do
@@ -518,6 +524,64 @@ defmodule Lepton.Bluetooth do
           _ -> []
         end
     end
+  end
+
+  # -- headphones connected without their audio --------------------------------------------------------
+
+  # Headphones can stay connected with only their remote control (AVRCP)
+  # or call (HFP) channel: they reconnected by themselves without A2DP, or
+  # its stream went away. bluealsa then has no PCM for them, and nothing
+  # plays. BlueZ is asked to connect them (which connects the profiles
+  # that aren't), and if that doesn't bring their audio, to disconnect and
+  # connect them again; then this rests (they may be busy with a phone).
+  defp repair_audio(%{conn: nil} = st), do: st
+
+  defp repair_audio(st) do
+    %{devices: devices, outputs: outputs} = summary()
+    {actions, audio} = audio_repairs(st.audio, devices, outputs, System.monotonic_time(:millisecond))
+    conn = st.conn
+
+    for {action, d} <- actions do
+      Logger.info("bluetooth: #{d.name} is connected without its audio; #{if action == :connect, do: "connecting it", else: "connecting it again"}")
+
+      spawn(fn ->
+        if action == :reconnect do
+          DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "Disconnect", "", [], 20_000)
+          Process.sleep(2_000)
+        end
+
+        DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "Connect", "", [], 30_000)
+      end)
+    end
+
+    %{st | audio: audio}
+  end
+
+  @doc false
+  # What to do about headphones connected without an output, at `now`
+  # (monotonic ms): `{[{:connect | :reconnect, device}], tracked}`.
+  # `tracked` is `%{path => %{since, stage}}`: stage 0 waiting, 1 asked to
+  # connect, 2 connected again (then resting). A device whose audio came
+  # is forgotten; one that went away keeps its stage, so that headphones
+  # that never play aren't reconnected over and over.
+  def audio_repairs(tracked, devices, outputs, now) do
+    playing = MapSet.new(outputs, & &1.address)
+    phones = Enum.filter(devices, &(&1.kind == :headphones))
+
+    Enum.reduce(phones, {[], %{}}, fn d, {acts, acc} ->
+      t = Map.get(tracked, d.path, %{since: now, stage: 0})
+
+      cond do
+        MapSet.member?(playing, d.address) -> {acts, acc}
+        # (away: the grace starts again when it's back, unless this acted already)
+        not d.connected -> {acts, if(t.stage == 0, do: acc, else: Map.put(acc, d.path, t))}
+        t.stage == 0 and now - t.since >= @audio_grace -> {[{:connect, d} | acts], Map.put(acc, d.path, %{since: now, stage: 1})}
+        t.stage == 1 and now - t.since >= @audio_retry -> {[{:reconnect, d} | acts], Map.put(acc, d.path, %{since: now, stage: 2})}
+        t.stage == 2 and now - t.since >= @audio_rest -> {acts, Map.put(acc, d.path, %{since: now, stage: 0})}
+        true -> {acts, Map.put(acc, d.path, t)}
+      end
+    end)
+    |> then(fn {acts, acc} -> {Enum.reverse(acts), acc} end)
   end
 
   @doc false

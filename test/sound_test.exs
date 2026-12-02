@@ -58,6 +58,15 @@ defmodule Lepton.SoundTest do
 
     # No Mac: nothing to say.
     assert Speakers.status() == :none
+
+    # Starting it: at once the first time, whatever Erlang's monotonic
+    # clock reads (its origin is arbitrary, often far below 0: comparing it
+    # with 0 kept speakersafetyd from ever starting); after it stopped, once
+    # the wait is over.
+    now = -576_460_751_890
+    assert Speakers.due?(nil, now)
+    assert Speakers.due?(now - 1, now) and Speakers.due?(now, now)
+    refute Speakers.due?(now + 2_000, now)
   end
 
   test "the software volume follows softvol: linear in dB from -51 dB, silent at 0" do
