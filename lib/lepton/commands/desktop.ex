@@ -264,15 +264,9 @@ defmodule Lepton.Commands.Desktop do
         end
 
       ["test"] ->
-        # Three rising notes: C, E, G.
-        chime = fn ->
-          Enum.reduce_while([523, 659, 784], :ok, fn hz, :ok ->
-            case Sound.beep(hz, 180) do
-              :ok -> {:cont, :ok}
-              error -> {:halt, error}
-            end
-          end)
-        end
+        # Three rising notes: C, E, G, as one stream (Bluetooth headphones
+        # take a moment to start each stream, which ate notes played apart).
+        chime = fn -> Sound.play(Enum.map([523, 659, 784], &Sound.tone(&1, 180)), 48_000, 1) end
 
         case playing(ctx, chime) do
           :ok -> 0

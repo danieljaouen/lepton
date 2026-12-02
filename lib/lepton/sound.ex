@@ -518,7 +518,9 @@ defmodule Lepton.Sound do
   end
 
   defp publish(st) do
-    :persistent_term.put({__MODULE__, :status}, %{volume: st.volume, muted: st.muted, card: current(st), cards: st.cards, chosen: st.chosen})
+    status = %{volume: st.volume, muted: st.muted, card: current(st), cards: st.cards, chosen: st.chosen}
+    if status != :persistent_term.get({__MODULE__, :status}, nil), do: :persistent_term.put({__MODULE__, :status}, status)
+    refresh_alsa_config(status)
     st
   end
 
@@ -558,16 +560,22 @@ defmodule Lepton.Sound do
   device is the default card, through `softvol` when its volume is
   Lepton's software control, so their sound follows the volume too.
   """
-  def alsa_config do
-    case status() do
-      %{card: %{type: :bluetooth, id: "bt:" <> address}} ->
-        # bluez-alsa's plugin, from the Bluetooth app.
+  def alsa_config(status \\ status()) do
+    case status do
+      %{card: %{type: :bluetooth, id: "bt:" <> address} = card} ->
+        # bluez-alsa's plugin, from the Bluetooth app. `plug` converts to
+        # the rate, channels and format the headphones play now: asked
+        # for another rate (Firefox asks for 44.1 kHz first), the plugin
+        # would change the headphones' codec configuration, which many
+        # refuse, losing their audio.
         plugins = Lepton.Bluetooth.program("usr/lib/alsa-lib")
+        pcm = ~s({ type bluealsa; device "#{address}"; profile "a2dp" })
+        slave = if card[:rate] && card[:channels], do: "slave { pcm #{pcm}; rate #{card.rate}; channels #{card.channels}; format S16_LE }", else: "slave.pcm #{pcm}"
 
         """
         pcm_type.bluealsa { lib "#{plugins}/libasound_module_pcm_bluealsa.so" }
         ctl_type.bluealsa { lib "#{plugins}/libasound_module_ctl_bluealsa.so" }
-        pcm.!default { type plug; slave.pcm { type bluealsa; device "#{address}"; profile "a2dp" } }
+        pcm.!default { type plug; #{slave} }
         ctl.!default { type bluealsa }
         """
 
@@ -588,6 +596,28 @@ defmodule Lepton.Sound do
 
       _ ->
         ""
+    end
+  end
+
+  @alsa_conf "/run/lepton/asound.conf"
+
+  @doc """
+  Write `alsa_config/0` where Firefox's alsa-lib reads it (as an app
+  starts), and its path. alsa-lib reads it again at each open once it
+  has changed, so `publish/1` keeps it up to date while apps run:
+  headphones that connect or go reach Firefox's next sound.
+  """
+  def write_alsa_config(text \\ alsa_config()) do
+    File.mkdir_p(Path.dirname(@alsa_conf))
+    tmp = @alsa_conf <> ".new"
+    with :ok <- File.write(tmp, text), :ok <- File.rename(tmp, @alsa_conf), do: :ok
+    @alsa_conf
+  end
+
+  # Only once an app has written it, and only when it changes.
+  defp refresh_alsa_config(status) do
+    with {:ok, old} <- File.read(@alsa_conf), new = alsa_config(status), true <- new != old do
+      write_alsa_config(new)
     end
   end
 

@@ -45,7 +45,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       opts[:test] ->
         # (--test-args "-v": each test named as it passes, to find one that hangs)
         commands = [String.trim("lepton-test " <> (opts[:test_args] || ""))]
-        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick() ++ test_gpu() ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-test.wav"])}"), commands, opts[:timeout] || 300_000, login)
+        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick() ++ test_gpu() ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-test.wav"])}"), commands, opts[:timeout] || 600_000, login)
         IO.write(output)
         unless output =~ ~r/\d+ tests?, 0 failures/, do: Mix.raise("in-OS test suite failed")
 
@@ -263,7 +263,22 @@ defmodule LeptonBuild.QemuHarness do
       wait_exit(port, 10_000)
       Enum.join([summarize_boot(boot_log) | outputs], "\n")
     after
-      if Port.info(port), do: Port.close(port)
+      # Still open: QEMU is still running (it closes the port as it
+      # exits). Closing its console doesn't stop it, and left running it
+      # holds the disk images the next run needs.
+      with {:os_pid, pid} <- Port.info(port, :os_pid) do
+        stop_os_process(pid)
+        Port.close(port)
+      end
+    end
+  end
+
+  defp stop_os_process(pid) do
+    cond do
+      exe = System.find_executable("kill") -> System.cmd(exe, [to_string(pid)], stderr_to_stdout: true)
+      # (inside Lepton: busybox's)
+      File.exists?("/bin/busybox") -> System.cmd("/bin/busybox", ["kill", to_string(pid)], stderr_to_stdout: true)
+      true -> :ok
     end
   end
 

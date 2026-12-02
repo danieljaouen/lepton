@@ -44,6 +44,8 @@ defmodule Lepton.Bluetooth do
   # BlueZ to connect it, before disconnecting and connecting them again,
   # and before trying again after that (ms).
   @audio_grace 8_000
+  # The headphones' side of A2DP (Audio Sink).
+  @a2dp_sink "0000110b-0000-1000-8000-00805f9b34fb"
   @audio_retry 15_000
   @audio_rest 600_000
 
@@ -531,9 +533,10 @@ defmodule Lepton.Bluetooth do
   # Headphones can stay connected with only their remote control (AVRCP)
   # or call (HFP) channel: they reconnected by themselves without A2DP, or
   # its stream went away. bluealsa then has no PCM for them, and nothing
-  # plays. BlueZ is asked to connect them (which connects the profiles
-  # that aren't), and if that doesn't bring their audio, to disconnect and
-  # connect them again; then this rests (they may be busy with a phone).
+  # plays. BlueZ is asked to connect their audio profile (A2DP) again,
+  # which doesn't disturb the rest of the connection, and if that doesn't
+  # bring it, to disconnect and connect them again; then this rests (they
+  # may be busy with a phone).
   defp repair_audio(%{conn: nil} = st), do: st
 
   defp repair_audio(st) do
@@ -542,15 +545,20 @@ defmodule Lepton.Bluetooth do
     conn = st.conn
 
     for {action, d} <- actions do
-      Logger.info("bluetooth: #{d.name} is connected without its audio; #{if action == :connect, do: "connecting it", else: "connecting it again"}")
+      Logger.info("bluetooth: #{d.name} is connected without its audio; #{if action == :connect, do: "connecting its audio", else: "connecting it again"}")
 
       spawn(fn ->
-        if action == :reconnect do
-          DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "Disconnect", "", [], 20_000)
-          Process.sleep(2_000)
-        end
+        case action do
+          :connect ->
+            DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "DisconnectProfile", "s", [@a2dp_sink], 20_000)
+            Process.sleep(1_000)
+            DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "ConnectProfile", "s", [@a2dp_sink], 30_000)
 
-        DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "Connect", "", [], 30_000)
+          :reconnect ->
+            DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "Disconnect", "", [], 20_000)
+            Process.sleep(2_000)
+            DBus.call(conn, @bluez, d.path, "org.bluez.Device1", "Connect", "", [], 30_000)
+        end
       end)
     end
 

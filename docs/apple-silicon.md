@@ -125,16 +125,17 @@ Mac's firmware). A few things are different:
   programs that assume 4 KB pages can crash. Firefox is fine, but some
   [apps](apps.html) may not be. Those need fixes from their makers, not
   a reinstall.
-- **The speakers play, kept safe by `speakersafetyd`.** A MacBook's
-  speakers can be driven hot enough to break, so the kernel keeps their
-  volume locked down until Asahi's speaker safety daemon runs: it
-  watches what each speaker draws and turns them down before they
-  overheat. Lepton runs it (and starts it again if it stops) on the Macs
-  Asahi turns it on for: the MacBook Airs and Pros, the Mac minis and the
-  Mac Studios with M1 and M2 chips. `sound` says whether the speakers are
-  on. They sound plainer than in macOS (or Asahi Linux, which adds
-  Apple-tuned equalization with PipeWire), and the headphone jack isn't
-  switched on yet: use Bluetooth or USB headphones.
+- **The speakers: not yet.** A MacBook's speakers can be driven hot
+  enough to break, so the kernel keeps their volume locked down until
+  Asahi's speaker safety daemon, `speakersafetyd`, runs: it watches what
+  each speaker draws (the amplifiers' sense data) and turns them down
+  before they overheat. Lepton runs it on the Macs Asahi turns it on for
+  (the MacBook Airs and Pros, the Mac minis and the Mac Studios with M1
+  and M2 chips), but with the kernel Lepton uses the amplifiers send no
+  sense data yet, so the kernel locks the speakers again as soon as
+  sound starts. `sound` says so. Until that's fixed, and for the
+  headphone jack, which isn't switched on yet, use Bluetooth or USB
+  headphones or speakers.
 - **External displays: not yet.** The M1 and M2 MacBooks have no HDMI
   port, and the Asahi kernel Lepton uses doesn't drive displays through
   the USB-C ports (DisplayPort Alternate Mode, so USB-C to HDMI

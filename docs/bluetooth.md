@@ -62,14 +62,17 @@ Connected headphones become where sound plays: Lepton's own sounds,
 `play`, `beep`, and Firefox. The `volume` command, the volume keys and
 the classic desktop's speaker set their volume. `sound` lists them;
 `sound use 0` sends sound back to the sound card while they stay
-connected, and `sound use bluetooth` brings it back to them. They play
-in A2DP quality: there's no microphone (headset) mode.
+connected, and `sound use bluetooth` brings it back to them. Firefox
+follows along without restarting: its next sound goes where sound plays
+now. They play in A2DP quality, at the rate they chose when they
+connected (other rates are converted): there's no microphone (headset)
+mode.
 
 Headphones sometimes connect without their audio: only their buttons
 (or their call channel) are connected, so `sound` doesn't list them.
-Lepton notices after a few seconds and connects their audio; if that
-doesn't bring it, it disconnects and connects them once more (you may
-hear them chime). If they still have no audio, Lepton leaves them alone
+Lepton notices after a few seconds and connects their audio again,
+without disturbing the rest; if that doesn't bring it, it disconnects
+and connects them once more (you may hear them chime). If they still have no audio, Lepton leaves them alone
 for ten minutes: they may be busy with a phone. `sudo bluetooth
 disconnect` and `connect` do it by hand.
 

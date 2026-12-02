@@ -911,9 +911,7 @@ defmodule Lepton.Apps do
   # system volume (Lepton.Sound.alsa_config/0).
   defp alsa_env(prefix) do
     alsa = Path.join(prefix, "usr/share/alsa")
-    conf = "/run/lepton/asound.conf"
-    File.mkdir_p("/run/lepton")
-    File.write(conf, Lepton.Sound.alsa_config())
+    conf = Lepton.Sound.write_alsa_config()
     %{"ALSA_CONFIG_DIR" => alsa, "ALSA_CONFIG_PATH" => Path.join(alsa, "alsa.conf") <> ":" <> conf}
   end
 

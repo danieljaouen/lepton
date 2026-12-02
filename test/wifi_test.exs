@@ -99,6 +99,20 @@ defmodule Lepton.WifiTest do
     assert Kmod.modules_for("of:Ni2cT(null)Crockchip,rk3399-i2c", table) == ["i2c_rk3x"]
   end
 
+  # A Mac's Wi-Fi driver starts without its firmware, and Lepton restarts
+  # it once the firmware is in place: wlan0 is made again, often between
+  # two of the Wi-Fi service's checks. A wpa_supplicant started on the
+  # first one stayed on it, and the Mac had no Wi-Fi until a reboot.
+  test "an interface made again under the same name gets its wpa_supplicant again" do
+    assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{"wlan0" => 5}) == ["wlan0"]
+    assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{"wlan0" => 3}) == []
+    # (gone: stopped as before; unknown index: left alone)
+    assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{}) == []
+    assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{"wlan0" => nil}) == []
+    assert Lepton.Wifi.replaced(%{"wlan0" => nil}, %{"wlan0" => 4}) == []
+    assert Lepton.Wifi.replaced(%{"wlan0" => 3, "wlan1" => 7}, %{"wlan0" => 3, "wlan1" => 9}) == ["wlan1"]
+  end
+
   test "choosing a saved network: its id in wpa_supplicant's list" do
     list = "network id / ssid / bssid / flags\n0\thome\tany\t\n1\tBob's Wi-Fi\tany\t[CURRENT]\n"
     assert Wifi.network_id(list, "Bob's Wi-Fi") == "1"

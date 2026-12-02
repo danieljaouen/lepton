@@ -442,7 +442,7 @@ defmodule Lepton.Wifi do
   def init(_opts) do
     # Only on a booted Lepton (not `mix test` on a Mac) with the supplicant.
     if Lepton.Sys.native?() and File.exists?(@supplicant), do: send(self(), :tick)
-    {:ok, %{supplicants: %{}, configured: MapSet.new(), dhcp: %{}, released: MapSet.new(), networks: [], scanning: nil}}
+    {:ok, %{supplicants: %{}, ifindex: %{}, configured: MapSet.new(), dhcp: %{}, released: MapSet.new(), networks: [], scanning: nil}}
   end
 
   @impl true
@@ -481,6 +481,14 @@ defmodule Lepton.Wifi do
   def handle_info(:tick, st) do
     Process.send_after(self(), :tick, @tick)
     ifaces = managed(st)
+    now = Map.new(ifaces, &{&1, ifindex(&1)})
+
+    st =
+      Enum.reduce(replaced(st.ifindex, now), st, fn iface, st ->
+        Logger.info("wifi: #{iface} was made again (its driver restarted); restarting wpa_supplicant on it")
+        stop_supplicant(st, iface)
+      end)
+
     st = Enum.reduce(Map.keys(st.supplicants) -- ifaces, st, &stop_supplicant(&2, &1))
     st = Enum.reduce(ifaces -- Map.keys(st.supplicants), st, &start_supplicant(&2, &1))
     {:noreply, ifaces |> Enum.reduce(st, &check_dhcp(&2, &1)) |> publish()}
@@ -506,7 +514,7 @@ defmodule Lepton.Wifi do
     case Enum.find(st.supplicants, fn {_, p} -> p == port end) do
       {iface, _} ->
         Logger.warning("wifi: wpa_supplicant on #{iface} exited (#{code}); restarting")
-        {:noreply, %{st | supplicants: Map.delete(st.supplicants, iface), configured: MapSet.delete(st.configured, iface)}}
+        {:noreply, %{st | supplicants: Map.delete(st.supplicants, iface), ifindex: Map.delete(st.ifindex, iface), configured: MapSet.delete(st.configured, iface)}}
 
       nil ->
         {:noreply, st}
@@ -597,7 +605,7 @@ defmodule Lepton.Wifi do
       ])
 
     Logger.info("wifi: wpa_supplicant started on #{iface}")
-    %{st | supplicants: Map.put(st.supplicants, iface, port)}
+    %{st | supplicants: Map.put(st.supplicants, iface, port), ifindex: Map.put(st.ifindex, iface, ifindex(iface))}
   rescue
     e ->
       Logger.warning("wifi: cannot start wpa_supplicant on #{iface}: #{Exception.message(e)}")
@@ -620,8 +628,22 @@ defmodule Lepton.Wifi do
           _ -> :ok
         end
 
-        %{st | supplicants: rest, configured: MapSet.delete(st.configured, iface)}
+        %{st | supplicants: rest, ifindex: Map.delete(st.ifindex, iface), configured: MapSet.delete(st.configured, iface)}
     end
+  end
+
+  @doc false
+  # The interfaces whose wpa_supplicant runs on one that's gone: the name
+  # is back with another index (`started`: the index each supplicant
+  # started on; `now`: the indexes now). A driver that restarts (a Mac's
+  # Wi-Fi, once its firmware is there) makes wlan0 again, often between
+  # two ticks, and the supplicant on the old one never sees the new one.
+  def replaced(started, now) do
+    for {iface, index} <- started, index != nil, now[iface] != nil, now[iface] != index, do: iface
+  end
+
+  defp ifindex(iface) do
+    with {:ok, text} <- File.read("/sys/class/net/#{iface}/ifindex"), {n, _} <- Integer.parse(text), do: n, else: (_ -> nil)
   end
 
   defp wait_until(fun, tries) do

@@ -93,7 +93,9 @@ defmodule Lepton.Sound.Speakers do
   end
 
   def handle_info({port, {:data, {_, line}}}, %{port: port} = st) do
-    Logger.debug("speakersafetyd: #{line}")
+    # (a few lines as it starts and as sound starts and stops: kept, for
+    # when the speakers go quiet)
+    Logger.info("speakersafetyd: #{line}")
     {:noreply, st}
   end
 
@@ -154,12 +156,21 @@ defmodule Lepton.Sound.Speakers do
       end
     end
 
-    if unlocked do
-      if status() != :on, do: Logger.info("speakers: on (speakersafetyd keeps them safe)")
-      put(:on)
-      %{st | failures: 0}
-    else
-      st
+    cond do
+      unlocked ->
+        if status() != :on, do: Logger.info("speakers: on (speakersafetyd keeps them safe)")
+        put(:on)
+        %{st | failures: 0}
+
+      # Locked again while speakersafetyd runs: the kernel's lock timeout
+      # (sound started and speakersafetyd didn't answer in time).
+      status() == :on ->
+        Logger.warning("speakers: locked by the kernel while speakersafetyd runs")
+        put({:off, "locked by the kernel (speakersafetyd didn't answer in time)"})
+        st
+
+      true ->
+        st
     end
   end
 

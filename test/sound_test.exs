@@ -69,6 +69,21 @@ defmodule Lepton.SoundTest do
     refute Speakers.due?(now + 2_000, now)
   end
 
+  # Firefox asks alsa-lib for 44.1 kHz first: passed on to bluez-alsa's
+  # plugin, that changed the headphones' codec configuration, which
+  # headphones such as Soundcore's refuse, losing their audio. `plug`
+  # converts to what they play instead.
+  test "headphones: Firefox's ALSA default plays at the headphones' own rate and channels" do
+    card = %{type: :bluetooth, id: "bt:E8:EE:CC:BB:D2:F8", rate: 48000, channels: 2}
+    conf = Sound.alsa_config(%{card: card})
+    assert conf =~ ~s(pcm.!default { type plug; slave { pcm { type bluealsa; device "E8:EE:CC:BB:D2:F8"; profile "a2dp" }; rate 48000; channels 2; format S16_LE } })
+    assert conf =~ "libasound_module_pcm_bluealsa.so"
+    assert conf =~ "ctl.!default { type bluealsa }"
+    # (rate unknown: the plugin's own)
+    assert Sound.alsa_config(%{card: Map.drop(card, [:rate])}) =~ ~s(slave.pcm { type bluealsa; device "E8:EE:CC:BB:D2:F8")
+    assert Sound.alsa_config(%{card: nil}) == ""
+  end
+
   test "the software volume follows softvol: linear in dB from -51 dB, silent at 0" do
     assert Sound.soft_value(100) == 255
     assert Sound.soft_value(0) == 0
@@ -175,6 +190,9 @@ defmodule Lepton.SoundTest do
       assert Sound.alsa_config() =~ ~s(name "Lepton Playback Volume")
       # (mixed: Firefox opens a stream for each tab that plays)
       assert Sound.alsa_config() =~ ~r/softvol; slave.pcm "lepton_mix".*\n.*type dmix/
+      # (where Firefox reads it, written whole: alsa-lib may read it any time)
+      assert File.read!(Sound.write_alsa_config()) == Sound.alsa_config()
+      refute File.exists?("/run/lepton/asound.conf.new")
 
       assert Sound.beep(440, 100) == :ok
       # Several at once, through the mixer Firefox plays through (the Radio and a video)
