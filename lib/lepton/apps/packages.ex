@@ -169,7 +169,9 @@ defmodule Lepton.Apps.Packages do
   def commands do
     case :persistent_term.get({__MODULE__, :commands}, nil) do
       nil ->
-        map = for name <- names(), d = definition(name), cmd <- d.commands, into: %{}, do: {cmd, name}
+        # (and the commands Lepton's own apps name, once installed: mesa's eglinfo)
+        own = for {name, d} <- Apps.builtin(), cmd <- Map.get(d, :commands, []), Apps.installed?(name), into: %{}, do: {cmd, name}
+        map = for name <- names(), d = definition(name), cmd <- d.commands, into: own, do: {cmd, name}
         :persistent_term.put({__MODULE__, :commands}, map)
         map
 
@@ -177,6 +179,9 @@ defmodule Lepton.Apps.Packages do
         map
     end
   end
+
+  @doc "Read the installed apps' commands again (an app was installed)."
+  def refresh, do: forget_commands()
 
   defp forget_commands do
     :persistent_term.erase({__MODULE__, :commands})

@@ -1952,4 +1952,90 @@ defmodule Lepton.PhotonTest do
       assert {:error, _, _} = NotifyBus.handle("Nope", [], me)
     end
   end
+  # -- linux-dmabuf: frames a GPU drew --------------------------------------------------------
+
+  # A dma-buf holding `bytes` (in `size` bytes), as a GPU's buffer would be:
+  # a memfd made one by udmabuf (Linux's dma-bufs from ordinary memory).
+  defp udmabuf(bytes, size) do
+    alias Lepton.FD
+    {:ok, page} = FD.mmap(4096, 3, 0x22, -1, 0)
+    :ok = FD.poke(page, "lepton-test" <> <<0>>)
+    # memfd_create(name, MFD_ALLOW_SEALING); ftruncate; fcntl(F_ADD_SEALS, F_SEAL_SHRINK)
+    {:ok, memfd} = FD.syscall(279, [page, 2])
+    FD.munmap(page, 4096)
+    {:ok, _} = FD.syscall(46, [memfd, size])
+    {:ok, _} = FD.syscall(25, [memfd, 1033, 2])
+    {:ok, f} = :file.open(~c"/proc/self/fd/#{memfd}", [:raw, :binary, :read, :write])
+    :ok = :file.pwrite(f, 0, bytes)
+    :file.close(f)
+    {:ok, dev} = :file.open(~c"/dev/udmabuf", [:raw, :binary, :read, :write])
+    # UDMABUF_CREATE: { memfd, flags, offset, size }
+    {:ok, dmabuf, _} = FD.ioctl(dev, 0x40187542, <<memfd::native-32, 0::32, 0::native-64, size::native-64>>)
+    :file.close(dev)
+    FD.close(memfd)
+    dmabuf
+  end
+
+  test "without a GPU, no linux-dmabuf (programs draw into shared memory)" do
+    {_ph, _out, env} = start_photon(gpu: false)
+    {:ok, c} = Client.connect(Lepton.Wayland.Conn.socket_path(env))
+    {_c, globals} = Client.registry(c)
+    refute Map.has_key?(globals, "zwp_linux_dmabuf_v1")
+  end
+
+  @tag :native
+  test "linux-dmabuf with a GPU: its feedback, a frame drawn in a dma-buf shown, and what isn't taken" do
+    dev = Lepton.GPU.makedev(226, 128)
+    {ph, out, env} = start_photon(gpu: %{dev: dev})
+    red = Render.px(255, 0, 0)
+    blue = Render.px(0, 0, 255)
+    win = window(env, 64, 32, red)
+    c = win.c
+    assert {_, 4} = c.globals["zwp_linux_dmabuf_v1"]
+    {c, dm} = Client.bind(c, "zwp_linux_dmabuf_v1", 4)
+
+    # The feedback: the format table (a descriptor), the GPU, one tranche.
+    {c, fb} = Client.create(c, dm, :get_default_feedback, "zwp_linux_dmabuf_feedback_v1")
+    {evs, c} = events_until(c, fn evs -> Enum.any?(evs, &match?({^fb, _, :done, _}, &1)) end)
+    {_, _, :format_table, [table_fd, 32]} = Enum.find(evs, &match?({^fb, _, :format_table, _}, &1))
+    {:ok, table} = Lepton.Wayland.Conn.open_fd(table_fd)
+    assert :file.pread(table, 0, 32) == {:ok, Lepton.GPU.format_table()}
+    assert {fb, "zwp_linux_dmabuf_feedback_v1", :main_device, [<<dev::native-64>>]} in evs
+    assert {fb, "zwp_linux_dmabuf_feedback_v1", :tranche_formats, [<<0::native-16, 1::native-16>>]} in evs
+    assert Enum.map(evs, fn {_, _, name, _} -> name end) |> Enum.filter(&(&1 in [:tranche_done, :done])) == [:tranche_done, :done]
+
+    # A frame in a dma-buf (XR24, linear): shown, and the buffer released.
+    stride = 64 * 4
+    buf_fd = udmabuf(:binary.copy(blue, 64 * 32), 65_536)
+    {c, params} = Client.create(c, dm, :create_params, "zwp_linux_buffer_params_v1")
+    c = Client.request(c, params, :add, [buf_fd, 0, 0, stride, 0, 0])
+    {c, buf} = Client.create(c, params, :create_immed, "wl_buffer", [:new, 64, 32, 0x34325258, 0])
+    c = c |> Client.request(win.surface, :attach, [buf, 0, 0]) |> Client.request(win.surface, :damage_buffer, [0, 0, 64, 32]) |> Client.request(win.surface, :commit, [])
+    {evs, c} = events_until(c, fn evs -> {buf, "wl_buffer", :release, []} in evs end)
+    assert {buf, "wl_buffer", :release, []} in evs
+    Photon.sync(ph)
+    [%{x: x, y: y}] = Photon.info(ph).windows
+    {cx, cy} = Render.content_origin(x, y)
+    assert pixel_at(out, cx, cy) == blue
+    assert pixel_at(out, cx + 63, cy + 31) == blue
+
+    # What isn't taken: a GPU's tiled layout (a modifier other than
+    # linear), and a frame bigger than its buffer. A good one: created.
+    try_create = fn c, hi, lo, h ->
+      {c, p} = Client.create(c, dm, :create_params, "zwp_linux_buffer_params_v1")
+      c = c |> Client.request(p, :add, [buf_fd, 0, 0, stride, hi, lo]) |> Client.request(p, :create, [64, h, 0x34325258, 0])
+      {evs, c} = events_until(c, fn evs -> Enum.any?(evs, &match?({^p, _, n, _} when n in [:created, :failed], &1)) end)
+      {Enum.find_value(evs, fn {^p, _, n, _} when n in [:created, :failed] -> n; _ -> nil end), c}
+    end
+
+    {r, c} = try_create.(c, 0x01000000, 1, 32)
+    assert r == :failed
+    {r, c} = try_create.(c, 0, 0, 1000)
+    assert r == :failed
+    {r, c} = try_create.(c, 0, 0, 32)
+    assert r == :created
+    Lepton.FD.close(buf_fd)
+    {_c, _} = Client.roundtrip(c)
+    assert Process.alive?(ph)
+  end
 end

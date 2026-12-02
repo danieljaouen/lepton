@@ -92,6 +92,8 @@ defmodule Lepton.Init do
       # A Mac with Apple silicon: its Wi-Fi and Bluetooth firmware, from its EFI partition
       Lepton.Asahi.setup()
       Lepton.Kmod.announce_with(nil)
+      # The GPU (a Mac's): every user's programs may draw with it (Lepton.GPU)
+      Lepton.GPU.open_render_nodes()
       # (a display whose driver waited for others the rounds brought)
       if mac and :persistent_term.get({__MODULE__, :kmsg}, false) and display?(), do: on_screen()
     end

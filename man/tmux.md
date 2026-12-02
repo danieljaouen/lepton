@@ -67,6 +67,13 @@ that ask for the mouse (`le`) get clicks, drags and the wheel in their
 pane. A click on a window's name in the status line selects that
 window; the wheel over the status line goes to the next or previous one.
 
+The status line follows `status-left`, `status-right`, `status-style`,
+the window formats and their lengths when `~/.tmux.conf` sets them,
+with tmux's `#S`, `#{...}`, `#(command)` (every `status-interval`
+seconds), `#[style]` and `strftime` codes; `#{battery_percentage}` is
+the battery's charge. Otherwise it looks as tmux-themepack's powerline
+theme, with the battery's charge on the right on a laptop.
+
 ## FILES
 
 - `~/.tmux.conf`: configuration.

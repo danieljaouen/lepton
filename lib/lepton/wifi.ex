@@ -377,6 +377,12 @@ defmodule Lepton.Wifi do
     :ok
   end
 
+  @doc "After the machine woke from sleep: each supplicant reconnects (the network may have gone)."
+  def resumed do
+    for iface <- wireless_interfaces(), do: ctrl(iface, "RECONNECT")
+    :ok
+  end
+
   @doc "Stop managing `iface` (e.g. to run an access point on it)."
   def release(iface), do: call({:release, iface})
 

@@ -148,6 +148,21 @@ defmodule Lepton.Apps do
       exe: nil,
       gtk: false
     },
+    # Mesa, with the Asahi driver: OpenGL, OpenGL ES and Vulkan on the GPU of
+    # a Mac with Apple silicon (Lepton.GPU). Programs Lepton runs (Firefox,
+    # the commands below) find it once it's installed and the GPU's driver
+    # is loaded (gpu_env/1); elsewhere they draw as before, with the CPU.
+    # LLVM comes with it (Mesa's software renderer links it): 300 MB in all.
+    "mesa" => %{
+      title: "Mesa",
+      summary: "Mesa: OpenGL and Vulkan on the GPU of a Mac with Apple silicon (eglinfo, vulkaninfo, vkcube)",
+      packages: ~w(mesa-dri-gallium mesa-egl mesa-gbm mesa-gles mesa-gl mesa-vulkan-asahi vulkan-loader mesa-utils vulkan-tools),
+      exclude: ~r/^(busybox.*)$/,
+      main: "mesa",
+      exe: nil,
+      gtk: false,
+      commands: ~w(eglinfo vulkaninfo vkcube)
+    },
     # xz and zstd, for tar's .tar.xz and .tar.zst (Lepton.Archive.Compress;
     # gzip is Lepton's own, bzip2 and reading xz busybox's).
     "compressors" => %{
@@ -235,6 +250,9 @@ defmodule Lepton.Apps do
 
   @doc "One of Lepton's own apps (Firefox, PostgreSQL, ...), not a package installed as one."
   def get_builtin(name), do: Map.get(@apps, name)
+
+  @doc "Lepton's own app definitions: `%{name => definition}`."
+  def builtin, do: @apps
 
   def root, do: Path.join(Lepton.Persist.state_dir(), "apps")
   def dir(name), do: Path.join(root(), name)
@@ -535,6 +553,18 @@ defmodule Lepton.Apps do
 
   defp setup("postgresql", _prefix), do: Lepton.Postgres.prepare()
 
+  # Vulkan's loader finds drivers by their JSON files, which name the
+  # library by an absolute path (/usr/lib/...): one naming it alone, found
+  # on LD_LIBRARY_PATH in the app's folder.
+  defp setup("mesa", prefix) do
+    file = mesa_icd(prefix)
+    File.mkdir_p!(Path.dirname(file))
+    File.write(file, ~s({"file_format_version": "1.0.1", "ICD": {"library_path": "libvulkan_asahi.so", "api_version": "1.4.0"}}\n))
+    # (its commands: eglinfo, vulkaninfo, vkcube)
+    Lepton.Apps.Packages.refresh()
+    :ok
+  end
+
   defp setup(name, prefix) do
     if get(name)[:gtk], do: setup_gtk(prefix), else: :ok
   end
@@ -742,6 +772,38 @@ defmodule Lepton.Apps do
       "LANG" => base["LANG"] || "C.UTF-8"
     })
     |> then(&if(icu, do: Map.put(&1, "ICU_DATA", icu), else: &1))
+    |> gpu_env(prefix)
+  end
+
+  defp mesa_icd(prefix), do: Path.join(prefix, "usr/share/vulkan/icd.d/lepton_asahi.json")
+
+  @doc """
+  With a GPU (`Lepton.GPU.render_node/1`) and the `mesa` app installed,
+  what programs need to draw with it, merged into `env`: Mesa's libraries
+  after the app's own, where its drivers, GBM backend and Vulkan driver
+  are; no `LIBGL_ALWAYS_SOFTWARE`. Otherwise `env` as it is (software
+  rendering, as in a VM). `gpu` and `mesa` are for tests.
+  """
+  def gpu_env(env, prefix, gpu \\ :detect, mesa \\ nil) do
+    mesa = mesa || dir("mesa")
+    gpu = if gpu == :detect, do: Lepton.GPU.render_node(), else: gpu
+
+    if gpu && File.exists?(Path.join(mesa, ".lepton-app")) do
+      libs = Enum.map_join(["usr/lib", "lib"], ":", &Path.join(mesa, &1))
+      libs = if prefix == mesa, do: Map.get(env, "LD_LIBRARY_PATH"), else: Enum.join(Enum.reject([env["LD_LIBRARY_PATH"], libs], &is_nil/1), ":")
+
+      env
+      |> Map.delete("LIBGL_ALWAYS_SOFTWARE")
+      |> Map.merge(%{
+        "LD_LIBRARY_PATH" => libs,
+        "LIBGL_DRIVERS_PATH" => Path.join(mesa, "usr/lib/dri"),
+        "GBM_BACKENDS_PATH" => Path.join(mesa, "usr/lib/gbm"),
+        "VK_DRIVER_FILES" => mesa_icd(mesa),
+        "XDG_DATA_DIRS" => Enum.join(Enum.reject([env["XDG_DATA_DIRS"], Path.join(mesa, "usr/share")], &is_nil/1), ":")
+      })
+    else
+      env
+    end
   end
 
   @doc """
@@ -761,6 +823,8 @@ defmodule Lepton.Apps do
     # The proxy, if any, through Lepton's forwarder (Firefox reads http_proxy & co.).
     env = env(prefix, ctx.env) |> Map.put("HOME", home) |> Map.merge(alsa_env(prefix)) |> bluetooth_libs(name) |> Map.merge(Lepton.Proxy.app_env(ctx.env)) |> Map.merge(if(name == "firefox", do: Lepton.Widevine.env(), else: %{}))
     if Lepton.Sys.native?(), do: musl_path(prefix)
+    # (and Mesa's, when programs draw with the GPU: Firefox's GPU process too)
+    if Lepton.Sys.native?() and env["LIBGL_DRIVERS_PATH"], do: musl_path(dir("mesa"))
     # Firefox installed before a policy (or the input-method cache) was added gets it too.
     firefox_policies(prefix)
     if app[:gtk], do: im_modules(prefix, env)

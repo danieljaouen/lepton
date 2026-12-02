@@ -144,6 +144,55 @@ defmodule Lepton.MuxTest do
     end
   end
 
+  describe "status line formats" do
+    alias Lepton.Mux.Status
+
+    @vars %{"session_name" => "work", "window_name" => "le", "window_index" => "2", "pane_index" => "0", "host" => "lepton.local", "host_short" => "lepton", "window_flags" => "*", "client_prefix" => "0", "pane_title" => "notes.txt"}
+
+    test ~S"#S #W #I #F #h, #{name}, #{?cond,yes,no}, #{=N:name}, ## and strftime" do
+      {text, w, []} = Status.render("[#S] #I:#W#F ##", @vars)
+      assert text == "[work] 2:le* #" and w == 14
+      assert {"lepton@work", _, []} = Status.render(~S"#{host_short}@#{session_name}", @vars)
+      assert {"no prefix", _, []} = Status.render(~S"#{?client_prefix,PREFIX,no prefix}", @vars)
+      assert {"PREFIX", _, []} = Status.render(~S"#{?client_prefix,PREFIX,no prefix}", %{@vars | "client_prefix" => "1"})
+      assert {"notes", _, []} = Status.render(~S"#{=5:pane_title}", @vars)
+      assert {".txt", _, []} = Status.render(~S"#{=-4:pane_title}", @vars)
+      {text, _, []} = Status.render("%H:%M 100%%", @vars, %{}, "", Lepton.Time.local())
+      assert text =~ ~r/^\d\d:\d\d 100%$/
+    end
+
+    test "#[styles]: colour names, colourN, #rrggbb, attributes; default is the status line's" do
+      assert Status.sgr("fg=red,bg=colour235,bold") == "\e[31m\e[48;5;235m\e[1m"
+      assert Status.sgr("fg=#ff8000 reverse") == "\e[38;2;255;128;0m\e[7m"
+      assert Status.sgr("fg=brightblue") == "\e[94m"
+      base = Status.sgr("bg=green,fg=black")
+      assert Status.sgr("bg=default", base) == "\e[49m\e[42m"
+      {text, 4, []} = Status.render("#[fg=red]up#[default]!!", @vars, %{}, base)
+      assert text == "\e[31mup\e[0m" <> base <> "!!"
+    end
+
+    test "#(command): its output once run (missing until then), and the commands a format has" do
+      assert {"", 0, ["uptime -p"]} = Status.render("#(uptime -p)", @vars)
+      assert {"up 3 hours | 2", _, []} = Status.render("#(uptime -p) | #I", @vars, %{"uptime -p" => "up 3 hours"})
+      # (a command's output can't style the line or be taken for strftime)
+      assert {"50%", _, []} = Status.render("#(battery -s)", @vars, %{"battery -s" => "50%\e[31m"}, "", Lepton.Time.local())
+      assert Status.commands("#(a) x #(b (c)) #(a)") == ["a", "b (c)"]
+    end
+
+    test "widths leave escape sequences out; truncating keeps them" do
+      text = "\e[31mhello\e[0m world"
+      assert Status.width(text) == 11
+      assert Status.truncate(text, 3) == "\e[31mhel\e[0m"
+      assert Status.truncate(text, 20) == text
+    end
+
+    test "the command, run by lsh as the user: its first line" do
+      ctx = %Lepton.Ctx{cwd: tmp_dir("statuscmd"), env: %{"HOME" => tmp_dir("statushome")}, user: "root"}
+      assert Status.run("echo one; echo two", ctx) == "one"
+      assert Status.run("echo oops >&2", ctx) == ""
+    end
+  end
+
   describe "keys" do
     test "decode escape sequences into kbd names" do
       assert {["C-t", "a", "<up>", "M-x", "RET", "DEL"], ""} = Keys.decode(<<20, ?a, 27, ?[, ?A, 27, ?x, 13, 127>>)
@@ -397,6 +446,62 @@ defmodule Lepton.MuxTest do
 
       Process.exit(client, :kill)
       Lepton.Mux.Server.stop(pid)
+    end
+
+    test "the status line as ~/.tmux.conf sets it (styles, #(command), window formats), and the battery" do
+      supply = tmp_dir("muxbattery")
+      File.mkdir_p!(Path.join(supply, "BAT0"))
+      for {k, v} <- %{"type" => "Battery", "capacity" => "72", "status" => "Discharging"}, do: File.write!(Path.join([supply, "BAT0", k]), v <> "\n")
+      old = Application.get_env(:lepton, :power_supply)
+      Application.put_env(:lepton, :power_supply, supply)
+
+      try do
+        ctx = %Lepton.Ctx{cwd: tmp_dir("muxstatus"), env: %{"HOME" => tmp_dir("statushome2"), "NO_COLOR" => "1"}, user: "root"}
+        {:ok, pid} = DynamicSupervisor.start_child(Lepton.SessionSupervisor, {Lepton.Mux.Server, name: "st#{System.unique_integer([:positive])}", ctx: ctx, size: {24, 80}, command: "read"})
+
+        # The themepack look (nothing set): the battery's charge on the right.
+        {:ok, tty} = Lepton.TTY.start(backend: {TestTerm, {self(), {24, 80}}}, name: "mux status test")
+        client = spawn(fn -> Lepton.Mux.Client.run(%{ctx | tty: tty, stdout: tty}, pid, Config.defaults()) end)
+        Process.sleep(500)
+        assert Lepton.Screen.row_text(client_screen(""), 23) =~ " 72% "
+        Process.exit(client, :kill)
+
+        # The user's formats.
+        opts =
+          Config.defaults().options
+          |> Map.merge(%{
+            "mouse" => "on",
+            "status-style" => "bg=colour235,fg=colour250",
+            "status-left" => "#[fg=red,bold]<#S>#[default] ",
+            "status-right" => ~S"#(echo from-a-command) #{battery_percentage} %H:%M",
+            "window-status-current-format" => "[#I #W]",
+            "window-status-format" => "(#I #W)"
+          })
+
+        {:ok, tty} = Lepton.TTY.start(backend: {TestTerm, {self(), {24, 80}}}, name: "mux status test 2")
+        client = spawn(fn -> Lepton.Mux.Client.run(%{ctx | tty: tty, stdout: tty}, pid, %{Config.defaults() | options: opts}) end)
+        assert_receive {:client_out, "\e[?1002h\e[?1006h"}, 5000
+        prefix = Lepton.Keys.encode(Config.defaults().options["prefix"] |> Lepton.Keys.normalize())
+        Lepton.TTY.input(tty, prefix <> "c")
+        assert eventually(fn -> length(Lepton.Mux.Server.snapshot(pid).windows) == 2 end)
+        # (the command runs in the background, then the line is drawn again)
+        Process.sleep(1500)
+        screen = client_screen("")
+        status = Lepton.Screen.row_text(screen, 23)
+        assert status =~ ~r/^<st\d+> \(0 read\) \[1 [^\]]+\]/
+        assert status =~ ~r/from-a-command 72% \d\d:\d\d$/
+
+        # A click on (0 ...) selects window 0, where the user's format put it.
+        {at, _} = :binary.match(status, "(0 ")
+        col = String.length(binary_part(status, 0, at))
+        Lepton.TTY.input(tty, "\e[<0;#{col + 2};24M\e[<0;#{col + 2};24m")
+        assert eventually(fn -> Enum.find(Lepton.Mux.Server.snapshot(pid).windows, & &1.active).index == 0 end)
+
+        Process.exit(client, :kill)
+        Lepton.Mux.Server.stop(pid)
+      after
+        if old, do: Application.put_env(:lepton, :power_supply, old), else: Application.delete_env(:lepton, :power_supply)
+      end
     end
 
     test "mouse on: a click selects the pane under it, and reaches le there, at the pane's cells" do

@@ -148,4 +148,41 @@ defmodule Lepton.PowerTest do
       if old, do: Application.put_env(:lepton, :power_supply, old), else: Application.delete_env(:lepton, :power_supply)
     end
   end
+  test "sleep: suspend-to-idle where the kernel offers it; one at a time; the lid's default on a Mac" do
+    sys = tmp_dir("sys_power")
+    File.write!(Path.join(sys, "state"), "freeze mem disk\n")
+    File.write!(Path.join(sys, "mem_sleep"), "[s2idle]\n")
+    assert Power.sleep_state(sys) == "mem"
+    assert Power.can_suspend?(sys)
+
+    # Where the kernel would sleep, the stand-in sees the state written, and a second sleep is refused meanwhile.
+    me = self()
+
+    wake = fn state ->
+      send(me, {:slept, state, Power.suspend("again", sys, fn _ -> :ok end)})
+      :ok
+    end
+
+    assert Power.suspend("test", sys, wake) == :ok
+    assert_received {:slept, "mem", {:error, :already}}
+    assert File.read!(Path.join(sys, "mem_sleep")) == "s2idle"
+    # (and again, now that it's awake)
+    assert Power.suspend("test", sys, fn _ -> :ok end) == :ok
+
+    only_freeze = tmp_dir("sys_power2")
+    File.write!(Path.join(only_freeze, "state"), "freeze\n")
+    assert Power.sleep_state(only_freeze) == "freeze"
+    none = tmp_dir("sys_power3")
+    File.write!(Path.join(none, "state"), "disk\n")
+    refute Power.can_suspend?(none)
+    assert {:error, "this kernel can't sleep" <> _} = Power.suspend("test", none, fn _ -> :ok end)
+
+    # The lid: suspend is a choice; the default is the Mac's (not this machine's).
+    path = Path.join(tmp_dir("powerconf2"), "power")
+    assert Power.lid_action(path, "suspend") == "suspend"
+    assert Power.set_lid_action("suspend", path) == :ok
+    assert Power.lid_action(path, "display-off") == "suspend"
+    assert Power.default_lid_action() == "display-off"
+    assert "suspend" in Power.actions()
+  end
 end

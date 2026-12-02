@@ -13,8 +13,17 @@ defmodule Lepton.Power do
 
   **The lid** (a laptop's; the Mac's SMC reports it as the switch
   `SW_LID`). What closing it does is a setting (`lid_action/0`, the
-  `power lid` command): `display-off` (the default: the screen's
-  backlight off until it opens again), `poweroff`, or `nothing`.
+  `power lid` command): `suspend` (the default where the kernel can
+  sleep, a Mac's: `suspend/1`), `display-off` (the screen's backlight
+  off until it opens again; the default elsewhere), `poweroff`, or
+  `nothing`.
+
+  **Sleep** is the kernel's suspend-to-idle (on Apple silicon the only
+  kind there is): `suspend/1` flushes the disks, writes `mem` (or
+  `freeze`) to `/sys/power/state`, and the kernel stops everything until
+  the lid opens or a key is pressed. On waking the desktop is drawn again
+  and Wi-Fi reconnects; if the lid is still closed a little later (the
+  Mac woke for something else), it sleeps again.
 
   The devices are found by what they report, not by name: one that has
   `KEY_POWER` but no letter keys (a power button, not a keyboard that
@@ -31,7 +40,7 @@ defmodule Lepton.Power do
   # struct input_event on 64-bit: timeval (16) + type (2) + code (2) + value (4)
   @event_size 24
 
-  @actions ~w(display-off poweroff nothing)
+  @actions ~w(suspend display-off poweroff nothing)
 
   def start do
     # (the battery: warnings when it runs low; nothing without one)
@@ -139,12 +148,17 @@ defmodule Lepton.Power do
   def event(_, _, _), do: nil
 
   defp handle(:power_key), do: shutdown("power button")
-  defp handle({:lid, how}), do: lid(how, lid_action())
+  defp handle({:lid, how}) do
+    :persistent_term.put({__MODULE__, :lid}, how)
+    lid(how, lid_action())
+  end
   defp handle(nil), do: :ok
 
   @doc false
   # The lid closed or opened, with `action` the setting.
   def lid(:closed, "poweroff", _backlight), do: shutdown("lid closed")
+  # (in a process of its own: the device's events go on being read meanwhile)
+  def lid(:closed, "suspend", _backlight), do: (spawn(fn -> suspend("lid closed") end); :ok)
   def lid(:closed, "display-off", backlight), do: display(:off, backlight)
   def lid(:open, "display-off", backlight), do: display(:on, backlight)
   def lid(_, _, _), do: :ok
@@ -187,13 +201,22 @@ defmodule Lepton.Power do
 
   # -- the setting ------------------------------------------------------------------------------
 
-  @doc "What closing the lid does: \"display-off\" (the default), \"poweroff\" or \"nothing\"."
-  def lid_action(path \\ settings_path()) do
+  @doc """
+  What closing the lid does: \"suspend\", \"display-off\", \"poweroff\" or
+  \"nothing\". Unless set: suspend on a Mac whose kernel can sleep,
+  display-off elsewhere (`default_lid_action/0`).
+  """
+  def lid_action(path \\ settings_path(), default \\ nil) do
+    default = default || default_lid_action()
+
     case File.read(path) do
-      {:ok, text} -> Enum.find_value(String.split(text, "\n"), "display-off", fn "lid " <> a -> if(String.trim(a) in @actions, do: String.trim(a)); _ -> nil end)
-      _ -> "display-off"
+      {:ok, text} -> Enum.find_value(String.split(text, "\n"), default, fn "lid " <> a -> if(String.trim(a) in @actions, do: String.trim(a)); _ -> nil end)
+      _ -> default
     end
   end
+
+  @doc "What closing the lid does unless set: suspend on a Mac that can sleep, else display-off."
+  def default_lid_action, do: if(Lepton.Asahi.mac?() and can_suspend?(), do: "suspend", else: "display-off")
 
   @doc "Set what closing the lid does (`:ok`, or `{:error, reason}` for an unknown action)."
   def set_lid_action(action, path \\ settings_path()) when is_binary(action) do
@@ -208,6 +231,71 @@ defmodule Lepton.Power do
   def actions, do: @actions
 
   defp settings_path, do: Lepton.Persist.state_path("power")
+
+  # -- sleep ------------------------------------------------------------------------------------
+
+  @doc "Whether the kernel can sleep (`/sys/power/state` offers `mem` or `freeze`)."
+  def can_suspend?(sys \\ "/sys/power"), do: sleep_state(sys) != nil
+
+  @doc false
+  # What to write to /sys/power/state: "mem" (suspend-to-idle when that's
+  # mem_sleep's choice, as on Apple silicon: s2idle is chosen first), or
+  # "freeze" (suspend-to-idle by its own name), or nil.
+  def sleep_state(sys \\ "/sys/power") do
+    states = case File.read(Path.join(sys, "state")) do
+      {:ok, t} -> String.split(t)
+      _ -> []
+    end
+
+    cond do
+      "mem" in states -> "mem"
+      "freeze" in states -> "freeze"
+      true -> nil
+    end
+  end
+
+  @doc """
+  Sleep until the lid opens (or a key is pressed): flush the disks, then
+  suspend-to-idle. Back, the desktop is drawn again and Wi-Fi reconnects.
+  One at a time (a lid that closes again while waking is one sleep).
+  `{:error, reason}` when the kernel can't. `sys` is for tests, with
+  `wake` called where the kernel would sleep.
+  """
+  def suspend(reason, sys \\ "/sys/power", wake \\ nil) do
+    key = {__MODULE__, :suspending}
+
+    with state when state != nil <- sleep_state(sys),
+         false <- :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      try do
+        Logger.info("power: going to sleep (#{reason})")
+        Lepton.Sys.sync()
+        # (Apple silicon offers s2idle only; elsewhere, prefer it too: deep sleep may not come back)
+        if File.exists?(Path.join(sys, "mem_sleep")), do: File.write(Path.join(sys, "mem_sleep"), "s2idle")
+        # This write returns when the machine wakes.
+        result = if wake, do: wake.(state), else: File.write(Path.join(sys, "state"), state)
+        Logger.info("power: awake (#{inspect(result)})")
+        Lepton.Photon.resumed()
+        if Process.whereis(Lepton.Wifi), do: spawn(fn -> Lepton.Wifi.resumed() end)
+        :ok
+      after
+        :persistent_term.put(key, false)
+      end
+      |> tap(fn _ -> if wake == nil, do: spawn(fn -> sleep_again_if_closed() end) end)
+    else
+      nil -> {:error, "this kernel can't sleep (/sys/power/state offers neither mem nor freeze)"}
+      true -> {:error, :already}
+    end
+  end
+
+  # Woken with the lid still closed (the charger, a timer): back to sleep.
+  defp sleep_again_if_closed do
+    Process.sleep(15_000)
+
+    if :persistent_term.get({__MODULE__, :lid}, :open) == :closed and lid_action() == "suspend",
+      do: suspend("lid still closed")
+  end
 
   # -- shutting down ----------------------------------------------------------------------------
 

@@ -62,6 +62,9 @@ defmodule Lepton.Photon do
     {10, "zwp_text_input_manager_v3"}
   ]
 
+  # With a GPU (Lepton.GPU): linux-dmabuf, for programs that draw with it.
+  @dmabuf_global {11, "zwp_linux_dmabuf_v1"}
+
   # wl_shm formats: ARGB8888 and XRGB8888 (alpha is ignored: windows are opaque).
   @formats [0, 1]
 
@@ -109,6 +112,7 @@ defmodule Lepton.Photon do
     :socket_path,
     :listener,
     :keymap,
+    :dmabuf,
     :spawn,
     :background,
     clients: %{},
@@ -278,6 +282,15 @@ defmodule Lepton.Photon do
   """
   def notify(server, summary, opts \\ []), do: GenServer.call(server, {:notify, summary, opts})
 
+  @doc "After the machine woke from sleep: draw the whole desktop again."
+  def resumed(server \\ __MODULE__)
+  def resumed(pid) when is_pid(pid), do: send(pid, :resumed)
+
+  def resumed(name) do
+    if pid = Process.whereis(name), do: send(pid, :resumed)
+    :ok
+  end
+
   @doc "Take notification `id` down."
   def close_notice(server, id), do: send(server, {:close_notice, id, 3})
 
@@ -354,6 +367,7 @@ defmodule Lepton.Photon do
           socket_path: path,
           listener: listener,
           keymap: keymap_file(path, Lepton.Keyboard.groups(kb.sources)),
+          dmabuf: dmabuf_setup(path, opts),
           kb: kb,
           spawn: opts[:spawn],
           wm: WM.get(opts[:wm]),
@@ -375,6 +389,27 @@ defmodule Lepton.Photon do
         {:stop, "cannot listen on #{path}: #{inspect(reason)}"}
     end
   end
+
+  # linux-dmabuf, with a GPU (opts[:gpu]: a render node's %{dev}, or false;
+  # by default Lepton.GPU.render_node/0): its device and the format table
+  # clients map (a file next to the socket, as the keymap is).
+  defp dmabuf_setup(socket, opts) do
+    case if(Keyword.has_key?(opts, :gpu), do: opts[:gpu], else: Lepton.GPU.render_node()) do
+      %{dev: dev} ->
+        path = socket <> ".dmabuf"
+        table = Lepton.GPU.format_table()
+        File.write!(path, table)
+        {:ok, f} = :file.open(String.to_charlist(path), [:raw, :read, :binary])
+        File.rm(path)
+        %{dev: dev, table: {f, Conn.file_fd(f), byte_size(table)}}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp globals(%{dmabuf: nil}), do: @globals
+  defp globals(_st), do: @globals ++ [@dmabuf_global]
 
   # The XKB keymap clients map with wl_keyboard.keymap: a file next to the socket.
   defp keymap_file(socket, groups) do
@@ -498,6 +533,9 @@ defmodule Lepton.Photon do
   def handle_info({:input, event}, st), do: {:noreply, handle_input(event, st)}
 
   def handle_info(:repaint, st), do: {:noreply, repaint(%{st | repaint: nil})}
+
+  # The machine woke from sleep (Lepton.Power): the whole desktop again.
+  def handle_info(:resumed, st), do: {:noreply, st |> damage({0, 0, st.output.width, st.output.height}) |> schedule()}
 
   def handle_info({:notice, text}, st), do: {:noreply, show_notice(st, text)}
   def handle_info({:notify, summary, opts, _}, st), do: {:noreply, add_notice(st, summary, opts) |> elem(0)}
@@ -639,12 +677,12 @@ defmodule Lepton.Photon do
 
   defp request(st, sock, _id, _obj, :get_registry, [reg]) do
     st = new_object(st, sock, reg, "wl_registry", 1)
-    for {name, iface} <- @globals, do: emit(st, sock, reg, "wl_registry", :global, [name, iface, Protocol.version(iface)])
+    for {name, iface} <- globals(st), do: emit(st, sock, reg, "wl_registry", :global, [name, iface, Protocol.version(iface)])
     st
   end
 
   defp request(st, sock, _id, %{iface: "wl_registry"}, :bind, [name, {iface, version, new}]) do
-    case List.keyfind(@globals, name, 0) do
+    case List.keyfind(globals(st), name, 0) do
       {^name, ^iface} when version >= 1 ->
         if version > Protocol.version(iface) do
           protocol_error(st, sock, 1, 0, "#{iface} v#{version} is not supported (max #{Protocol.version(iface)})")
@@ -691,6 +729,43 @@ defmodule Lepton.Photon do
 
   # wl_region (input and opaque regions are not used: windows are opaque rectangles)
   defp request(st, _sock, _id, %{iface: "wl_region"}, _op, _args), do: st
+
+  # zwp_linux_dmabuf_v1: buffers a GPU drew, one plane, linear (Lepton.GPU).
+  defp request(st, sock, _id, %{iface: "zwp_linux_dmabuf_v1"} = obj, :create_params, [new]),
+    do: new_object(st, sock, new, "zwp_linux_buffer_params_v1", obj.version, %{planes: %{}, used: false})
+
+  defp request(st, sock, _id, %{iface: "zwp_linux_dmabuf_v1"} = obj, op, [new | _]) when op in [:get_default_feedback, :get_surface_feedback] do
+    st |> new_object(sock, new, "zwp_linux_dmabuf_feedback_v1", obj.version) |> dmabuf_feedback(sock, new)
+  end
+
+  defp request(st, sock, id, %{iface: "zwp_linux_buffer_params_v1", data: p}, :add, [fd, plane, offset, stride, hi, lo]) do
+    cond do
+      p.used -> Conn.close_fd(fd); protocol_error(st, sock, id, 0, "these parameters were used already")
+      plane > 0 -> Conn.close_fd(fd); protocol_error(st, sock, id, 1, "plane #{plane}: only one-plane formats are taken")
+      Map.has_key?(p.planes, plane) -> Conn.close_fd(fd); protocol_error(st, sock, id, 2, "plane #{plane} was set already")
+      true -> put_in(st.clients[sock].objects[id].data.planes[plane], %{fd: fd, offset: offset, stride: stride, modifier: hi <<< 32 ||| lo})
+    end
+  end
+
+  defp request(st, sock, id, %{iface: "zwp_linux_buffer_params_v1", data: p}, :create_immed, [new, w, h, format, _flags]) do
+    case dmabuf_buffer(p, w, h, format) do
+      {:ok, b} -> st |> params_used(sock, id) |> new_object(sock, new, "wl_buffer", 1, b)
+      {code, why} -> protocol_error(st, sock, id, code, why)
+    end
+  end
+
+  defp request(st, sock, id, %{iface: "zwp_linux_buffer_params_v1", data: p}, :create, [w, h, format, _flags]) do
+    case dmabuf_buffer(p, w, h, format) do
+      {:ok, b} ->
+        st = params_used(st, sock, id)
+        {st, bid} = server_object(st, sock, "wl_buffer", 1, b)
+        emit(st, sock, id, "zwp_linux_buffer_params_v1", :created, [bid])
+
+      {_code, why} ->
+        Logger.info("photon: a GPU buffer was refused: #{why}")
+        emit(st, sock, id, "zwp_linux_buffer_params_v1", :failed, [])
+    end
+  end
 
   # wl_shm
   defp request(st, sock, _id, %{iface: "wl_shm"}, :create_pool, [new, fd, size]) do
@@ -1003,7 +1078,48 @@ defmodule Lepton.Photon do
   end
 
   defp bound(st, sock, id, "org_kde_kwin_server_decoration_manager", _v), do: emit(st, sock, id, "org_kde_kwin_server_decoration_manager", :default_mode, [2])
+  # (before version 4: the formats as events, not a table)
+  defp bound(st, sock, id, "zwp_linux_dmabuf_v1", v) when v < 4 do
+    Enum.reduce(Lepton.GPU.formats(), st, fn {f, m}, st ->
+      if v >= 3,
+        do: emit(st, sock, id, "zwp_linux_dmabuf_v1", :modifier, [f, m >>> 32, m &&& 0xFFFFFFFF]),
+        else: emit(st, sock, id, "zwp_linux_dmabuf_v1", :format, [f])
+    end)
+  end
+
   defp bound(st, _sock, _id, _iface, _v), do: st
+
+  # The GPU, and the formats Photon takes from it: one tranche, all of them.
+  defp dmabuf_feedback(st, sock, id) do
+    %{dev: dev, table: {_f, fd, size}} = st.dmabuf
+    dev = Lepton.GPU.dev_array(dev)
+    indices = for i <- 0..(length(Lepton.GPU.formats()) - 1), into: <<>>, do: <<i::native-16>>
+    fb = "zwp_linux_dmabuf_feedback_v1"
+
+    st
+    |> emit(sock, id, fb, :format_table, [fd, size])
+    |> emit(sock, id, fb, :main_device, [dev])
+    |> emit(sock, id, fb, :tranche_target_device, [dev])
+    |> emit(sock, id, fb, :tranche_flags, [0])
+    |> emit(sock, id, fb, :tranche_formats, [indices])
+    |> emit(sock, id, fb, :tranche_done, [])
+    |> emit(sock, id, fb, :done, [])
+  end
+
+  # A wl_buffer's data from linux-dmabuf parameters: {:ok, data} or {error, why}.
+  defp dmabuf_buffer(%{used: true}, _w, _h, _format), do: {0, "these parameters were used already"}
+
+  defp dmabuf_buffer(%{planes: %{0 => pl} = planes}, w, h, format) when map_size(planes) == 1 do
+    case Lepton.GPU.check(format, pl.modifier, w, h, pl.offset, pl.stride, Lepton.GPU.size(pl.fd)) do
+      :ok -> {:ok, %{dmabuf: pl.fd, offset: pl.offset, stride: pl.stride, w: w, h: h}}
+      error -> error
+    end
+  end
+
+  defp dmabuf_buffer(_p, _w, _h, _format), do: {3, "no plane was added"}
+
+  # The plane's descriptor now belongs to the buffer.
+  defp params_used(st, sock, id), do: put_in(st.clients[sock].objects[id].data, %{planes: %{}, used: true})
 
   defp new_pool(st, sock, id, file, size) do
     ref = make_ref()
@@ -1040,6 +1156,16 @@ defmodule Lepton.Photon do
   defp release_object(st, sock, _id, %{iface: "wl_shm_pool", data: ref}) do
     st = put_in(st.clients[sock].pools[ref].alive, false)
     maybe_close_pool(st, sock, ref)
+  end
+
+  defp release_object(st, _sock, _id, %{iface: "wl_buffer", data: %{dmabuf: fd}}) do
+    Conn.close_fd(fd)
+    st
+  end
+
+  defp release_object(st, _sock, _id, %{iface: "zwp_linux_buffer_params_v1", data: %{planes: planes}}) do
+    for {_, pl} <- planes, do: Conn.close_fd(pl.fd)
+    st
   end
 
   defp release_object(st, sock, _id, %{iface: "wl_buffer", data: %{pool: ref}}) do
@@ -1164,7 +1290,6 @@ defmodule Lepton.Photon do
 
     case c.objects[bid] do
       %{iface: "wl_buffer", data: b} ->
-        pool = c.pools[b.pool]
         resized = s.content == nil or b.w != s.w or b.h != s.h
 
         {y0, y1} =
@@ -1178,10 +1303,7 @@ defmodule Lepton.Photon do
         content =
           if y1 > y0 do
             # (a pool the client made smaller reads short, or not at all: black)
-            data = case :file.pread(pool.file, b.offset + y0 * b.stride, (y1 - y0) * b.stride) do
-              {:ok, data} -> data
-              _ -> ""
-            end
+            data = buffer_rows(c, b, y0, y1)
 
             data = pad_to(data, (y1 - y0) * b.stride)
             stride = b.stride
@@ -1197,6 +1319,21 @@ defmodule Lepton.Photon do
 
       _ ->
         {st, s, nil}
+    end
+  end
+
+  # Rows y0..y1 of a buffer: from its shm pool, or a GPU's dma-buf (mapped).
+  defp buffer_rows(_c, %{dmabuf: fd} = b, y0, y1) do
+    case Lepton.GPU.read(fd, b.offset, b.stride, b.h, y0, y1) do
+      {:ok, data} -> data
+      _ -> ""
+    end
+  end
+
+  defp buffer_rows(c, b, y0, y1) do
+    case :file.pread(c.pools[b.pool].file, b.offset + y0 * b.stride, (y1 - y0) * b.stride) do
+      {:ok, data} -> data
+      _ -> ""
     end
   end
 

@@ -63,6 +63,12 @@ defmodule Lepton.Mux.Client do
         drain_dirty()
         st |> render() |> loop()
 
+      # A status line's #(command) printed (Lepton.Mux.Status): drawn again.
+      {:status_cmd, cmd, out} ->
+        Process.put({:status_cmd, cmd}, {out, System.monotonic_time(:millisecond)})
+        Process.delete({:status_running, cmd})
+        st |> render() |> loop()
+
       {:mux_exit, _name} ->
         :exited
     after
@@ -186,7 +192,7 @@ defmodule Lepton.Mux.Client do
   defp mouse(%{mode: :normal, snapshot: snap, size: {rows, _}} = st, {:mouse, :press, button, x, y, _mods}) when y == rows - 1 and snap != nil do
     case button do
       :left ->
-        case Enum.find(window_spans(st, snap), fn {_w, from, to} -> x >= from and x < to end) do
+        case Enum.find(elem(status_layout(st, snap, elem(st.size, 1)), 1), fn {_w, from, to} -> x >= from and x < to end) do
           {w, _, _} -> exec(st, ["select-window", "-t", ":=#{w.index}"])
           nil -> st
         end
@@ -675,7 +681,148 @@ defmodule Lepton.Mux.Client do
     spans
   end
 
-  defp status_bar(st, snap, cols) do
+  defp status_bar(st, snap, cols), do: elem(status_layout(st, snap, cols), 0)
+
+  # The status line and where each window's name is on it ({window, from,
+  # to}: clicks select it): the user's formats when ~/.tmux.conf sets any
+  # (status-left, status-right, ...: user_status/3), or the themepack look.
+  defp status_layout(st, snap, cols) do
+    if custom_status?(st.cfg), do: user_status(st, snap, cols), else: {theme_status(st, snap, cols), window_spans(st, snap)}
+  end
+
+  @status_options ~w(status-left status-right status-style status-bg status-fg status-left-style status-right-style window-status-format window-status-current-format window-status-style window-status-current-style window-status-separator)
+
+  @doc false
+  # Whether the configuration sets the status line itself.
+  def custom_status?(cfg) do
+    defaults = Lepton.Mux.Config.defaults().options
+    Enum.any?(@status_options, &(Map.get(cfg.options, &1) != Map.get(defaults, &1)))
+  end
+
+  # tmux's own defaults for what ~/.tmux.conf leaves out.
+  @status_defaults %{
+    "status-style" => "bg=green,fg=black",
+    "status-left-length" => "10",
+    "status-right-length" => "40",
+    "window-status-format" => "#I:#W#F",
+    "window-status-current-format" => "#I:#W#F",
+    "window-status-separator" => " "
+  }
+
+  defp opt(st, name), do: st.cfg.options[name] || @status_defaults[name] || ""
+
+  defp user_status(st, snap, cols) do
+    alias Lepton.Mux.Status
+    style = opt(st, "status-style")
+    style = style <> if(fg = st.cfg.options["status-fg"], do: ",fg=" <> fg, else: "") <> if(bg = st.cfg.options["status-bg"], do: ",bg=" <> bg, else: "")
+    base = "\e[0m" <> Status.sgr(style)
+    now = Lepton.Time.local()
+    vars = status_vars(st, snap, Enum.find(snap.windows, & &1.active))
+    cmds = status_cmds(st, [opt(st, "status-left"), opt(st, "status-right"), opt(st, "window-status-format"), opt(st, "window-status-current-format")])
+    seg = fn fmt, vars, b -> Status.render(fmt, vars, cmds, b, now) |> then(fn {t, w, _} -> {t, w} end) end
+
+    {left, _} = seg.(opt(st, "status-left"), vars, base)
+    left = Status.truncate(left, int_opt(st, "status-left-length"))
+    left_w = Status.width(left)
+    {right, _} = seg.(opt(st, "status-right"), vars, base)
+    right = Status.truncate(right, int_opt(st, "status-right-length"))
+    right_w = Status.width(right)
+    sep = opt(st, "window-status-separator")
+
+    {wins, spans, wins_w} =
+      Enum.reduce(snap.windows, {"", [], 0}, fn w, {acc, spans, x} ->
+        {fmt, wstyle} = if w.active, do: {opt(st, "window-status-current-format"), opt(st, "window-status-current-style")}, else: {opt(st, "window-status-format"), opt(st, "window-status-style")}
+        wbase = base <> Status.sgr(wstyle, base)
+        {text, tw} = seg.(fmt, status_vars(st, snap, w), wbase)
+        gap = if acc == "", do: "", else: sep
+        from = left_w + x + Status.width(gap)
+        {acc <> base <> gap <> wbase <> text <> base, [{w, from, from + tw} | spans], x + Status.width(gap) + tw}
+      end)
+
+    room = max(cols - left_w - right_w, 0)
+    wins = Status.truncate(wins, room)
+    fill = String.duplicate(" ", max(room - min(wins_w, room), 0))
+    {base <> left <> base <> wins <> base <> fill <> base <> right <> "\e[0m", Enum.reverse(spans)}
+  end
+
+  defp int_opt(st, name) do
+    case Integer.parse(opt(st, name)) do
+      {n, _} -> max(n, 0)
+      _ -> 0
+    end
+  end
+
+  # What #S, #W, #{window_flags}, ... stand for, for window `w`.
+  defp status_vars(st, snap, w) do
+    pane = snap.panes[snap.active_pane]
+
+    flags = cond do
+      w == nil -> ""
+      w.active and w.zoomed -> "*Z"
+      w.active -> "*"
+      w.last -> "-"
+      w.activity -> "#"
+      true -> ""
+    end
+
+    host = Lepton.Sys.hostname()
+
+    %{
+      "session_name" => st.name,
+      "window_name" => (w && w.name) || "",
+      "window_index" => to_string((w && w.index) || 0),
+      "window_flags" => flags,
+      "window_active" => if(w && w.active, do: "1", else: "0"),
+      "pane_index" => to_string((pane && pane.index) || 0),
+      "pane_title" => (pane && Map.get(pane.screen, :title)) || host,
+      "host" => host,
+      "host_short" => host |> String.split(".") |> hd(),
+      "client_prefix" => if(match?(m when m == :prefix or (is_tuple(m) and elem(m, 0) == :repeat), st.mode), do: "1", else: "0"),
+      "battery_percentage" => case battery() do
+        nil -> ""
+        b -> "#{b.percent}%"
+      end
+    }
+  end
+
+  # The outputs of the formats' #(command)s so far; those never run, or
+  # run more than status-interval seconds ago, start again in the background.
+  defp status_cmds(st, formats) do
+    interval = case Integer.parse(st.cfg.options["status-interval"] || "15") do
+      {n, _} when n > 0 -> n * 1000
+      _ -> 15_000
+    end
+
+    now = System.monotonic_time(:millisecond)
+    me = self()
+
+    for cmd <- Enum.flat_map(formats, &Lepton.Mux.Status.commands/1), into: %{} do
+      last = Process.get({:status_cmd, cmd})
+
+      if (last == nil or now - elem(last, 1) > interval) and not Process.get({:status_running, cmd}, false) do
+        Process.put({:status_running, cmd}, true)
+        ctx = st.ctx
+        spawn(fn -> send(me, {:status_cmd, cmd, Lepton.Mux.Status.run(cmd, ctx)}) end)
+      end
+
+      {cmd, if(last, do: elem(last, 0), else: "")}
+    end
+  end
+
+  # The battery, read at most every 30 seconds (nil without one).
+  defp battery do
+    now = System.monotonic_time(:millisecond)
+
+    case Process.get(:status_battery) do
+      {b, at} when now - at < 30_000 -> b
+      _ ->
+        b = Lepton.Battery.status()
+        Process.put(:status_battery, {b, now})
+        b
+    end
+  end
+
+  defp theme_status(st, snap, cols) do
     c = theme_color(st)
     sep = status_sep(st)
 
@@ -690,7 +837,13 @@ defmodule Lepton.Mux.Client do
       end)
 
     now = Lepton.Time.local()
-    right_text = " #{Lepton.Commands.System.strftime(now, "%H:%M")} #{sep} #{Lepton.Commands.System.strftime(now, "%d-%b-%y")} "
+    # (with a battery: its charge first, as tmux-powerline's battery segment)
+    bat = case battery() do
+      %{percent: p} when is_integer(p) -> " #{p}% #{sep}"
+      _ -> ""
+    end
+
+    right_text = "#{bat} #{Lepton.Commands.System.strftime(now, "%H:%M")} #{sep} #{Lepton.Commands.System.strftime(now, "%d-%b-%y")} "
     host = " #{Lepton.Sys.hostname()} "
     right = "\e[48;5;238;38;5;250m#{right_text}\e[4#{c};30;1m#{host}\e[0m"
     right_len = String.length(right_text) + String.length(host)

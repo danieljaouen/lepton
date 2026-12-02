@@ -112,10 +112,13 @@ Mac's firmware). A few things are different:
   CPU slows down when there's little to do, idle cores sleep, and parts
   of the chip nothing uses are switched off. `battery` shows the charge
   and the time left (the classic desktop's taskbar does too), and Lepton
-  warns at 10% and 5%. The power key powers off cleanly; closing the lid
-  turns the screen off until it opens (`power lid` changes that: power
-  off, or nothing). The Mac doesn't sleep yet, so with the lid closed it
-  keeps running.
+  warns at 10% and 5%. The power key powers off cleanly. Closing the lid
+  puts the Mac to sleep (suspend-to-idle, the kind Apple silicon has);
+  opening it, or pressing a key, wakes it, the desktop drawn again and
+  Wi-Fi reconnected. If it wakes with the lid still closed (plugging the
+  charger in, say), it goes back to sleep. `sudo power suspend` sleeps
+  now; `sudo power lid display-off` (or `poweroff`, `nothing`) changes
+  what the lid does.
 
 - **16 KB memory pages.** The Asahi kernel uses 16 KB pages where
   `linux-lts` uses 4 KB. Lepton itself doesn't mind. A few native
@@ -125,8 +128,14 @@ Mac's firmware). A few things are different:
 - **The speakers stay off.** Driving a Mac's speakers safely needs a
   daemon Lepton doesn't have yet (Asahi's `speakersafetyd`). Headphones
   and USB or Bluetooth audio aren't affected.
-- **No GPU acceleration yet.** Photon draws with the CPU, as it does in
-  a VM.
+- **The GPU, with the `mesa` app.** The Asahi kernel's GPU driver
+  loads at boot. Programs draw with it once Mesa is installed: `sudo app
+  install mesa` (Alpine's Mesa, with Asahi's driver: OpenGL, OpenGL ES
+  and Vulkan, about 300 MB with LLVM). Firefox then renders pages with
+  the GPU, and `eglinfo`, `vulkaninfo` and `vkcube` show it working.
+  Photon itself still puts the windows on the screen with the CPU,
+  copying each frame a program drew; without the `mesa` app (and in a
+  VM) programs draw with the CPU, as before.
 - **The Touch Bar stays dark** (MacBook Pros that have one). The Asahi
   kernel sees it as a small display; Photon leaves it out of the desktop.
   Asahi shows the Esc and function keys on it with a program of its own

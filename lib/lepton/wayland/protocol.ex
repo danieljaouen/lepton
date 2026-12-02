@@ -3,7 +3,8 @@ defmodule Lepton.Wayland.Protocol do
   The interfaces Photon speaks: the core protocol (`wayland.xml`, with
   subsurfaces and a data device that holds no clipboard yet), the stable
   `xdg-shell`, KDE's server-side decoration protocol (Photon draws the
-  title bars) and text-input v3 (Korean typing), as far as the versions
+  title bars), text-input v3 (Korean typing) and linux-dmabuf v4 (GPU
+  buffers, where there's a GPU: `Lepton.GPU`), as far as the versions
   below, plus one Lepton extension,
   `lepton_shm`.
 
@@ -56,6 +57,41 @@ defmodule Lepton.Wayland.Protocol do
       events: []
     },
     "wl_buffer" => %{version: 1, requests: [destroy: []], events: [release: []]},
+    # linux-dmabuf v4: buffers a GPU drew (Mesa on a Mac with Apple silicon),
+    # passed as dma-buf descriptors; offered only where there's a GPU.
+    "zwp_linux_dmabuf_v1" => %{
+      version: 4,
+      requests: [
+        destroy: [],
+        create_params: [{:new_id, "zwp_linux_buffer_params_v1"}],
+        get_default_feedback: [{:new_id, "zwp_linux_dmabuf_feedback_v1"}],
+        get_surface_feedback: [{:new_id, "zwp_linux_dmabuf_feedback_v1"}, {:object, "wl_surface"}]
+      ],
+      events: [format: [:uint], modifier: [:uint, :uint, :uint]]
+    },
+    "zwp_linux_buffer_params_v1" => %{
+      version: 4,
+      requests: [
+        destroy: [],
+        add: [:fd, :uint, :uint, :uint, :uint, :uint],
+        create: [:int, :int, :uint, :uint],
+        create_immed: [{:new_id, "wl_buffer"}, :int, :int, :uint, :uint]
+      ],
+      events: [created: [{:new_id, "wl_buffer"}], failed: []]
+    },
+    "zwp_linux_dmabuf_feedback_v1" => %{
+      version: 4,
+      requests: [destroy: []],
+      events: [
+        done: [],
+        format_table: [:fd, :uint],
+        main_device: [:array],
+        tranche_done: [],
+        tranche_target_device: [:array],
+        tranche_formats: [:array],
+        tranche_flags: [:uint]
+      ]
+    },
     "wl_surface" => %{
       version: 4,
       requests: [
@@ -277,6 +313,9 @@ defmodule Lepton.Wayland.Protocol do
                  {"wl_data_offer", :destroy},
                  {"org_kde_kwin_server_decoration", :release},
                  {"wl_buffer", :destroy},
+                 {"zwp_linux_dmabuf_v1", :destroy},
+                 {"zwp_linux_buffer_params_v1", :destroy},
+                 {"zwp_linux_dmabuf_feedback_v1", :destroy},
                  {"wl_surface", :destroy},
                  {"wl_region", :destroy},
                  {"wl_seat", :release},

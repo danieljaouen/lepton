@@ -820,8 +820,8 @@ defmodule Lepton.Commands.System do
     end
   end
 
-  defcmd "power", "the battery, and what the power key and closing the lid do (lid: the screen off, power off, or nothing)",
-    usage: "power [status] | lid [display-off | poweroff | nothing]" do
+  defcmd "power", "the battery, sleep, and what the power key and closing the lid do (lid: sleep, the screen off, power off, or nothing)",
+    usage: "power [status] | suspend | lid [suspend | display-off | poweroff | nothing]" do
     case args do
       a when a in [[], ["status"]] ->
         battery = case Lepton.Battery.status() do
@@ -829,13 +829,29 @@ defmodule Lepton.Commands.System do
           st -> Lepton.Battery.text(st)
         end
 
-        lid = %{"display-off" => "turns the screen off until it opens", "poweroff" => "powers off", "nothing" => "does nothing"}[Lepton.Power.lid_action()]
+        lid = %{"suspend" => "sleeps until it opens", "display-off" => "turns the screen off until it opens", "poweroff" => "powers off", "nothing" => "does nothing"}[Lepton.Power.lid_action()]
         IO.puts(ctx, "Battery:    #{battery}\nPower key:  powers off cleanly (as poweroff)\nLid closed: #{lid} (power lid #{Lepton.Power.lid_action()})")
         0
 
       ["lid"] ->
         IO.puts(ctx, Lepton.Power.lid_action())
         0
+
+      ["suspend"] ->
+        cond do
+          not Lepton.Users.root?(ctx) ->
+            IO.err(ctx, "power: only root puts the machine to sleep (sudo power suspend)")
+            1
+
+          true ->
+            IO.puts(ctx, "Going to sleep: open the lid or press a key to wake.")
+
+            case Lepton.Power.suspend("power suspend") do
+              :ok -> IO.puts(ctx, "Awake."); 0
+              {:error, :already} -> IO.err(ctx, "power: already going to sleep"); 1
+              {:error, why} -> IO.err(ctx, "power: #{why}"); 1
+            end
+        end
 
       ["lid", action] ->
         cond do
@@ -846,7 +862,7 @@ defmodule Lepton.Commands.System do
           true ->
             case Lepton.Power.set_lid_action(action) do
               :ok ->
-                IO.puts(ctx, "Closing the lid now #{%{"display-off" => "turns the screen off", "poweroff" => "powers off", "nothing" => "does nothing"}[action]}.")
+                IO.puts(ctx, "Closing the lid now #{%{"suspend" => "puts the machine to sleep", "display-off" => "turns the screen off", "poweroff" => "powers off", "nothing" => "does nothing"}[action]}.")
                 0
 
               {:error, why} ->
@@ -856,7 +872,7 @@ defmodule Lepton.Commands.System do
         end
 
       _ ->
-        IO.err(ctx, "usage: power [status] | lid [display-off | poweroff | nothing]")
+        IO.err(ctx, "usage: power [status] | suspend | lid [suspend | display-off | poweroff | nothing]")
         2
     end
   end

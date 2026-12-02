@@ -94,6 +94,11 @@ installed). `imagemagick` is [ImageMagick](images.html), for editing
 images with `magick`, `convert`, `identify` and `mogrify`, PDF and SVG
 too (about 46 MB to download, 140 MB installed). `compressors` holds xz
 and zstd, which `tar` uses for `.tar.xz` and `.tar.zst` (about 2 MB).
+`mesa` is Mesa, with Asahi's driver, for the GPU of a
+[Mac with Apple silicon](apple-silicon.html): once it's installed there,
+Firefox draws with the GPU, and `eglinfo`, `vulkaninfo` and `vkcube`
+come with it (about 300 MB with LLVM). In a VM it changes nothing:
+programs there draw with the CPU.
 
 ## Updates
 

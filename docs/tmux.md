@@ -23,6 +23,37 @@ cross-window `swap-pane`) works as written. `@themepack
 powerline/default/cyan` sets the status line colours. TPM isn't run:
 what tmux-resurrect and tmux-continuum do is built in (below).
 
+## The status line
+
+With nothing set, the status line looks as tmux-themepack's powerline
+theme does: the session and the windows on the left; on the right the
+battery's charge (on a laptop), the time, the date and the host.
+
+Your own `status-left` and `status-right` replace it, as in tmux, with
+`status-style` (or `status-bg` and `status-fg`), `status-left-length`
+and `status-right-length`, `window-status-format`,
+`window-status-current-format`, their styles and
+`window-status-separator`. In them:
+
+- `#S`, `#W`, `#I`, `#P`, `#H`, `#h`, `#T`, `#F` (and `##` for a `#`);
+- `#{session_name}`, `#{window_name}`, `#{window_index}`,
+  `#{pane_index}`, `#{host}`, `#{host_short}`, `#{pane_title}`,
+  `#{window_flags}`, `#{client_prefix}` and `#{battery_percentage}`;
+  `#{?client_prefix,PREFIX,}` (one or the other), `#{=21:pane_title}`
+  (the first 21 characters);
+- `#(command)`: the first line it prints, run by `lsh` as you every
+  `status-interval` seconds (15 unless set): `#(battery -s)`, say;
+- `#[fg=colour235,bg=colour252,bold]`: colours (names, `colour0` to
+  `colour255`, `#rrggbb`, `default`) and `bold`, `dim`, `underscore`,
+  `italics`, `reverse`, `none`;
+- `%H:%M` and the rest of `strftime`.
+
+For example:
+
+    set -g status-style "bg=colour235,fg=colour250"
+    set -g status-left "#[fg=colour148,bold] #S #[default]"
+    set -g status-right "#{battery_percentage} #[fg=colour136]%H:%M %d-%b-%y"
+
 ## Sessions
 
 Sessions keep running after you detach with `prefix d`. Reattach with
