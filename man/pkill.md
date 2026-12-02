@@ -1,7 +1,12 @@
 ## DESCRIPTION
 
 End (send TERM to) every process whose command line contains PATTERN
-(a plain string), except init and `pkill` itself.
+(a plain string), except init and `pkill` itself: Lepton's, and the
+Linux processes (programs, daemons) you may signal, your own, or any as
+root, never Lepton's virtual machine or kernel threads.
+
+PATTERN is looked for in whole command lines, including programs that
+merely mention it in their arguments: make it specific.
 
 ## EXIT STATUS
 

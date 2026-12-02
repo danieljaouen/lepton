@@ -29,25 +29,26 @@ defmodule Lepton.Commands.System do
     :exit, _ -> "?"
   end
 
-  # With -e, also show the Linux processes underneath (beam, kernel threads).
+  # With -e, also show the Linux processes underneath (the VM, programs
+  # such as Firefox and daemons, kernel threads), their PIDs as kPID:
+  # what `kill kPID` takes.
   defp kernel_procs(ctx) do
-    case File.ls("/proc") do
-      {:ok, entries} ->
-        pids = entries |> Enum.filter(&Regex.match?(~r/^\d+$/, &1)) |> Enum.sort_by(&String.to_integer/1)
-
-        for e <- pids do
-          name = case File.read("/proc/#{e}/comm") do
-            {:ok, n} -> String.trim(n)
-            _ -> "?"
-          end
-
-          IO.puts(ctx, "#{pad("k" <> e, 5)}     -  ?            S         - [#{name}]")
-        end
-
-      _ ->
-        :ok
+    for p <- Sys.os_processes() do
+      IO.puts(ctx, Enum.join([pad("k#{p.pid}", 5), pad("k#{p.ppid}", 5), String.pad_trailing("?", 12), String.pad_trailing(p.state, 4), pad("-", 6), p.cmd], " "))
     end
   end
+
+  # The user ID a command runs as, for signalling Linux processes.
+  defp caller_uid(ctx) do
+    cond do
+      Lepton.Users.root?(ctx) -> 0
+      u = Lepton.Users.get(ctx.user) -> u.uid
+      true -> -1
+    end
+  end
+
+  # A Linux process (`kPID`), with the user's rights: :ok or {:error, reason}.
+  defp signal_os(ctx, pid, sig), do: Sys.os_signal(pid, sig, caller_uid(ctx))
 
   defp pad(v, n), do: String.pad_leading(to_string(v), n)
 
@@ -63,12 +64,38 @@ defmodule Lepton.Commands.System do
       end
 
     Enum.reduce(pids, 0, fn p, status ->
-      with {pid, ""} <- Integer.parse(String.trim_leading(p, "%")),
-           :ok <- Proc.signal(pid, sig) do
-        status
-      else
-        {:error, :eperm} -> IO.err(ctx, "kill: (#{p}) - Operation not permitted"); 1
-        _ -> IO.err(ctx, "kill: (#{p}) - No such process"); 1
+      result =
+        case p do
+          # A Linux process, as `ps -e` lists it.
+          "k" <> n ->
+            case Integer.parse(n) do
+              {pid, ""} -> signal_os(ctx, pid, sig)
+              _ -> {:error, :esrch}
+            end
+
+          _ ->
+            with {pid, ""} <- Integer.parse(String.trim_leading(p, "%")),
+                 :ok <- Proc.signal(pid, sig) do
+              :ok
+            else
+              {:error, :esrch} = e -> e
+              {:error, _} = e -> e
+              _ -> {:error, :esrch}
+            end
+        end
+
+      case result do
+        :ok ->
+          status
+
+        {:error, :eperm} ->
+          IO.err(ctx, "kill: (#{p}) - Operation not permitted")
+          1
+
+        _ ->
+          hint = if os_pid?(p), do: " (Linux process #{p} is k#{p}: see ps -e)", else: ""
+          IO.err(ctx, "kill: (#{p}) - No such process#{hint}")
+          1
       end
     end)
   end
@@ -78,17 +105,35 @@ defmodule Lepton.Commands.System do
   defp signal(s) when s in ["18", "CONT", "SIGCONT"], do: :cont
   defp signal(_), do: :term
 
-  defcmd "pgrep", "look up processes by name", usage: "pgrep PATTERN" do
-    pattern = List.first(args) || ""
-    matches = for p <- Proc.list(), String.contains?(p.cmd, pattern), do: p
-    Enum.each(matches, &IO.puts(ctx, to_string(&1.pid)))
-    if matches == [], do: 1, else: 0
+  # A plain number that's a Linux process but not a Lepton one.
+  defp os_pid?(p) do
+    case Integer.parse(p) do
+      {n, ""} -> Proc.lookup(n) == nil and Sys.os_process(n) != nil
+      _ -> false
+    end
   end
 
-  defcmd "pkill", "signal processes by name", usage: "pkill PATTERN" do
+  # Linux processes whose command line has `pattern` (not kernel threads,
+  # nor Lepton's own VM and helpers, which run every Lepton command and
+  # would only match by accident).
+  defp os_matches(pattern) do
+    me = String.to_integer(System.pid())
+    for p <- Sys.os_processes(), p.pid not in [1, me], not String.starts_with?(p.cmd, "["), String.contains?(p.cmd, pattern), do: p
+  end
+
+  defcmd "pgrep", "look up processes by name (Lepton's, and Linux ones as kPID)", usage: "pgrep PATTERN" do
+    pattern = List.first(args) || ""
+    matches = for p <- Proc.list(), p.beam != self(), String.contains?(p.cmd, pattern), do: to_string(p.pid)
+    os = for p <- os_matches(pattern), do: "k#{p.pid}"
+    Enum.each(matches ++ os, &IO.puts(ctx, &1))
+    if matches ++ os == [], do: 1, else: 0
+  end
+
+  defcmd "pkill", "signal processes by name (Lepton's, and Linux ones you may signal)", usage: "pkill PATTERN" do
     pattern = List.first(args) || ""
     killed = for p <- Proc.list(), p.pid != 1, String.contains?(p.cmd, pattern), p.beam != self(), do: Proc.signal(p.pid, :term)
-    if killed == [], do: 1, else: 0
+    os = for p <- os_matches(pattern), signal_os(ctx, p.pid, :term) == :ok, do: p
+    if killed == [] and os == [], do: 1, else: 0
   end
 
   defcmd "top", "display Lepton processes (q to quit)", usage: "top" do

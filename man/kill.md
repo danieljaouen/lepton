@@ -4,6 +4,10 @@ Send a signal to each process PID, as shown by `ps`. The default
 signal, TERM, ends the process. To act on a job of this shell, use
 `fg`, `bg` or `jobs` and `ps` to find its PID.
 
+A Linux process (a program such as Firefox, a daemon) is `kPID`, as
+`ps -e` lists it. You may signal your own; root may signal any, except
+Lepton itself (its virtual machine and helpers) and kernel threads.
+
 ## OPTIONS
 
 - `-TERM`, `-15`: end the process (the default). Any signal not listed
@@ -13,7 +17,7 @@ signal, TERM, ends the process. To act on a job of this shell, use
 - `-CONT`: resume a paused process.
 - `-l`: list the signal names.
 
-PID 1 (init) cannot be signalled.
+PID 1 (init) cannot be signalled, nor can k1.
 
 ## EXIT STATUS
 
@@ -24,6 +28,7 @@ PID 1 (init) cannot be signalled.
     kill 142
     kill -STOP 142; kill -CONT 142
     kill -9 142
+    sudo kill k289              # a daemon, as ps -e lists it
 
 ## SEE ALSO
 

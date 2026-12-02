@@ -56,6 +56,26 @@ defmodule Lepton.SoundTest do
     File.write!(Path.join(proc, "card1/id"), "AppleJ293\n")
     assert Speakers.card(proc) == 1
 
+    # The speakers play from the card's second (Secondary) device, one
+    # channel for each amplifier: on its first (Primary), the amplifiers
+    # sent no sense data and the kernel locked the speakers again.
+    mac = [%{name: "Speaker Playback Mux"}, %{name: "Headphone Playback Mux"}, %{name: "Left Front Speaker Playback Volume"}]
+    assert Speakers.routing(mac, {:ok, "j293"}) == {1, 4, [{"Headphone Playback Mux", 0}, {"Speaker Playback Mux", 1}]}
+    assert {1, 6, _} = Speakers.routing(mac, {:ok, "j314"})
+    assert {1, 2, _} = Speakers.routing(mac, {:ok, "j274"})
+    assert Speakers.routing([%{name: "Master Playback Volume"}], {:ok, "j293"}) == nil
+
+    # Stereo onto them: left on the even channels, right on the odd (as
+    # heard on a j293: 0 and 2 left, 1 and 3 right), mixed by dmix.
+    assert Sound.mix(0, 1, 4) ==
+             ~s(pcm.lepton_mix { type route; slave { pcm "lepton_dmix"; channels 4 }; ttable { 0.0 1 1.1 1 0.2 1 1.3 1 } }\n) <>
+               ~s(pcm.lepton_dmix { type dmix; ipc_key 5381000; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:0,1"; format S16_LE; rate 48000; channels 4; period_size 1024; buffer_size 8192 } })
+    # (other cards: their first device, in stereo, as before)
+    assert Sound.mix(1) =~ ~r/^pcm.lepton_mix \{ type dmix; ipc_key 5381001; .*slave \{ pcm "hw:1"; .*channels 2;/
+    card = %{type: :alsa, index: 0, software: true, device: 1, channels: 4, playback: [0, 1]}
+    assert Sound.alsa_config(%{card: card}) =~ ~s(slave.pcm "lepton_mix"; control { name "Lepton Playback Volume"; card 0 })
+    assert Sound.alsa_config(%{card: card}) =~ ~s(pcm "hw:0,1")
+
     # No Mac: nothing to say.
     assert Speakers.status() == :none
 

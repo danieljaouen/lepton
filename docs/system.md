@@ -19,6 +19,19 @@ terminal and a state. PID 1 is Lepton itself.
 - in the shell, `C-c` interrupts the foreground job, `C-z` suspends it,
   and `jobs`, `fg`, `bg` and `wait` manage background jobs.
 
+Underneath run Linux processes too: the programs Lepton starts (Firefox,
+daemons such as `wpa_supplicant` or `speakersafetyd`) and the kernel's
+threads. `ps -e` lists them after Lepton's, with their PIDs written
+`kPID`, and `pgrep` and `pkill` find them by command line as well.
+`kill kPID` signals one: your own as yourself, any of them as root (with
+`sudo`), except Lepton itself and kernel threads.
+
+```sh
+ps -e | grep speakersafetyd       # k289  k98 ?  S  - /usr/libexec/lepton/speakersafetyd ...
+sudo kill k289                    # ends it (Lepton starts it again)
+pgrep firefox                     # Lepton's processes, then Linux ones: k1058
+```
+
 For long-running apps that should survive logouts and restart when they
 fail, use [services](services.html).
 

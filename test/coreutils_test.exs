@@ -338,6 +338,55 @@ defmodule Lepton.CoreutilsTest do
     assert_receive {:DOWN, ^ref, :process, _, :killed}, 1000
   end
 
+  test "Linux processes: read from /proc; who may signal which" do
+    proc = tmp_dir("proc")
+    entry = fn pid, stat, cmdline, uid ->
+      dir = Path.join(proc, to_string(pid))
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "stat"), stat)
+      File.write!(Path.join(dir, "cmdline"), cmdline)
+      File.write!(Path.join(dir, "status"), "Name:\tx\nUid:\t#{uid}\t#{uid}\t#{uid}\t#{uid}\n")
+    end
+
+    entry.(287, "287 (speakersafetyd) S 1 287 287 0 -1 4194560\n", "/usr/libexec/lepton/speakersafetyd\0-c\0/usr/share/speakersafetyd/\0", 0)
+    # (a name with spaces and parentheses; a kernel thread has no command line)
+    entry.(31, "31 (a (b) c) R 2 0 0 0\n", "", 0)
+    entry.(1058, "1058 (firefox) S 1 1058 1058 0\n", "/apps/firefox/firefox\0", 1000)
+    File.mkdir_p!(Path.join(proc, "self"))
+
+    assert [%{pid: 31, comm: "a (b) c", cmd: "[a (b) c]", state: "R", ppid: 2}, ssd, ff] = Lepton.Sys.os_processes(proc)
+    assert ssd == %{pid: 287, ppid: 1, state: "S", uid: 0, comm: "speakersafetyd", cmd: "/usr/libexec/lepton/speakersafetyd -c /usr/share/speakersafetyd/"}
+    assert ff.uid == 1000
+
+    allowed? = &Lepton.Sys.os_signal_allowed?(&1, &2, [1, 98])
+    # Root: any process but Lepton's own and kernel threads; a user: theirs.
+    assert allowed?.(ssd, 0)
+    refute allowed?.(ssd, 1000)
+    assert allowed?.(ff, 1000)
+    refute allowed?.(ff, 1001)
+    refute allowed?.(%{ssd | pid: 98}, 0)
+    refute allowed?.(Lepton.Sys.os_process(31, proc), 0)
+  end
+
+  test "ps -e lists Linux processes as kPID; pgrep finds them; kill kPID ends them" do
+    if File.exists?("/bin/busybox") and File.dir?("/proc/self") do
+      # (a length no other sleep has, and short: one left behind ends soon)
+      n = "30.#{rem(System.unique_integer([:positive]), 1_000_000)}"
+      port = Port.open({:spawn_executable, "/bin/busybox"}, [:binary, :exit_status, args: ["sleep", n]])
+      {:os_pid, os_pid} = Port.info(port, :os_pid)
+      on_exit(fn -> Lepton.Sys.shim("kill", ["-KILL", to_string(os_pid)]) end)
+
+      assert {out, 0} = sh("ps -e")
+      assert out =~ ~r/k#{os_pid} +k\d+ .* sleep #{Regex.escape(n)}\n/
+      assert sh("pgrep 'sleep #{n}'") == {"k#{os_pid}\n", 0}
+      assert {"", 0} = sh("kill k#{os_pid}")
+      assert_receive {^port, {:exit_status, _}}, 2000
+      assert {"", 1} = sh("kill k#{os_pid}")
+      # (Lepton itself: never)
+      assert {"", 1} = sh("kill k1")
+    end
+  end
+
   test "help lists commands from every set" do
     {out, 0} = sh("help")
     for c <- ~w(ls grep git gh le tmux iex lepton-test www), do: assert(out =~ c, "missing #{c}")

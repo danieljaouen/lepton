@@ -74,9 +74,12 @@ defmodule Lepton.Sound do
     case status() do
       %{card: nil} -> {:error, "no sound card (add a sound device to the VM, or plug in USB audio or Bluetooth headphones)"}
       %{card: %{type: :bluetooth} = c} -> {:ok, %{type: :bluetooth, pcm: c.pcm, rate: c.rate, channels: c.channels, gain: 1.0}}
-      %{card: card} = st -> {:ok, %{type: :alsa, card: card.index, device: hd(card.playback), gain: gain(st, card)}}
+      %{card: card} = st -> {:ok, %{type: :alsa, card: card.index, device: device(card), channels: Map.get(card, :channels, 2), gain: gain(st, card)}}
     end
   end
+
+  # The card's device sound plays on (a Mac's speakers: its second).
+  defp device(card), do: Map.get(card, :device) || hd(card.playback)
 
   defp gain(%{muted: true}, _card), do: 0.0
   defp gain(%{volume: v}, _card), do: soft_gain(soft_value(v))
@@ -122,7 +125,7 @@ defmodule Lepton.Sound do
         :exit_status,
         :stderr_to_stdout,
         args: ~w(-q -t raw -f S16_LE -r #{@mix_rate} -c 2 -D lepton_mix),
-        env: [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{mix_config(out.card)}"}]
+        env: [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{mix_config(out.card, out.device, Map.get(out, :channels, 2))}"}]
       ])
 
     try do
@@ -191,9 +194,9 @@ defmodule Lepton.Sound do
   The ALSA configuration aplay plays through: card `n`'s mixer, the one
   Firefox's configuration (`alsa_config/0`) names, so they share it.
   """
-  def mix_config(n) do
+  def mix_config(n, device \\ 0, channels \\ 2) do
     path = "/run/lepton/sound-#{n}.conf"
-    text = mix(n) <> "\n"
+    text = mix(n, device, channels) <> "\n"
 
     if File.read(path) != {:ok, text} do
       File.mkdir_p("/run/lepton")
@@ -467,7 +470,19 @@ defmodule Lepton.Sound do
         (ALSA.add_control(card.index, @soft, @soft_max, @soft_min_db) && Enum.find(ALSA.controls(card.index), &(&1.name == @soft)))
 
     hardware = for {c, v} <- [{hw_master, hw_master && hw_master.max}, {hw_switch, 1}], c != nil, do: {c, v}
-    Map.merge(card, %{master: soft, hardware: hardware, software: soft != nil})
+
+    # A Mac's speakers: their own device, and the card's switches set for it.
+    {device, channels} =
+      case Lepton.Sound.Speakers.routing(controls) do
+        {device, channels, settings} ->
+          for {name, value} <- settings, c = Enum.find(controls, &(&1.name == name)), do: ALSA.write_control(card.index, c, value)
+          {device, channels}
+
+        nil ->
+          {hd(card.playback), 2}
+      end
+
+    Map.merge(card, %{master: soft, hardware: hardware, software: soft != nil, device: device, channels: channels})
   end
 
   # HD Audio codecs bind to a codec driver; load the generic one if none did.
@@ -579,18 +594,18 @@ defmodule Lepton.Sound do
         ctl.!default { type bluealsa }
         """
 
-      %{card: %{index: n, software: true}} ->
+      %{card: %{index: n, software: true} = card} ->
         """
         pcm.!default { type plug; slave.pcm "lepton_volume" }
         pcm.lepton_volume { type softvol; slave.pcm "lepton_mix"; control { name "#{@soft}"; card #{n} }; min_dB #{@soft_min_db}; max_dB 0.0; resolution #{@soft_max + 1} }
-        #{mix(n)}
+        #{mix(n, device(card), Map.get(card, :channels, 2))}
         ctl.!default { type hw; card #{n} }
         """
 
-      %{card: %{index: n}} ->
+      %{card: %{index: n} = card} ->
         """
         pcm.!default { type plug; slave.pcm "lepton_mix" }
-        #{mix(n)}
+        #{mix(n, device(card), Map.get(card, :channels, 2))}
         ctl.!default { type hw; card #{n} }
         """
 
@@ -624,7 +639,30 @@ defmodule Lepton.Sound do
   # dmix: the card plays several streams at once, mixed (a sound card
   # opened directly plays one; Firefox opens one for each tab that plays).
   # Shared by every user's programs, through System V shared memory.
-  defp mix(n) do
-    ~s(pcm.lepton_mix { type dmix; ipc_key #{5_381_000 + n}; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:#{n}"; format S16_LE; rate 48000; channels 2; period_size 1024; buffer_size 8192 } })
+  #
+  # `lepton_mix` takes stereo. A device with more channels (a Mac's
+  # speakers: one for each amplifier, left and right in turn, as heard on
+  # a 13-inch MacBook Pro: 0 and 2 left, 1 and 3 right) gets the left
+  # channel on its even channels and the right on its odd ones, through
+  # `route`, in front of dmix opened with all of them.
+  @doc false
+  def mix(n, device \\ 0, channels \\ 2)
+
+  def mix(n, device, 2), do: ~s(pcm.lepton_mix { type dmix; #{dmix_slave(n, device, 2)} })
+
+  def mix(n, device, channels) do
+    ttable = Enum.map_join(0..(channels - 1), " ", &route_entry(&1, channels))
+
+    ~s(pcm.lepton_mix { type route; slave { pcm "lepton_dmix"; channels #{channels} }; ttable { #{ttable} } }\n) <>
+      ~s(pcm.lepton_dmix { type dmix; #{dmix_slave(n, device, channels)} })
+  end
+
+  # One speaker: both channels, at half each.
+  defp route_entry(c, 1), do: "0.#{c} 0.5 1.#{c} 0.5"
+  defp route_entry(c, _channels), do: if(rem(c, 2) == 0, do: "0.#{c} 1", else: "1.#{c} 1")
+
+  defp dmix_slave(n, device, channels) do
+    hw = if device == 0, do: "hw:#{n}", else: "hw:#{n},#{device}"
+    ~s(ipc_key #{5_381_000 + n}; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "#{hw}"; format S16_LE; rate 48000; channels #{channels}; period_size 1024; buffer_size 8192 })
   end
 end

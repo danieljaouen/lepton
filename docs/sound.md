@@ -70,18 +70,21 @@ They load when the device appears. Bluetooth headphones and speakers
 play through bluez-alsa; see [Bluetooth](bluetooth.html).
 
 On a **Mac with Apple silicon**, its sound card (`MacBook Pro J293`, say)
-plays on the built-in speakers only once Asahi's speaker safety daemon,
-`speakersafetyd`, has unlocked them. Lepton runs it, and `sound` adds a
-line saying whether the speakers are on. They aren't yet: the kernel
-locks them again as soon as sound starts ([Macs with Apple
-silicon](apple-silicon.html)), and `sound` then says:
+plays on the built-in speakers once Asahi's speaker safety daemon,
+`speakersafetyd`, has unlocked them ([Macs with Apple
+silicon](apple-silicon.html)). Lepton runs it, and `sound` adds a line
+saying whether the speakers are on:
 
 ```text
 $ sound
 * 0  MacBook Pro J293             volume: Lepton Playback Volume
 (* plays sound: the card added last)
-The Mac's speakers are off: locked by the kernel (speakersafetyd didn't answer in time).
+The Mac's speakers are on (speakersafetyd keeps them from overheating).
 ```
+
+If the kernel locks them again (it does when speakersafetyd stops
+answering), that line says they're off and why; Lepton starts
+speakersafetyd again if it stops.
 
 ## In UTM
 

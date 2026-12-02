@@ -23,7 +23,7 @@ summary: What Lepton doesn't do yet.
   with macOS; on the Mac itself, with the Asahi kernel, it's Lepton's); no headset microphones, file transfer or phones (see
   [Bluetooth](bluetooth.html)).
 - [Macs with Apple silicon](apple-silicon.html), on the Mac itself: new and
-  little tried; the built-in speakers stay silent, no external displays through USB-C, no GPU acceleration, installs go
+  little tried; no external displays through USB-C, no GPU acceleration, installs go
   to an external drive, and a few native programs may not cope with the
   Asahi kernel's 16 KB pages.
 - Sound: no recording, and Lepton's own sounds (`beep`, `play`) don't

@@ -182,6 +182,95 @@ defmodule Lepton.Sys do
     end
   end
 
+  # -- Linux processes (`ps -e`, `kill kPID`) ------------------------------------------------------
+
+  @doc """
+  The Linux processes under Lepton (from `proc`, /proc): `%{pid, ppid,
+  state, uid, comm, cmd}`, by pid. `cmd` is the command line, or
+  `[comm]` for a kernel thread (which has none).
+  """
+  def os_processes(proc \\ "/proc") do
+    case File.ls(proc) do
+      {:ok, entries} ->
+        entries
+        |> Enum.flat_map(fn e -> if Regex.match?(~r/^\d+$/, e), do: [String.to_integer(e)], else: [] end)
+        |> Enum.sort()
+        |> Enum.flat_map(fn pid -> List.wrap(os_process(pid, proc)) end)
+
+      _ ->
+        []
+    end
+  end
+
+  @doc "One Linux process (see `os_processes/1`), or nil."
+  def os_process(pid, proc \\ "/proc") do
+    dir = Path.join(proc, to_string(pid))
+
+    with {:ok, stat} <- File.read(Path.join(dir, "stat")),
+         # (comm may hold spaces and parentheses: it ends at the last ") ")
+         [_, comm, rest] <- Regex.run(~r/^\d+ \((.*)\) (.*)$/s, stat),
+         [state, ppid | _] <- String.split(rest, " ") do
+      cmd =
+        case File.read(Path.join(dir, "cmdline")) do
+          {:ok, ""} -> "[#{comm}]"
+          {:ok, line} -> line |> String.trim_trailing(<<0>>) |> String.replace(<<0>>, " ")
+          _ -> "[#{comm}]"
+        end
+
+      %{pid: pid, ppid: String.to_integer(ppid), state: state, uid: os_uid(dir), comm: comm, cmd: cmd}
+    else
+      _ -> nil
+    end
+  end
+
+  # The real user ID (`Uid:`'s first field).
+  defp os_uid(dir) do
+    with {:ok, status} <- File.read(Path.join(dir, "status")),
+         [_, uid] <- Regex.run(~r/^Uid:\s+(\d+)/m, status) do
+      String.to_integer(uid)
+    else
+      _ -> nil
+    end
+  end
+
+  @os_signals %{term: "TERM", kill: "KILL", stop: "STOP", cont: "CONT", hup: "HUP"}
+
+  @doc """
+  Send `sig` (`:term`, `:kill`, `:stop`, `:cont`, `:hup`) to Linux
+  process `pid` on behalf of user ID `uid`: `:ok` or `{:error, :esrch |
+  :eperm}`. Lepton's VM runs as root, so this checks what the kernel
+  would for the user: root may signal any process, others only their
+  own. Lepton's own processes are never signalled: PID 1, the Erlang VM
+  and its port helper (every program Lepton runs would go with them),
+  and kernel threads.
+  """
+  def os_signal(pid, sig, uid) do
+    case os_process(pid) do
+      nil -> {:error, :esrch}
+      p -> if os_signal_allowed?(p, uid, own_pids()), do: send_os_signal(pid, sig), else: {:error, :eperm}
+    end
+  end
+
+  @doc false
+  # Whether user `uid` may signal Linux process `p` (`own`: Lepton's own OS pids).
+  def os_signal_allowed?(p, uid, own) do
+    p.pid not in own and p.state != "Z" and not String.starts_with?(p.cmd, "[") and (uid == 0 or p.uid == uid)
+  end
+
+  # PID 1, this VM, and its children that run the ports (erl_child_setup).
+  defp own_pids do
+    beam = String.to_integer(System.pid())
+    helpers = for p <- os_processes(), p.ppid == beam, p.comm in ["erl_child_setup", "inet_gethost"], do: p.pid
+    [1, beam | helpers]
+  end
+
+  defp send_os_signal(pid, sig) do
+    case shim("kill", ["-" <> Map.get(@os_signals, sig, "TERM"), to_string(pid)]) do
+      {_, 0} -> :ok
+      _ -> if os_alive?(pid), do: {:error, :eperm}, else: {:error, :esrch}
+    end
+  end
+
   @doc "Unmount `target`; `lazy: true` detaches it even while busy (a device that is gone)."
   def umount(target, opts \\ []) do
     case shim("umount", if(opts[:lazy], do: ["-l", target], else: [target])) do

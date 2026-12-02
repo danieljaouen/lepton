@@ -73,6 +73,34 @@ defmodule Lepton.Sound.Speakers do
     end)
   end
 
+  # Each laptop's speakers: how many amplifiers (channels) the card's
+  # second playback device feeds (Asahi's UCM, alsa-ucm-conf-asahi). The
+  # desktops' one speaker takes stereo.
+  @channels %{"j293" => 4, "j313" => 2, "j314" => 6, "j316" => 6, "j413" => 4, "j414" => 6, "j415" => 6, "j416" => 6, "j493" => 4}
+
+  @doc """
+  How a Mac's card plays on its speakers, as Asahi sets it up:
+  `{device, channels, [{control, value}]}`, or nil for another card.
+
+  The speakers play from the card's Secondary device (1), whose frames
+  are wide enough for each amplifier's channel and, coming back, what it
+  measures (the sense data speakersafetyd reads); its Primary device
+  (0), the default, has room for two channels only, so the amplifiers
+  sent no sense data, and the kernel locked the speakers again as soon
+  as sound started. The headphone jack keeps Primary.
+  """
+  def routing(controls, model \\ model()) do
+    if Enum.any?(controls, &(&1.name == "Speaker Playback Mux")) do
+      channels =
+        case model do
+          {:ok, m} -> Map.get(@channels, m, 2)
+          _ -> 2
+        end
+
+      {1, channels, [{"Headphone Playback Mux", 0}, {"Speaker Playback Mux", 1}]}
+    end
+  end
+
   @doc "The arguments speakersafetyd runs with (as Asahi's service runs it)."
   def args, do: ["-c", @profiles <> "/", "-m", "7"]
 
