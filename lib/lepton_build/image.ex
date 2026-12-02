@@ -536,23 +536,60 @@ defmodule LeptonBuild.Image do
     [kver] = File.ls!(Path.join(dir, "usr/lib/modules"))
     root = Path.join([dir, "usr/lib/modules", kver])
     image = dir |> Path.join("boot/linux.efi") |> File.read!() |> Kernel.unwrap()
-    deps = module_deps(root)
     dest = "/usr/lib/modules/#{kver}"
-    modules = Map.new(Map.keys(deps), &{&1, read_module(Path.join(root, &1))})
-
+    modules = Map.new(Map.keys(module_deps(root)), &{&1, read_module(Path.join(root, &1))})
     files = for {mod, data} <- modules, do: {:file, "#{dest}/#{strip_compression(mod)}", 0o644, {:data, data}}
-    dep_lines = for mod <- Map.keys(deps), do: "#{strip_compression(mod)}: #{Enum.map_join(deps[mod], " ", &strip_compression/1)}" |> String.trim_trailing()
 
     entries =
       files ++
         [
-          {:file, "#{dest}/modules.dep", 0o644, {:data, Enum.join(dep_lines, "\n") <> "\n"}},
+          # (postmarketOS ships modules.dep listing every module but none of
+          # their dependencies, for depmod to fill in when installed: loaded
+          # without them, each failed with "Unknown symbol")
+          {:file, "#{dest}/modules.dep", 0o644, {:data, module_dep_file(modules)}},
           # (postmarketOS ships modules.alias empty, for depmod to fill in when installed)
           {:file, "#{dest}/modules.alias", 0o644, {:data, module_aliases(modules)}},
           {:file, "#{dest}/modules.builtin", 0o644, {:path, Path.join(root, "modules.builtin")}}
         ]
 
     {image, kver, entries}
+  end
+
+  @doc false
+  # modules.dep, as depmod makes it, from each module's modinfo `depends=`
+  # (the modules it needs, by name): each module's line lists everything
+  # it needs, directly or not, so that the last one must load first.
+  def module_dep_file(modules) do
+    by_name = Map.new(Map.keys(modules), &{module_name(&1), &1})
+
+    direct =
+      Map.new(modules, fn {mod, data} ->
+        names =
+          case Regex.run(~r/(?:^|\0)depends=([^\0]*)/, data) do
+            [_, list] -> String.split(list, ",", trim: true)
+            nil -> []
+          end
+
+        {mod, for(n <- names, path = by_name[String.replace(n, "-", "_")], do: path)}
+      end)
+
+    Enum.map_join(Enum.sort(Map.keys(modules)), fn mod ->
+      {order, _} = load_order(mod, direct, {[], MapSet.new()})
+      # (modules.dep lists them so that the last one loads first)
+      needs = order |> List.delete(mod) |> Enum.reverse()
+      String.trim_trailing("#{strip_compression(mod)}: #{Enum.map_join(needs, " ", &strip_compression/1)}") <> "\n"
+    end)
+  end
+
+  # What loads `mod`: its dependencies, each after what it needs, then
+  # `mod` (each once; a cycle, which the kernel wouldn't build, stops).
+  defp load_order(mod, direct, {order, seen}) do
+    if MapSet.member?(seen, mod) do
+      {order, seen}
+    else
+      {order, seen} = Enum.reduce(Map.get(direct, mod, []), {order, MapSet.put(seen, mod)}, &load_order(&1, direct, &2))
+      {order ++ [mod], seen}
+    end
   end
 
   @doc false

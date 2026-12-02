@@ -111,6 +111,10 @@ defmodule Lepton.AsahiTest do
       for m <- Asahi.display_modules() ++ Asahi.held_back() do
         assert MapSet.member?(names, Lepton.Kmod.normalize(m)) or Lepton.Kmod.builtin?(m), "#{m} isn't in the Asahi kernel"
       end
+
+      # modules.dep has each module's dependencies (postmarketOS ships it without)
+      {_, needs} = Enum.find(Lepton.Kmod.deps(), fn {path, _} -> Lepton.Kmod.normalize(path) == "appledrm" end)
+      assert Enum.any?(needs, &(&1 =~ "drm_dma_helper"))
     end
   end
 end

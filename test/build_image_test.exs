@@ -55,4 +55,26 @@ defmodule LeptonBuild.ImageTest do
     table = Lepton.Kmod.parse_aliases(Image.module_aliases(mods))
     assert Lepton.Kmod.modules_for("of:NnvmeT(null)Capple,t8103-nvme-ans2Capple,nvme-ans2", table) == ["nvme_apple"]
   end
+
+  test "modules.dep for a kernel whose package lists no dependencies: from each module's modinfo depends=, deepest last" do
+    mods = %{
+      "kernel/drivers/phy/apple/phy-apple-atc.ko.zst" => "license=GPL\0depends=typec,apple-tunable\0name=phy_apple_atc\0",
+      "kernel/drivers/usb/typec/typec.ko.zst" => "depends=usb-common\0",
+      "kernel/drivers/usb/common/usb-common.ko.zst" => "depends=\0",
+      "kernel/drivers/soc/apple/apple-tunable.ko.zst" => "depends=\0",
+      # (a built-in dependency has no file: left out)
+      "kernel/drivers/gpu/drm/apple/appledrm.ko.zst" => "depends=drm_kms_helper,typec\0"
+    }
+
+    dep = Image.module_dep_file(mods)
+    assert dep =~ "kernel/drivers/usb/common/usb-common.ko:\n"
+    assert dep =~ "kernel/drivers/usb/typec/typec.ko: kernel/drivers/usb/common/usb-common.ko\n"
+    assert dep =~ "kernel/drivers/gpu/drm/apple/appledrm.ko: kernel/drivers/usb/typec/typec.ko kernel/drivers/usb/common/usb-common.ko\n"
+    [line] = Regex.run(~r/^kernel\/drivers\/phy\/apple\/phy-apple-atc.ko: .*$/m, dep)
+    needs = line |> String.split(": ") |> List.last() |> String.split()
+    assert Enum.sort(needs) == Enum.sort(~w(kernel/drivers/usb/typec/typec.ko kernel/drivers/usb/common/usb-common.ko kernel/drivers/soc/apple/apple-tunable.ko))
+    # Kmod loads them last first: usb-common before typec.
+    order = Enum.reverse(needs)
+    assert Enum.find_index(order, &(&1 =~ "usb-common")) < Enum.find_index(order, &(&1 =~ "typec"))
+  end
 end
