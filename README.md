@@ -15,7 +15,7 @@ starship prompt are read from the files themselves, not re-typed.
  ├──────────────────────────────────────────────────────────────────────┤
  │  Erlang/OTP 29 runtime (ERTS, kernel, stdlib, ssl, crypto, inets)    │
  ├──────────────────────────────────────────────────────────────────────┤
- │  Linux 6.18 kernel (Alpine virt) · glibc · GRUB (UEFI)               │
+ │  Linux kernel (Alpine linux-lts; Asahi on Macs) · glibc · GRUB (UEFI) │
  └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -28,6 +28,7 @@ pre-built, unmodified substrate that is downloaded at build time
 | Layer | Source | Why it is not Elixir |
 |---|---|---|
 | Linux kernel + modules + Wi-Fi firmware | Alpine `linux-lts` (v3.24), only the modules Lepton uses | the BEAM needs a kernel |
+| The Asahi kernel + modules (Macs with Apple silicon, bare metal) | postmarketOS `linux-postmarketos-asahi` (v26.06, on Alpine 3.24), a second kernel and RAM disk in the ISO | Apple silicon's drivers, 16K pages |
 | `wpa_supplicant` (+ `hostapd` for the self-tests) | Alpine (musl, in `/usr/lib/musl`) | WPA authentication for Wi-Fi |
 | Firefox and its libraries (GTK, fonts) | Alpine, downloaded when first used (`Lepton.Apps`, `Lepton.Alpine`) | a complete web browser |
 | ERTS / OTP 29.1.3 | Hex.pm prebuilt for arm64 | "Erlang, and so on down the line" |
@@ -239,13 +240,13 @@ virtual machine of its own. With nested virtualization (`mix lepton.qemu
 --nested` on an M3 or later Mac) the guest has KVM and the suite takes
 about as long as on the Mac; see docs/virtual-machines.md.
 
-Current results: 666 tests, 0 failures inside the VM (run from the live
-ISO; the 21 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 648 passing plus 38 excluded (native/network) on the host.
+Current results: 673 tests, 0 failures inside the VM (run from the live
+ISO; the 23 `:docs` tests, for the docs, site tags and build tasks, are
+host-only), and 657 passing plus 38 excluded (native/network) on the host.
 
 ## Version updates
 
-`versions.toml` records the kernel (Alpine's `linux-lts`), OTP and Elixir
+`versions.toml` records the kernels (Alpine's `linux-lts`, and postmarketOS's Asahi kernel), OTP and Elixir
 Lepton is built from. `mix lepton.versions --check` says whether one is
 newer; updates are done on request (upgrade, rebuild, fix, test, commit,
 push and publish: the steps are in CLAUDE.md). `tools/daily-update` runs
@@ -280,7 +281,8 @@ Lepton OS was designed and written by **Claude** (Anthropic's Claude Opus
 it behaves. `credits` shows this inside the OS.
 
 It stands on the shoulders of Linux, Erlang/OTP and ERTS, Elixir, Alpine
-Linux (kernel packaging, busybox, CA bundle), Debian (the GRUB EFI build),
+Linux (kernel packaging, busybox, CA bundle), Asahi Linux and postmarketOS
+(the Apple silicon kernel), Debian (the GRUB EFI build),
 Ubuntu (glibc and runtime libraries), and Hex.pm (prebuilt OTP and the
 package registry `lpm` uses).
 

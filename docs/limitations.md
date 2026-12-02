@@ -19,9 +19,13 @@ summary: What Lepton doesn't do yet.
 - The live ISO keeps everything in RAM. An installed system persists
   `/home`, `/root`, `/var/lib/lepton`, `/var/log` and your changes to
   `/etc`; changes elsewhere reset at boot.
-- Bluetooth needs a USB adapter (a Mac's built-in Bluetooth stays with
-  macOS); no headset microphones, file transfer or phones (see
+- Bluetooth in a VM needs a USB adapter (a Mac's built-in Bluetooth stays
+  with macOS; on the Mac itself, with the Asahi kernel, it's Lepton's); no headset microphones, file transfer or phones (see
   [Bluetooth](bluetooth.html)).
+- [Macs with Apple silicon](apple-silicon.html), on the Mac itself: new and
+  little tried; the speakers stay off, no GPU acceleration, installs go
+  to an external drive, and a few native programs may not cope with the
+  Asahi kernel's 16 KB pages.
 - Sound: no recording, and Lepton's own sounds (`beep`, `play`) don't
   mix with Firefox's (see [Sound](sound.html)).
 - Touchpads: tap-to-click and two-finger scrolling work; no tap-and-drag,

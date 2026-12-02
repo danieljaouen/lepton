@@ -150,6 +150,15 @@ defmodule LeptonBuild.Image do
     kernel_path = Path.join(out_dir, "vmlinuz")
     File.write!(kernel_path, kernel_image)
 
+    # Macs with Apple silicon: the Asahi kernel, and its modules as a second
+    # RAM disk that GRUB loads after the first (the kernel unpacks both).
+    {asahi_image, asahi_kver, asahi_entries} = asahi(src)
+    asahi_path = Path.join(out_dir, "vmlinuz-asahi")
+    File.write!(asahi_path, asahi_image)
+    asahi_initrd = Path.join(out_dir, "initrd-asahi.img")
+    info("writing #{asahi_initrd} (Asahi kernel #{asahi_kver}: #{Enum.count(asahi_entries, &match?({:file, _, _, _}, &1))} modules and lists)")
+    Cpio.write_zstd!(normalize(asahi_entries), asahi_initrd)
+
     grub_cfg = grub_cfg(erts, otp_release)
     File.write!(Path.join(out_dir, "grub.cfg"), grub_cfg)
 
@@ -170,6 +179,8 @@ defmodule LeptonBuild.Image do
         [
           {"/boot/vmlinuz", {:path, kernel_path}},
           {"/boot/initrd.img", {:path, initrd}},
+          {"/boot/asahi", {:path, asahi_path}},
+          {"/boot/asahi.img", {:path, asahi_initrd}},
           {"/boot/grub/grub.cfg", {:data, grub_cfg}},
           {"/EFI/BOOT/BOOTAA64.EFI", {:path, grub_efi}},
           {"/.disk/info", {:data, "Lepton OS #{version()} aarch64\n"}},
@@ -179,7 +190,7 @@ defmodule LeptonBuild.Image do
         volume_id: "LEPTON"
       )
 
-    info("done: #{iso} (#{div(size, 1024 * 1024)} MiB, kernel #{kver}, #{Sources.otp_version()})")
+    info("done: #{iso} (#{div(size, 1024 * 1024)} MiB, kernel #{kver}, Asahi kernel #{asahi_kver}, #{Sources.otp_version()})")
     iso
   end
 
@@ -204,7 +215,9 @@ defmodule LeptonBuild.Image do
 
   # GRUB says what it loads and what comes next: under an emulated CPU
   # (UTM on an iPad) each step takes a while.
-  defp boot_steps(cmdline) do
+  defp boot_steps(cmdline, kernel \\ :lts)
+
+  defp boot_steps(cmdline, :lts) do
     """
       echo "Loading Linux..."
       linux /boot/vmlinuz #{cmdline}
@@ -215,13 +228,30 @@ defmodule LeptonBuild.Image do
     |> String.trim_trailing()
   end
 
+  defp boot_steps(cmdline, :asahi) do
+    """
+      echo "Loading Linux (Asahi, for Macs with Apple silicon)..."
+      linux /boot/asahi #{cmdline}
+      echo "Loading the RAM disk..."
+      initrd /boot/initrd.img /boot/asahi.img
+      echo "Starting Lepton..."
+    """
+    |> String.trim_trailing()
+  end
+
   @doc false
+  # A Mac with Apple silicon set up by Asahi's installer (m1n1 and U-Boot)
+  # has the Mac's own firmware in its EFI partition (vendorfw/): there the
+  # Asahi entries come first. Anywhere else (a VM) linux-lts does.
   def grub_cfg(erts, otp_release) do
     """
     set timeout=3
     set default=0
     insmod all_video
     insmod gzio
+    if search --no-floppy --file --set=lepton_mac_esp /vendorfw/firmware.cpio; then
+      set default=4
+    fi
 
     menuentry "Lepton OS #{version()}" {
 #{boot_steps(kernel_cmdline(erts, otp_release))}
@@ -237,6 +267,18 @@ defmodule LeptonBuild.Image do
 
     menuentry "Lepton OS #{version()} (run self-tests on boot)" {
 #{boot_steps(kernel_cmdline(erts, otp_release, "lepton.selftest=1"))}
+    }
+
+    menuentry "Lepton OS #{version()} on a Mac with Apple silicon" {
+#{boot_steps(kernel_cmdline(erts, otp_release), :asahi)}
+    }
+
+    menuentry "Lepton OS #{version()} on a Mac with Apple silicon (verbose boot)" {
+#{boot_steps(kernel_cmdline(erts, otp_release, "lepton.verbose=1") |> String.replace(" quiet loglevel=3", ""), :asahi)}
+    }
+
+    menuentry "Lepton OS #{version()} on a Mac with Apple silicon (live: leave installed disks alone)" {
+#{boot_steps(kernel_cmdline(erts, otp_release, "lepton.live=1"), :asahi)}
     }
     """
   end
@@ -479,6 +521,50 @@ defmodule LeptonBuild.Image do
 
   defp modules_root(src, kver), do: Path.join([src["linux-lts"].dir, "lib/modules", kver])
 
+  # -- the Asahi kernel (Macs with Apple silicon) --------------------------------
+
+  # The image, its release, and its RAM disk's entries: every module the
+  # kernel has (an Apple silicon Mac's drivers come up in steps, each
+  # bringing devices the next one drives; with them all, whatever a Mac
+  # wants is there), uncompressed (busybox's insmod reads plain .ko
+  # files), with their modules.dep, modules.alias and modules.builtin.
+  # Lepton loads them by hardware ID (Lepton.Kmod, device-tree `of:`
+  # aliases included); the Mac's own firmware (Wi-Fi, Bluetooth) comes
+  # from the Mac at boot (Lepton.Asahi).
+  defp asahi(src) do
+    dir = src[Sources.asahi_kernel()].dir
+    [kver] = File.ls!(Path.join(dir, "usr/lib/modules"))
+    root = Path.join([dir, "usr/lib/modules", kver])
+    image = dir |> Path.join("boot/linux.efi") |> File.read!() |> Kernel.unwrap()
+    deps = module_deps(root)
+    dest = "/usr/lib/modules/#{kver}"
+    modules = Map.new(Map.keys(deps), &{&1, read_module(Path.join(root, &1))})
+
+    files = for {mod, data} <- modules, do: {:file, "#{dest}/#{strip_compression(mod)}", 0o644, {:data, data}}
+    dep_lines = for mod <- Map.keys(deps), do: "#{strip_compression(mod)}: #{Enum.map_join(deps[mod], " ", &strip_compression/1)}" |> String.trim_trailing()
+
+    entries =
+      files ++
+        [
+          {:file, "#{dest}/modules.dep", 0o644, {:data, Enum.join(dep_lines, "\n") <> "\n"}},
+          # (postmarketOS ships modules.alias empty, for depmod to fill in when installed)
+          {:file, "#{dest}/modules.alias", 0o644, {:data, module_aliases(modules)}},
+          {:file, "#{dest}/modules.builtin", 0o644, {:path, Path.join(root, "modules.builtin")}}
+        ]
+
+    {image, kver, entries}
+  end
+
+  @doc false
+  # modules.alias, as depmod makes it: each module's modinfo `alias=` entries.
+  def module_aliases(modules) do
+    Enum.map_join(Enum.sort(modules), fn {mod, data} ->
+      for [_, a] <- Regex.scan(~r/(?:^|\0)alias=([^\0]+)/, data), into: "", do: "alias #{a} #{module_name(mod)}\n"
+    end)
+  end
+
+  defp strip_compression(path), do: String.replace(path, ~r/\.(gz|zst)$/, "")
+
   # modules.dep paths of `names` and everything they depend on.
   defp module_closure(root, names) do
     deps = module_deps(root)
@@ -566,7 +652,12 @@ defmodule LeptonBuild.Image do
 
   defp read_module(path) do
     data = File.read!(path)
-    if String.ends_with?(path, ".gz"), do: :zlib.gunzip(data), else: data
+
+    cond do
+      String.ends_with?(path, ".gz") -> :zlib.gunzip(data)
+      String.ends_with?(path, ".zst") -> data |> :zstd.decompress() |> IO.iodata_to_binary()
+      true -> data
+    end
   end
 
   defp musl_programs(src) do

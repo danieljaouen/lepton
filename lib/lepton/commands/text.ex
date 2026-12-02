@@ -39,11 +39,11 @@ defmodule Lepton.Commands.Text do
 
   # -- grep ------------------------------------------------------------------------------
 
-  defcmd "grep", "print lines that match patterns", usage: "grep [-ivnclrHhoqEFwa] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
+  defcmd "grep", "print lines that match patterns", usage: "grep [-ivnclrHhoqEFwa] [-A N] [-B N] [-C N] [-m N] PATTERN [FILE...]" do
     grep_cmd(args, ctx, "grep", &each_input/4)
   end
 
-  defcmd "zgrep", "grep in gzip files (and plain ones): print lines that match patterns", usage: "zgrep [-ivnclrHhoqEFwa] [-A N] [-B N] [-C N] PATTERN [FILE...]" do
+  defcmd "zgrep", "grep in gzip files (and plain ones): print lines that match patterns", usage: "zgrep [-ivnclrHhoqEFwa] [-A N] [-B N] [-C N] [-m N] PATTERN [FILE...]" do
     grep_cmd(args, ctx, "zgrep", &each_input_gz/4)
   end
 
@@ -87,7 +87,9 @@ defmodule Lepton.Commands.Text do
   defp grep_cmd(args, ctx, me, each_input) do
     # (-NUM: -C NUM, as GNU grep has it)
     args = Enum.map(args, fn a -> if Regex.match?(~r/^-\d+$/, a), do: "-C" <> String.slice(a, 1..-1//1), else: a end)
-    {opts, operands} = getopt(args, "ivnclrRHhoqEFwsae:A:B:C:")
+    {opts, operands} = getopt(args, "ivnclrRHhoqEFwsae:A:B:C:m:")
+    # -m NUM: stop reading a file after NUM matching lines (-c counts at most NUM)
+    max = Lepton.Args.int(opts, "m", Lepton.Args.int(opts, "max-count", nil))
     context = Lepton.Args.int(opts, "C", Lepton.Args.int(opts, "context", 0))
     after_n = Lepton.Args.int(opts, "A", Lepton.Args.int(opts, "after-context", context))
     before_n = Lepton.Args.int(opts, "B", Lepton.Args.int(opts, "before-context", context))
@@ -139,9 +141,10 @@ defmodule Lepton.Commands.Text do
                   {:cont, {count, Enum.take([{n, text} | before], before_n), 0, file_last}}
 
                 not hit -> {:cont, {count, before, after_left, file_last}}
+                max != nil and count >= max -> {:halt, {count, [], 0, file_last}}
                 opts["q"] -> {:halt, {count + 1, [], 0, n}}
                 opts["l"] -> {:halt, {count + 1, [], 0, n}}
-                opts["c"] -> {:cont, {count + 1, [], 0, n}}
+                opts["c"] -> if(max != nil and count + 1 >= max, do: {:halt, {count + 1, [], 0, n}}, else: {:cont, {count + 1, [], 0, n}})
                 # (a match in a binary file: said, not printed, unless -a)
                 !opts["a"] and String.contains?(text, <<0>>) ->
                   IO.puts(ctx, "Binary file #{f} matches")
@@ -165,7 +168,10 @@ defmodule Lepton.Commands.Text do
                     IO.puts(ctx, prefix.(n, ":") <> highlight(ctx, pick(re, text), text, opts["v"]))
                   end
 
-                  {:cont, {count + 1, [], after_n, n}}
+                  # (the NUM-th match with nothing after it to print: done with this file)
+                  if max != nil and count + 1 >= max and after_n == 0,
+                    do: {:halt, {count + 1, [], 0, n}},
+                    else: {:cont, {count + 1, [], after_n, n}}
               end
             end)
 

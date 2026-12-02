@@ -468,27 +468,30 @@ defmodule Lepton.SSHTest do
     %{backend: {_, agent}} = :sys.get_state(tty)
     ctx = %Lepton.Ctx{cwd: home, env: %{"HOME" => home}, stdin: tty, stdout: tty, stderr: tty, tty: tty}
     session = Task.async(fn -> Lepton.SSH.CLI.ssh(["-p", "#{port}", "git@127.0.0.1"], ctx) end)
+    # What the terminal shows, less its own size probes (written between
+    # what comes back: on a slow machine in the middle of an echo)
+    out = fn -> String.replace(Capture.output(agent), "\e7\e[999;999H\e[6n\e8", "") end
 
-    assert eventually(fn -> Capture.output(agent) =~ "Are you sure you want to continue connecting (yes/no)?" end)
+    assert eventually(fn -> out.() =~ "Are you sure you want to continue connecting (yes/no)?" end)
     TTY.input(tty, "yes\r")
-    assert eventually(fn -> Capture.output(agent) =~ "remote ready xterm-256color 80x24" end)
+    assert eventually(fn -> out.() =~ "remote ready xterm-256color 80x24" end)
     assert File.read!(Path.join(home, ".ssh/known_hosts")) =~ "[127.0.0.1]:#{port} ssh-ed25519 "
 
     # Keys reach the server as bytes and its output comes back.
     TTY.input(tty, "echo hi\e[A")
-    assert eventually(fn -> Capture.output(agent) =~ "echo hi\e[A" end), "got: #{inspect(Capture.output(agent))}"
+    assert eventually(fn -> out.() =~ "echo hi\e[A" end), "got: #{inspect(out.())}"
 
     # A terminal resize is passed on.
     assert eventually(fn -> :sys.get_state(tty).probe_sent != nil end)
     TTY.input(tty, "\e[50;160R")
-    assert eventually(fn -> Capture.output(agent) =~ "size 160x50" end)
+    assert eventually(fn -> out.() =~ "size 160x50" end)
 
     # ~. at the start of a line disconnects; a ~ elsewhere is sent.
     TTY.input(tty, "a~b\r")
-    assert eventually(fn -> Capture.output(agent) =~ "a~b" end, 250)
+    assert eventually(fn -> out.() =~ "a~b" end, 250)
     TTY.input(tty, "~.")
     assert Task.await(session, 5000) == 255
-    assert Capture.output(agent) =~ "Connection to 127.0.0.1 closed."
+    assert out.() =~ "Connection to 127.0.0.1 closed."
     assert TTY.mode(tty) == :cooked
   end
 

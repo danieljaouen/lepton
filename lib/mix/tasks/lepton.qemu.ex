@@ -12,6 +12,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       mix lepton.qemu --ssh-port 2222  # forward the Mac's port 2222 to the VM's sshd (port 22)
       mix lepton.qemu --vdagent SOCKET # the SPICE agent's port (UTM's clipboard sharing) on a Unix socket
       mix lepton.qemu --nested     # nested virtualization: Lepton's KVM, for VMs inside Lepton (M3 or later)
+      mix lepton.qemu --kernel asahi --test  # the Asahi kernel (Macs with Apple silicon: 16K pages), emulated
 
   The machine matches UTM's defaults for ARM64 Linux guests: `virt`,
   UEFI (edk2), virtio-scsi CD-ROM, virtio-net, ramfb/virtio-gpu, xHCI USB
@@ -28,7 +29,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
   def run(args) do
     {opts, _} =
       OptionParser.parse!(args,
-        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean]
+        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string]
       )
 
     iso = opts[:iso] || @iso
@@ -172,6 +173,26 @@ defmodule Mix.Tasks.Lepton.Qemu do
   # UEFI firmware, as UTM boots. With --nested, the kernel instead (with
   # the ISO's own command line): edk2 hangs at EL2 under Hypervisor.framework.
   defp boot(opts) do
+    cond do
+      opts[:kernel] == "asahi" -> asahi_boot(opts)
+      true -> boot_firmware(opts)
+    end
+  end
+
+  # The Asahi kernel, as GRUB starts it on a Mac (its entry's command line,
+  # both RAM disks), on an emulated CPU: QEMU's `max` CPU does 16K pages,
+  # and the kernel has the virt machine's devices it needs (PL011, PCI,
+  # virtio-blk, -net), though not virtio-gpu, virtio-scsi or HDA sound.
+  defp asahi_boot(opts) do
+    dir = Path.dirname(opts[:iso] || @iso)
+    cfg = File.read!(Path.join(dir, "grub.cfg"))
+    [_, cmdline] = Regex.run(~r/linux \/boot\/asahi (.*)/, cfg)
+    initrd = Path.join(dir, "initrd-both.img")
+    File.write!(initrd, [File.read!(Path.join(dir, "initrd.img")), File.read!(Path.join(dir, "initrd-asahi.img"))])
+    ["-kernel", Path.join(dir, "vmlinuz-asahi"), "-initrd", initrd, "-append", cmdline]
+  end
+
+  defp boot_firmware(opts) do
     if opts[:nested] do
       dir = Path.dirname(opts[:iso] || @iso)
       cmdline = File.read!(Path.join(dir, "grub.cfg")) |> then(&Regex.run(~r/linux \/boot\/vmlinuz (.*)/, &1)) |> List.last()

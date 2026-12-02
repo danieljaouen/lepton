@@ -322,18 +322,34 @@ defmodule Lepton.Installer do
 
   defp pick_disk(ctx, rest) do
     media_dev = media_device()
-    disks = Disk.disks() |> Enum.reject(&(&1.path == media_dev or &1.bytes < 512 * 1024 * 1024))
+    # On a Mac with Apple silicon, never its internal disk (macOS's): erased,
+    # the Mac starts nothing until restored from another Mac.
+    mac = Lepton.Asahi.mac?()
+    disks = Disk.disks() |> Enum.reject(&(&1.path == media_dev or &1.bytes < 512 * 1024 * 1024 or (mac and Lepton.Asahi.internal_disk?(&1.name))))
 
     case {rest, disks} do
       {[path | _], _} ->
-        case {Enum.find(Disk.disks(), &(&1.path == path)), partition_of(path)} do
+        found = {Enum.find(Disk.disks(), &(&1.path == path)), partition_of(path)}
+
+        internal? =
+          mac and
+            case found do
+              {%{name: name}, _} -> Lepton.Asahi.internal_disk?(name)
+              {nil, {disk_name, _}} -> Lepton.Asahi.internal_disk?(disk_name)
+              _ -> false
+            end
+
+        case found do
+          _ when internal? -> {:error, "#{path} is on this Mac's internal disk, where macOS lives: on a Mac, Lepton installs to an external drive (a USB drive or SSD)"}
           {nil, {disk_name, index}} -> {:ok, Enum.find(Disk.disks(), &(&1.name == disk_name)), index}
           {nil, nil} -> {:error, "no such disk or partition: #{path}"}
           {d, _} -> {:ok, d}
         end
 
       {[], []} ->
-        {:error, "no suitable disk found. In UTM add a drive (Drives -> New -> VirtIO, 4 GB or more), then boot again."}
+        if mac,
+          do: {:error, "no external drive found: on a Mac, Lepton installs to a USB drive or SSD (never the internal disk, macOS's). Plug one in and run lepton-install again."},
+          else: {:error, "no suitable disk found. In UTM add a drive (Drives -> New -> VirtIO, 4 GB or more), then boot again."}
 
       {[], [only]} ->
         {:ok, only}
@@ -832,9 +848,19 @@ defmodule Lepton.Installer do
   every other byte of the disk alone. `{:ok, old_build, new_build}`.
   """
   def upgrade(ctx, disk, existing, media) do
-    files = os_files(media)
     %{os: os} = existing
     sectors = os.last - os.first + 1
+    files = os_files(media)
+
+    # An OS partition from before (200 MiB) may not hold the Asahi kernel
+    # as well: then it is left out (only the "on a Mac" entries need it).
+    files =
+      if FAT16.fits?(sectors, files) != :ok and FAT16.fits?(sectors, os_files(media, false)) == :ok do
+        step(ctx, "(the Asahi kernel, for Macs with Apple silicon, doesn't fit in #{disk.path}'s OS partition: left out)")
+        os_files(media, false)
+      else
+        files
+      end
 
     case FAT16.fits?(sectors, files) do
       {:error, need, free} ->
@@ -866,20 +892,22 @@ defmodule Lepton.Installer do
   # What the OS partition holds: GRUB, its configuration, the kernel and
   # initramfs, and BOOT/INFO (the release and its build: a hash of the
   # kernel and initramfs, the same for the same release).
-  defp os_files(media) do
+  # The Asahi kernel and its modules (Macs with Apple silicon: GRUB's "on
+  # a Mac" entries) go along when the ISO has them (1.71 and later).
+  defp os_files(media, asahi? \\ true) do
     grub_cfg = File.read!(Path.join(media, "boot/grub/grub.cfg"))
     kernel = Path.join(media, "boot/vmlinuz")
     initrd = Path.join(media, "boot/initrd.img")
-    info = String.trim(File.read!(Path.join(media, ".disk/info"))) <> "\nbuild #{build([kernel, initrd])}\n"
+    asahi = for {name, file} <- [{"BOOT/ASAHI", "boot/asahi"}, {"BOOT/ASAHI.IMG", "boot/asahi.img"}], asahi?, path = Path.join(media, file), File.exists?(path), do: {name, path}
+    info = String.trim(File.read!(Path.join(media, ".disk/info"))) <> "\nbuild #{build([kernel, initrd | Enum.map(asahi, &elem(&1, 1))])}\n"
 
     [
       {"EFI/BOOT/BOOTAA64.EFI", {:path, Path.join(media, "EFI/BOOT/BOOTAA64.EFI")}},
       {"EFI/BOOT/GRUB.CFG", {:data, grub_cfg}},
       {"BOOT/GRUB/GRUB.CFG", {:data, grub_cfg}},
       {"BOOT/VMLINUZ", {:path, kernel}},
-      {"BOOT/INITRD.IMG", {:path, initrd}},
-      {"BOOT/INFO", {:data, info}}
-    ]
+      {"BOOT/INITRD.IMG", {:path, initrd}}
+    ] ++ Enum.map(asahi, fn {name, path} -> {name, {:path, path}} end) ++ [{"BOOT/INFO", {:data, info}}]
   end
 
   @doc "A release's build id: the first 12 hex digits of SHA-256 over its files."

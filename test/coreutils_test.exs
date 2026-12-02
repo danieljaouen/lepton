@@ -116,6 +116,19 @@ defmodule Lepton.CoreutilsTest do
     assert {"hit\nhit\nhit\n", 0} = sh("grep -o -A1 hit g.txt", cwd: dir)
   end
 
+  test "grep -m: at most NUM matching lines from each file (and -c counts at most NUM)", %{dir: dir} do
+    File.write!(Path.join(dir, "m.txt"), "a1\nb\na2\na3\n")
+    File.cp!(Path.join(dir, "m.txt"), Path.join(dir, "m2.txt"))
+    assert {"a1\n", 0} = sh("grep -m1 a m.txt", cwd: dir)
+    assert {"1:a1\n3:a2\n", 0} = sh("grep -n -m 2 a m.txt", cwd: dir)
+    assert {"a1\na2\n", 0} = sh("grep --max-count=2 a m.txt", cwd: dir)
+    assert {"2\n", 0} = sh("grep -c -m2 a m.txt", cwd: dir)
+    assert {"m.txt:a1\nm2.txt:a1\n", 0} = sh("grep -m1 a m.txt m2.txt", cwd: dir)
+    # (context after the last one still printed)
+    assert {"a1\nb\n", 0} = sh("grep -m1 -A1 a m.txt", cwd: dir)
+    assert {"", 1} = sh("grep -m0 a m.txt", cwd: dir)
+  end
+
   test "grep with colour enabled", %{dir: dir} do
     # Colour is on by default (unlike the other tests); matches are only
     # highlighted on a terminal, so piped output stays plain.

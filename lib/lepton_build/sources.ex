@@ -67,6 +67,16 @@ defmodule LeptonBuild.Sources do
   @alpine_firmware ~w(mediatek rtw88 rtw89 rtlwifi realtek rtl_bt ath9k_htc brcm cypress other)
                    |> Enum.map(&{"main", "linux-firmware-" <> &1})
 
+  # Macs with Apple silicon (bare metal): the Asahi kernel, as postmarketOS
+  # builds it on the Alpine release Lepton uses (postmarketOS v26.06 is
+  # Alpine 3.24). 16K pages, Apple's drivers (NVMe, keyboard and trackpad,
+  # display, Wi-Fi, ...) and none of a VM's (virtio-gpu, virtio-scsi,
+  # ISO 9660): the ISO carries it beside linux-lts, which VMs keep.
+  @pmos_mirror "https://mirror.postmarketos.org/postmarketos"
+  @pmos_branch "v26.06"
+  @asahi_kernel "linux-postmarketos-asahi"
+  def asahi_kernel, do: @asahi_kernel
+
   def wifi_packages, do: Enum.map(@alpine_wifi_packages, &elem(&1, 1))
   def firmware_packages, do: Enum.map(@alpine_firmware, &elem(&1, 1))
 
@@ -93,6 +103,7 @@ defmodule LeptonBuild.Sources do
       Map.new(
         [fetch_otp()] ++
           Enum.map(@alpine_packages ++ @alpine_wifi_packages ++ @alpine_firmware, &fetch_alpine/1) ++
+          [fetch_pmos(@asahi_kernel)] ++
           fetch_debs(@ubuntu_mirror, @ubuntu_suites, @ubuntu_packages, "ubuntu") ++
           fetch_debs(@debian_mirror, [@debian_suite], @debian_packages, "debian")
       )
@@ -101,6 +112,9 @@ defmodule LeptonBuild.Sources do
 
     if lock["linux-lts"].version != versions()["kernel"],
       do: Mix.shell().info("  note   kernel #{lock["linux-lts"].version}, versions.toml says #{versions()["kernel"]}: mix lepton.versions --write records it")
+
+    if lock[@asahi_kernel].version != versions()["asahi_kernel"],
+      do: Mix.shell().info("  note   Asahi kernel #{lock[@asahi_kernel].version}, versions.toml says #{versions()["asahi_kernel"]}: mix lepton.versions --write records it")
     lock
   end
 
@@ -127,6 +141,11 @@ defmodule LeptonBuild.Sources do
   end
   def otp_url, do: @otp_url
   def alpine_branch, do: @alpine_branch
+
+  @doc "The newest Asahi kernel postmarketOS has for Lepton's Alpine release."
+  def asahi_latest, do: Map.get(alpine_index(pmos_base(), "pmos-#{@pmos_branch}"), @asahi_kernel)
+
+  defp pmos_base, do: "#{@pmos_mirror}/#{@pmos_branch}/aarch64"
 
   @doc "The newest version of an Alpine package on Lepton's branch."
   def alpine_latest(repo, name) do
@@ -170,12 +189,24 @@ defmodule LeptonBuild.Sources do
     {name, %{version: version, dir: dir}}
   end
 
+  # A postmarketOS package: an Alpine package from another repository.
+  defp fetch_pmos(name) do
+    index = alpine_index(pmos_base(), "pmos-#{@pmos_branch}")
+    version = Map.get(index, name) || raise "postmarketOS package #{name} not found"
+    apk = "#{name}-#{version}.apk"
+    file = download!("#{pmos_base()}/#{apk}", apk)
+    dir = extract_dir(name)
+    extract_once!(file, dir)
+    {name, %{version: version, dir: dir}}
+  end
+
   defp alpine_index(base, repo) do
     key = {__MODULE__, :alpine, repo}
 
     case Process.get(key) do
       nil ->
-        tgz = download!("#{base}/APKINDEX.tar.gz", "APKINDEX-#{@alpine_branch}-#{repo}.tar.gz", refresh: true)
+        name = if String.starts_with?(repo, "pmos-"), do: "APKINDEX-#{repo}.tar.gz", else: "APKINDEX-#{@alpine_branch}-#{repo}.tar.gz"
+        tgz = download!("#{base}/APKINDEX.tar.gz", name, refresh: true)
         # Signed indices are two concatenated gzip streams; let tar cope.
         tmp = Path.join(cache_dir(), "apkindex-#{repo}")
         File.rm_rf!(tmp)

@@ -4,6 +4,8 @@ defmodule Mix.Tasks.Lepton.Versions do
   Compares `versions.toml` with what is available now:
 
     * the kernel: Alpine's `linux-lts` on Lepton's branch;
+    * the Asahi kernel (Macs with Apple silicon): postmarketOS's
+      `linux-postmarketos-asahi` for that Alpine release;
     * OTP: Homebrew's `erlang`, when builds.hex.pm has the same release
       for the image (the two must match);
     * Elixir: Homebrew's `elixir`.
@@ -33,6 +35,7 @@ defmodule Mix.Tasks.Lepton.Versions do
 
     latest = %{
       "kernel" => Sources.alpine_latest("main", "linux-lts") || now["kernel"],
+      "asahi_kernel" => Sources.asahi_latest() || now["asahi_kernel"],
       "otp" =>
         case "OTP-" <> (brew["erlang"] || "") do
           v -> if v in hex_otp, do: v, else: now["otp"]
@@ -44,9 +47,9 @@ defmodule Mix.Tasks.Lepton.Versions do
       do: Mix.shell().info("(Homebrew has OTP #{brew["erlang"]}, not yet on builds.hex.pm: waiting for it)")
 
     newer =
-      for k <- ~w(kernel otp elixir) do
+      for k <- ~w(kernel asahi_kernel otp elixir) do
         mark = if latest[k] != now[k], do: "  <- newer", else: ""
-        Mix.shell().info(String.pad_trailing(k, 8) <> String.pad_trailing(now[k], 16) <> latest[k] <> mark)
+        Mix.shell().info(String.pad_trailing(k, 13) <> String.pad_trailing(now[k], 16) <> latest[k] <> mark)
         if latest[k] != now[k], do: k
       end
       |> Enum.reject(&is_nil/1)

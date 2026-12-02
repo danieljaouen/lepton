@@ -17,6 +17,10 @@ empty partition or free space, never into EFI, Apple or Microsoft
 system partitions or one with files in it. Name a PARTITION to choose
 the place yourself.
 
+On a Mac with Apple silicon (booted with the Asahi kernel) the internal
+disk, macOS's, is never offered and is refused when named: Lepton
+installs to an external drive there.
+
 ## OPTIONS
 
 - `-y`, `--yes`: do not ask: install, or upgrade an existing Lepton.

@@ -1,0 +1,122 @@
+---
+title: Macs with Apple silicon
+order: 14
+section: hardware
+summary: Run Lepton on a Mac with Apple silicon itself, not in a VM, with the Asahi kernel. Set the Mac up with Asahi's installer, then boot the ISO from a USB drive.
+---
+
+# Macs with Apple silicon
+
+Lepton can run on a Mac with Apple silicon itself (M1, M2 and their Pro,
+Max and Ultra versions), not only in UTM. The ISO carries two Linux
+kernels:
+
+- **Alpine's `linux-lts`**, for virtual machines (UTM, QEMU) and PCs.
+- **The Asahi kernel**, for Apple silicon Macs: the [Asahi
+  Linux](https://asahilinux.org) project's drivers for the Mac's disk,
+  keyboard and trackpad, display, USB-C ports, Wi-Fi, Bluetooth and sound,
+  as [postmarketOS](https://postmarketos.org) builds it for the Alpine
+  release Lepton uses.
+
+GRUB chooses for you. On a Mac set up as below, the entries "on a Mac
+with Apple silicon" come first, and anywhere else `linux-lts` does. You
+can also pick either one from the menu.
+
+This is new and hasn't been tried on many Macs yet. Keep a USB drive with
+the ISO at hand, and your Mac's data backed up, as you would before
+trying any other system on it.
+
+## Set up the Mac
+
+A Mac only starts systems its own firmware knows. Asahi's installer, run
+from macOS, adds one: a small boot partition with m1n1 and U-Boot, which
+start other systems the way a PC's firmware does (UEFI). macOS stays as
+it is.
+
+1. In macOS, open Terminal and run Asahi's installer:
+
+   ```sh
+   curl https://alx.sh | sh
+   ```
+
+2. When it asks what to install, choose **UEFI environment only (m1n1 +
+   U-Boot + ESP)**. It makes room next to macOS (a few hundred megabytes
+   is enough) and copies the Mac's own firmware for Wi-Fi and Bluetooth
+   to the new EFI partition (`vendorfw/firmware.cpio`), which Lepton reads
+   at boot.
+3. Follow its steps to the end. They include shutting down, starting
+   again while holding the power button, and confirming the new system
+   in the startup options. This is Apple's way of letting another system
+   start, and it's needed only once.
+
+## Boot Lepton from a USB drive
+
+1. Write the ISO to a USB drive or SSD: with `burn` in Lepton (in UTM,
+   with the drive passed to the VM; see [Writing an ISO to a USB
+   drive](storage.html#writing-an-iso-to-a-usb-drive)), or with
+   balenaEtcher or `dd` on the Mac.
+2. Plug it into the Mac, start the Mac holding the power button, and
+   choose the new system's icon. U-Boot finds nothing to start on its own
+   partition and starts the USB drive instead.
+3. GRUB starts Lepton with the Asahi kernel. The live system runs in RAM,
+   as it does in UTM.
+
+## Install to an external drive
+
+To keep your files, run `lepton-install` and install to an external
+drive (a USB drive or SSD, the one you booted from or another one), then
+start from it as above. The installed drive carries both kernels, so it
+starts on a Mac and in a VM alike, and upgrades (`lepton-install
+--upgrade`) replace both. Other partitions on the drive, macOS's
+included, are left as they are.
+
+A drive Lepton was installed on before mid-November 2026 has a smaller
+OS partition (200 MiB, named "EFI System" rather than `LEPTON-OS`) with
+no room for the Asahi kernel. Upgrades there
+leave it out and say so, so that drive starts in a VM but not on a Mac.
+To start one on a Mac, install it afresh.
+
+On a Mac, `lepton-install` never offers the internal disk, and refuses
+it when you name it. macOS lives there, and a Mac whose internal disk
+was erased starts nothing until it is restored from another Mac.
+
+## What works, and what doesn't yet
+
+What the Asahi kernel drives, Lepton uses: the internal display (through
+KMS), the keyboard and trackpad, USB, Wi-Fi and Bluetooth (with the
+Mac's firmware). A few things are different:
+
+- **16 KB memory pages.** The Asahi kernel uses 16 KB pages where
+  `linux-lts` uses 4 KB. Lepton itself doesn't mind. A few native
+  programs that assume 4 KB pages can crash. Firefox is fine, but some
+  [apps](apps.html) may not be. Those need fixes from their makers, not
+  a reinstall.
+- **The speakers stay off.** Driving a Mac's speakers safely needs a
+  daemon Lepton doesn't have yet (Asahi's `speakersafetyd`). Headphones
+  and USB or Bluetooth audio aren't affected.
+- **No GPU acceleration yet.** Photon draws with the CPU, as it does in
+  a VM.
+- **The Touch Bar stays dark** (MacBook Pros that have one). The Asahi
+  kernel sees it as a small display; Photon leaves it out of the desktop.
+  Asahi shows the Esc and function keys on it with a program of its own
+  (`tiny-dfr`), which Lepton doesn't have yet, so those Macs have **no
+  Esc or F1 to F12 keys** in Lepton. Ctrl+[ is Esc in terminal windows,
+  the shell and `le`; elsewhere (Firefox, Photon's own Esc to cancel)
+  there's no stand-in yet. A USB keyboard has them all.
+- **The keyboard:** Cmd is Super. To use it as Alt, run `keyboard
+  swap-alt on` ([Languages and keyboards](keyboard.html#alt-and-super-cmd-swapped)).
+- Without Asahi's installer having copied the Mac's firmware, Wi-Fi and
+  Bluetooth don't work, and the log says so (`asahi: no
+  vendorfw/firmware.cpio ...`).
+
+To see what the kernel found, start the "verbose boot" entry for Macs,
+and look at `dmesg` and `lsmod` once Lepton runs.
+
+## Testing it without a Mac
+
+`mix lepton.qemu --kernel asahi --test` boots the ISO's Asahi kernel in
+QEMU (an emulated CPU with 16 KB pages) and runs the self-tests, which
+checks Lepton itself on that kernel. A handful of tests can't pass
+there: the kernel has no driver for QEMU's display or sound card, nor
+the simulated Wi-Fi radios and Bluetooth adapter the self-tests use, and
+some drivers that are modules in `linux-lts` are built in.

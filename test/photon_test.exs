@@ -1742,6 +1742,22 @@ defmodule Lepton.PhotonTest do
     refute Photon.kms?()
   end
 
+  test "a MacBook Pro's Touch Bar isn't one of the desktop's displays (by its driver, or by being a strip)" do
+    sys = tmp_dir("graphics")
+
+    for {fb, name, size} <- [{"fb0", "adpdrmfb", "60,2008"}, {"fb1", "appledrmdrmfb", "2560,1600"}, {"fb2", "udldrmfb", "1920,1080"}, {"fb3", "oddfb", "2008,80"}] do
+      File.mkdir_p!(Path.join(sys, fb))
+      File.write!(Path.join([sys, fb, "name"]), name <> "\n")
+      File.write!(Path.join([sys, fb, "virtual_size"]), size <> "\n")
+    end
+
+    assert Output.framebuffers(sys) == ["/dev/fb1", "/dev/fb2"]
+    # The desktop starts on the Mac's own display, not the Touch Bar.
+    assert Output.primary(sys) == "/dev/fb1"
+    assert Output.driver("/dev/fb0", sys) == "adp"
+    assert Output.primary(tmp_dir("nographics")) == "/dev/fb0"
+  end
+
   # Inside Lepton: a virtio-gpu display (the self-tests' VM has one, when
   # its QEMU does), driven through DRM: Photon's pixels go to a dumb
   # buffer the display shows, and the kernel hears which rectangles changed.

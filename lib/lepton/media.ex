@@ -33,7 +33,9 @@ defmodule Lepton.Media do
   @tick 1_000
 
   @options %{
-    "vfat" => "iocharset=utf8,umask=000,flush",
+    # (utf8: FAT's own UTF-8 names, without the nls_utf8 module, which the
+    # Asahi kernel lacks; exFAT and NTFS take iocharset=utf8 without it)
+    "vfat" => "utf8,umask=000,flush",
     "exfat" => "iocharset=utf8,umask=000",
     "ntfs3" => "iocharset=utf8,umask=000",
     "iso9660" => "ro"

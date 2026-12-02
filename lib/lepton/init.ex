@@ -69,6 +69,8 @@ defmodule Lepton.Init do
       configure_logger()
       say("Lepton OS #{version()} booting on Linux #{Sys.kernel_release()}")
       load_drivers()
+      # A Mac with Apple silicon: its Wi-Fi and Bluetooth firmware, from its EFI partition
+      Lepton.Asahi.setup()
     end
 
     {:ok, _} = Application.ensure_all_started(:lepton)

@@ -75,7 +75,8 @@ adapters) is driven through KMS: Photon keeps the display's mode,
 draws into a buffer the display shows, and tells the kernel which
 rectangles of each frame changed, all at once. Other displays get their
 rows through `/dev/fbN`. Quitting gives each display back to the text
-console.
+console. A MacBook Pro's Touch Bar (a display to the Asahi kernel) isn't
+part of the desktop.
 
 ## SEE ALSO
 

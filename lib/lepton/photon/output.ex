@@ -48,11 +48,14 @@ defmodule Lepton.Photon.Output do
   end
 
   @doc """
-  The framebuffer devices, `/dev/fb0` first: the VM's display, a second
-  virtual display, or a USB display adapter (`udl`, `gud`).
+  The framebuffer devices for the desktop, `/dev/fb0` first: the VM's
+  display, a second virtual display, or a USB display adapter (`udl`,
+  `gud`). Not a MacBook Pro's Touch Bar, which the Asahi kernel makes a
+  display too (`adpdrm`): a strip of keys, not a place for windows (left
+  out by its driver, and anything under 120 pixels across or high).
   """
-  def framebuffers do
-    Path.wildcard("/sys/class/graphics/fb*")
+  def framebuffers(sys \\ "/sys/class/graphics") do
+    Path.wildcard(Path.join(sys, "fb*"))
     |> Enum.map(&Path.basename/1)
     |> Enum.flat_map(fn "fb" <> n -> case Integer.parse(n) do
         {i, ""} -> [{i, "/dev/fb#{i}"}]
@@ -60,6 +63,22 @@ defmodule Lepton.Photon.Output do
       end end)
     |> Enum.sort()
     |> Enum.map(&elem(&1, 1))
+    |> Enum.reject(&touch_bar?(&1, sys))
+  end
+
+  @doc "The display the desktop starts on: the first of `framebuffers/1` (else `/dev/fb0`)."
+  def primary(sys \\ "/sys/class/graphics"), do: List.first(framebuffers(sys)) || "/dev/fb0"
+
+  @strip 120
+
+  defp touch_bar?(dev, sys) do
+    size =
+      case File.read(Path.join([sys, Path.basename(dev), "virtual_size"])) do
+        {:ok, text} -> text |> String.trim() |> String.split(",") |> Enum.map(&Integer.parse/1)
+        _ -> nil
+      end
+
+    driver(dev, sys) in ["adp", "adpdrm"] or match?([{w, _}, {h, _}] when w < @strip or h < @strip, size)
   end
 
   @doc """
@@ -76,8 +95,8 @@ defmodule Lepton.Photon.Output do
   def activate(_out), do: :ok
 
   @doc "Which driver a framebuffer belongs to (`virtio_gpu`, `udl`, `gud`, ...), if the kernel says."
-  def driver(dev) do
-    sys = Path.join("/sys/class/graphics", Path.basename(dev))
+  def driver(dev, graphics \\ "/sys/class/graphics") do
+    sys = Path.join(graphics, Path.basename(dev))
 
     case File.read(Path.join(sys, "name")) do
       {:ok, name} -> name |> String.trim() |> String.replace_suffix("drmfb", "") |> String.replace_suffix("fb", "")

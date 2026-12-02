@@ -35,6 +35,8 @@ anyway).
   `--before-context=N`, `--context=N`). Context lines are marked with
   `-` where matches have `:` (`file-12-` against `file:13:`), touching
   groups merge, and `--` separates the rest.
+- `-m N` (`--max-count=N`): stop reading a file after N matching lines
+  (with `-c`, count at most N).
 - `-q`: print nothing; only set the exit status.
 - `-r`, `-R`: search directories recursively (the current directory
   when no FILE is given), skipping `.git` directories.

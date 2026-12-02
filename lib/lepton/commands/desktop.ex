@@ -904,7 +904,7 @@ defmodule Lepton.Commands.Desktop do
 
   defp start(ctx, wm) do
     with nil <- Process.whereis(Photon),
-         {:ok, out} <- Output.framebuffer() do
+         {:ok, out} <- Output.framebuffer(Output.primary()) do
       dir = runtime_dir(ctx)
       env = Map.merge(ctx.env, %{"XDG_RUNTIME_DIR" => dir, "WAYLAND_DISPLAY" => "wayland-0"})
       open = fn opts -> open(opts, env, ctx) end

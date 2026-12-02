@@ -73,6 +73,10 @@ in A2DP quality: there's no microphone (headset) mode.
   icon in the toolbar. Most USB adapters work: Realtek and MediaTek ones
   (their firmware is included) and Broadcom ones. Intel adapters need
   firmware Lepton doesn't include.
+
+  On a Mac with Apple silicon running Lepton itself (the Asahi kernel,
+  [Macs with Apple silicon](apple-silicon.html)), its built-in Bluetooth
+  is Lepton's, with the Mac's own firmware.
 - **Bluetooth support** comes as an app: BlueZ (`bluetoothd`) with D-Bus,
   and bluez-alsa for headphones, from Alpine's packages (about 8 MB to
   download). The first `sudo bluetooth on` or `pair` installs it, as does

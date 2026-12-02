@@ -1,0 +1,80 @@
+defmodule Lepton.AsahiTest do
+  use ExUnit.Case
+  import Lepton.TestHelpers
+
+  alias Lepton.Asahi
+
+  # A newc cpio archive, as Asahi's installer writes vendorfw/firmware.cpio.
+  defp cpio(entries) do
+    body =
+      Enum.map(entries ++ [{"TRAILER!!!", 0, ""}], fn {name, mode, data} ->
+        hdr = ["070701" | Enum.map([1, mode, 0, 0, 1, 0, byte_size(data), 0, 0, 0, 0, byte_size(name) + 1, 0], &(&1 |> Integer.to_string(16) |> String.pad_leading(8, "0")))]
+        head = IO.iodata_to_binary([hdr, name, 0])
+        [head, pad(byte_size(head)), data, pad(byte_size(data))]
+      end)
+
+    IO.iodata_to_binary(body)
+  end
+
+  defp pad(n), do: :binary.copy(<<0>>, rem(4 - rem(n, 4), 4))
+
+  test "a Mac with Apple silicon: its device tree says apple,..." do
+    dir = tmp_dir("asahidt")
+    mac = Path.join(dir, "mac")
+    File.write!(mac, "apple,j293\0apple,t8103\0apple,arm-platform\0")
+    vm = Path.join(dir, "vm")
+    File.write!(vm, "linux,dummy-virt\0")
+    assert Asahi.mac?(mac)
+    refute Asahi.mac?(vm)
+    refute Asahi.mac?(Path.join(dir, "none"))
+  end
+
+  test "the Mac's firmware: vendorfw/firmware.cpio unpacked where the kernel looks, nothing outside it" do
+    dest = tmp_dir("asahifw")
+    blob = :crypto.strong_rand_bytes(1001)
+
+    archive =
+      cpio([
+        {"vendorfw", 0o040755, ""},
+        {"vendorfw/brcm", 0o040755, ""},
+        {"vendorfw/brcm/brcmfmac4378b1-pcie.apple,shikoku.bin", 0o100644, blob},
+        {"vendorfw/brcm/brcmfmac4378b1-pcie.apple,shikoku.txt", 0o100644, "macaddr=00:90:4c:0d:f4:3e\n"},
+        {"vendorfw/brcm/alias.bin", 0o120777, "brcmfmac4378b1-pcie.apple,shikoku.bin"},
+        {"vendorfw/../escape.bin", 0o100644, "no"},
+        {"lib/firmware/apple/aop.bin", 0o100644, "aop"}
+      ])
+
+    assert Asahi.unpack(archive, dest) == 3
+    assert File.read!(Path.join(dest, "brcm/brcmfmac4378b1-pcie.apple,shikoku.bin")) == blob
+    assert File.read!(Path.join(dest, "brcm/brcmfmac4378b1-pcie.apple,shikoku.txt")) =~ "macaddr"
+    assert File.read!(Path.join(dest, "brcm/alias.bin")) == blob
+    assert File.read!(Path.join(dest, "apple/aop.bin")) == "aop"
+    refute File.exists?(Path.join(Path.dirname(dest), "escape.bin"))
+    # No partitions with it: nothing to do.
+    assert Asahi.install_firmware(dest, []) == :none
+  end
+
+  test "devices still without a driver are probed again (they waited for their firmware)" do
+    sys = tmp_dir("asahipci")
+    File.mkdir_p!(Path.join(sys, "devices/0000:01:00.0"))
+    File.mkdir_p!(Path.join(sys, "devices/0000:00:00.0"))
+    File.mkdir_p!(Path.join(sys, "drivers/pcieport"))
+    File.ln_s!(Path.join(sys, "drivers/pcieport"), Path.join(sys, "devices/0000:00:00.0/driver"))
+    assert Asahi.reprobe(sys) == :ok
+    assert File.read!(Path.join(sys, "drivers_probe")) == "0000:01:00.0"
+  end
+
+  test "the internal disk: the one Apple's NVMe driver runs, which the installer never offers" do
+    sys = tmp_dir("asahiblock")
+
+    for {disk, driver} <- [{"nvme0n1", "nvme-apple"}, {"sda", "usb-storage"}] do
+      File.mkdir_p!(Path.join(sys, "drivers/#{driver}"))
+      File.mkdir_p!(Path.join(sys, "#{disk}/device/device"))
+      File.ln_s!(Path.join(sys, "drivers/#{driver}"), Path.join(sys, "#{disk}/device/device/driver"))
+    end
+
+    assert Asahi.internal_disk?("nvme0n1", sys)
+    refute Asahi.internal_disk?("sda", sys)
+    refute Asahi.internal_disk?("vda", sys)
+  end
+end

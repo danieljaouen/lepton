@@ -129,7 +129,9 @@ offered, and a disk with other partitions but no room is left alone
 (unless you add `--erase`).
 
 This is for a VM's disk, or an external drive you pass to the VM. A Mac
-starts only macOS from its own internal disk.
+starts only macOS from its own internal disk. To run Lepton on the Mac
+itself (Apple silicon, without a VM), see [Macs with Apple
+silicon](apple-silicon.html).
 
 The installer writes a GPT partition table and two partitions, all from
 Elixir:

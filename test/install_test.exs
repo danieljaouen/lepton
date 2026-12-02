@@ -105,6 +105,30 @@ defmodule Lepton.InstallTest do
     assert GPT.read(fd) == [%{os | name: "LEPTON-OS"}, data]
   end
 
+  test "the Asahi kernel (Macs with Apple silicon) goes to the OS partition too, and is upgraded with it" do
+    {path, fd} = image(1024)
+    disk = %{path: path, bytes: 1024 * 1024 * 1024, model: "test"}
+    one = media("one")
+    File.write!(Path.join(one, "boot/asahi"), "ASAHI-KERNEL-one")
+    File.write!(Path.join(one, "boot/asahi.img"), "ASAHI-MODULES-one")
+    Lepton.Installer.install(ctx(), disk, one)
+    assert %{os: os, data: data} = Lepton.Installer.existing(disk)
+    region = os_region(fd, os)
+    # (8.3 names, as GRUB's "on a Mac" entries name them: /boot/asahi, /boot/asahi.img)
+    assert region =~ "ASAHI      " and region =~ "ASAHI   IMG"
+    assert region =~ "ASAHI-KERNEL-one" and region =~ "ASAHI-MODULES-one"
+
+    two = media("two")
+    File.write!(Path.join(two, "boot/asahi"), "ASAHI-KERNEL-two")
+    File.write!(Path.join(two, "boot/asahi.img"), "ASAHI-MODULES-two")
+    # (the build counts the Asahi kernel too: a new one alone is a new build)
+    build = Lepton.Installer.build(for f <- ~w(boot/vmlinuz boot/initrd.img boot/asahi boot/asahi.img), do: Path.join(two, f))
+    assert {:ok, _from, ^build} = Lepton.Installer.upgrade(ctx(), disk, %{os: os, data: data}, two)
+    region = os_region(fd, os)
+    assert region =~ "ASAHI-KERNEL-two" and region =~ "ASAHI-MODULES-two"
+    refute region =~ "ASAHI-KERNEL-one"
+  end
+
   test "upgrade: disks from before (a 200 MiB EFI System partition), and a release that doesn't fit" do
     {path, fd} = image(600)
     sectors = 600 * 2048
@@ -119,6 +143,22 @@ defmodule Lepton.InstallTest do
     assert %{os: %{name: "EFI System"} = os} = existing = Lepton.Installer.existing(disk)
     assert {:ok, _, _} = Lepton.Installer.upgrade(ctx(), disk, existing, media("three"))
     assert os_region(fd, os) =~ "INITRD-three"
+
+    # With the Asahi kernel (Macs) it wouldn't fit: upgraded without it.
+    # (the Asahi RAM disk sparse: 205 MiB long, nothing in it but its end,
+    # so the self-tests' VM, whose files are in RAM, doesn't fill up)
+    four = media("four")
+    {:ok, big} = :file.open(String.to_charlist(Path.join(four, "boot/asahi.img")), [:write, :raw])
+    :ok = :file.pwrite(big, 205 * 1024 * 1024 - 1, "a")
+    :file.close(big)
+    File.write!(Path.join(four, "boot/asahi"), "ASAHI-KERNEL-four")
+    {:ok, out} = StringIO.open("")
+    assert {:ok, _, _} = Lepton.Installer.upgrade(%Lepton.Ctx{stdout: out, stderr: out}, disk, existing, four)
+    assert StringIO.contents(out) |> elem(1) =~ "the Asahi kernel, for Macs with Apple silicon, doesn't fit"
+    assert os_region(fd, os) =~ "INITRD-four"
+    refute os_region(fd, os) =~ "ASAHI   IMG"
+    File.rm_rf!(four)
+    assert {:ok, _, _} = Lepton.Installer.upgrade(ctx(), disk, existing, media("three"))
 
     # A release bigger than the partition: refused, nothing written.
     big = media("huge")
