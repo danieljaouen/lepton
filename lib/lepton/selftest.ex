@@ -123,6 +123,12 @@ defmodule Lepton.SelfTest.Formatter do
   defp out(data), do: IO.write(:persistent_term.get({Lepton.SelfTest, :device}, :stdio), data)
   defp color(code, text), do: if(:persistent_term.get({Lepton.SelfTest, :color}, false), do: "\e[#{code}m#{text}\e[0m", else: text)
 
+  # (-v: each test as it starts too, so one that hangs is the last started)
+  def handle_cast({:test_started, %ExUnit.Test{} = t}, st) do
+    if :persistent_term.get({Lepton.SelfTest, :verbose}, false), do: out("  … #{inspect(t.module)} #{t.name}\n")
+    {:noreply, st}
+  end
+
   def handle_cast({:test_finished, %ExUnit.Test{state: nil} = t}, st) do
     if :persistent_term.get({Lepton.SelfTest, :verbose}, false), do: out(color("32", "  ✓ ") <> "#{inspect(t.module)} #{t.name}\n"), else: out(color("32", "."))
     {:noreply, %{st | tests: st.tests + 1}}

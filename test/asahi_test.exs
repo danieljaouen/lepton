@@ -202,5 +202,22 @@ defmodule Lepton.AsahiTest do
     assert File.read!(Path.join(dest, "brcm/brcmbt4378b1-apple,honshu.ptb")) == bt
     assert File.read!(Path.join(dest, "brcm/empty-a.txt")) == ""
     assert File.read!(Path.join(dest, "brcm/empty-b.txt")) == ""
+
+    # Asahi's installer writes the data with the group's first name, the
+    # links after it with none (its cpio.py: LNKTYPE entries, size 0).
+    dest = tmp_dir("asahilinks2")
+
+    archive =
+      cpio_links([
+        {"vendorfw/brcm/brcmfmac4378b1-pcie.apple,shikoku.bin", 0o100644, blob, 7, 3},
+        {"vendorfw/brcm/brcmfmac4378b1-pcie.apple,honshu.bin", 0o100644, "", 7, 3},
+        {"vendorfw/brcm/brcmbt4378b1-apple,honshu.ptb", 0o100644, bt, 8, 1},
+        {"vendorfw/brcm/brcmfmac4378b1-pcie.apple,madagascar.bin", 0o100644, "", 7, 3}
+      ])
+
+    assert Asahi.unpack(archive, dest) == 4
+
+    for board <- ~w(shikoku honshu madagascar),
+        do: assert(File.read!(Path.join(dest, "brcm/brcmfmac4378b1-pcie.apple,#{board}.bin")) == blob, board)
   end
 end

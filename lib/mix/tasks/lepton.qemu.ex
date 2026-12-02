@@ -13,6 +13,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       mix lepton.qemu --vdagent SOCKET # the SPICE agent's port (UTM's clipboard sharing) on a Unix socket
       mix lepton.qemu --nested     # nested virtualization: Lepton's KVM, for VMs inside Lepton (M3 or later)
       mix lepton.qemu --kernel asahi --test  # the Asahi kernel (Macs with Apple silicon: 16K pages), emulated
+      mix lepton.qemu --test --test-args=-v  # lepton-test's options: -v names each test
 
   The machine matches UTM's defaults for ARM64 Linux guests: `virt`,
   UEFI (edk2), virtio-scsi CD-ROM, virtio-net, ramfb/virtio-gpu, xHCI USB
@@ -29,7 +30,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
   def run(args) do
     {opts, _} =
       OptionParser.parse!(args,
-        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string]
+        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string, test_args: :string]
       )
 
     iso = opts[:iso] || @iso
@@ -42,7 +43,8 @@ defmodule Mix.Tasks.Lepton.Qemu do
         Mix.shell().info(Enum.map_join([qemu() | base_args(iso, opts) ++ ["-nographic"]], " ", &if(String.contains?(&1, " "), do: "'#{&1}'", else: &1)))
 
       opts[:test] ->
-        commands = ["lepton-test"]
+        # (--test-args "-v": each test named as it passes, to find one that hangs)
+        commands = [String.trim("lepton-test " <> (opts[:test_args] || ""))]
         output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick() ++ test_gpu() ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-test.wav"])}"), commands, opts[:timeout] || 300_000, login)
         IO.write(output)
         unless output =~ ~r/\d+ tests?, 0 failures/, do: Mix.raise("in-OS test suite failed")

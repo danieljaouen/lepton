@@ -155,8 +155,11 @@ defmodule Lepton.Asahi do
   def unpack(cpio, dest), do: unpack(cpio, dest, 0, %{})
 
   # Hard links (one file under several names, as the Mac's firmware has):
-  # in a newc archive the data comes with the group's last name only, the
-  # others with none. Those wait in `links` (by device and inode) for it.
+  # the data comes with one name of the group, the others with none.
+  # GNU cpio puts it with the last name; Asahi's installer (the archive
+  # Lepton reads) with the first. So `links` (by device and inode) keeps
+  # a group's data once seen ({:data, bytes}), or the names waiting for
+  # it ({:waiting, paths}).
   defp unpack(<<"070701", h::binary-size(104), rest::binary>>, dest, n, links) do
     fields = for <<f::binary-size(8) <- h>>, do: String.to_integer(f, 16)
     [ino, mode, _uid, _gid, nlink, _mtime, size, devmajor, devminor, _, _, namesize, _check] = fields
@@ -169,14 +172,33 @@ defmodule Lepton.Asahi do
     case {name, kind(mode), place(name, dest)} do
       {"TRAILER!!!", _, _} ->
         # (a group that never got data: empty files, as they are)
-        n + Enum.reduce(links, 0, fn {_, paths}, k -> Enum.each(paths, &write_file(&1, "")); k + length(paths) end)
+        n + Enum.reduce(links, 0, fn
+          {_, {:waiting, paths}}, k -> Enum.each(paths, &write_file(&1, "")); k + length(paths)
+          _, k -> k
+        end)
 
+      # A name with no data, in a group: the group's data if it came, else it waits.
       {_, :file, path} when path != nil and size == 0 and nlink > 1 ->
-        unpack(rest, dest, n, Map.update(links, key, [path], &[path | &1]))
+        case Map.get(links, key) do
+          {:data, bytes} ->
+            write_file(path, bytes)
+            unpack(rest, dest, n + 1, links)
+
+          {:waiting, paths} ->
+            unpack(rest, dest, n, Map.put(links, key, {:waiting, [path | paths]}))
+
+          nil ->
+            unpack(rest, dest, n, Map.put(links, key, {:waiting, [path]}))
+        end
 
       {_, :file, path} when path != nil ->
-        {waiting, links} = Map.pop(links, key, [])
+        waiting = case Map.get(links, key) do
+          {:waiting, paths} -> paths
+          _ -> []
+        end
+
         Enum.each([path | waiting], &write_file(&1, data))
+        links = if nlink > 1, do: Map.put(links, key, {:data, data}), else: links
         unpack(rest, dest, n + 1 + length(waiting), links)
 
       {_, :symlink, path} when path != nil ->
