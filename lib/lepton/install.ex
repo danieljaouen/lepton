@@ -256,23 +256,30 @@ defmodule Lepton.Installer do
   # The ISO Lepton booted from (a CD, a USB stick), or an ISO file (`--iso`).
   defp mount_media(ctx, iso) when is_binary(iso) do
     path = Lepton.Ctx.path(ctx, iso)
-    Lepton.Sys.umount(@media)
+    clear_media()
     Enum.each(~w(loop isofs), &Lepton.Kmod.modprobe/1)
+    File.mkdir_p(@media)
+    mounted = File.regular?(path) and Lepton.Sys.mount("iso9660", path, @media, "ro,loop") == :ok
 
     cond do
       not File.regular?(path) ->
         {:error, "#{iso}: no such file"}
 
-      Lepton.Sys.mount("iso9660", path, @media, "ro,loop") != :ok ->
-        {:error, "#{iso}: can't be read as an ISO image"}
-
-      not File.exists?(Path.join(@media, ".disk/info")) ->
+      mounted and not File.exists?(Path.join(@media, ".disk/info")) ->
         Lepton.Sys.umount(@media)
         {:error, "#{iso} isn't a Lepton ISO"}
 
-      true ->
+      mounted ->
         IO.puts(ctx, "Install media: #{iso}")
         {:ok, @media}
+
+      # (a kernel without ISO 9660: the Asahi kernel on a Mac)
+      copy_media(ctx, path) == :ok ->
+        IO.puts(ctx, "Install media: #{iso}")
+        {:ok, @media}
+
+      true ->
+        {:error, "#{iso}: can't be read as a Lepton ISO"}
     end
   end
 
@@ -295,8 +302,7 @@ defmodule Lepton.Installer do
 
           with {:ok, fd} <- :file.open(dev, [:read, :raw, :binary]),
                {:ok, <<1, "CD001", _::binary>>} <- (try do :file.pread(fd, 32768, 64) after :file.close(fd) end),
-               :ok <- Lepton.Sys.mount("iso9660", dev, @media, "ro"),
-               true <- File.exists?(Path.join(@media, ".disk/info")) do
+               true <- mounted_media?(dev) or copy_media(ctx, dev) == :ok do
             IO.puts(ctx, "Install media: #{dev}")
             @media
           else
@@ -392,8 +398,70 @@ defmodule Lepton.Installer do
 
   defp partition_of(_), do: nil
 
+  defp mounted_media?(dev) do
+    with :ok <- Lepton.Sys.mount("iso9660", dev, @media, "ro") do
+      if File.exists?(Path.join(@media, ".disk/info")) do
+        true
+      else
+        Lepton.Sys.umount(@media)
+        false
+      end
+    else
+      _ -> false
+    end
+  end
+
+  # Before looking for media again: nothing mounted, nothing copied.
+  defp clear_media do
+    Lepton.Sys.umount(@media)
+
+    unless Enum.any?(Lepton.Sys.mounts(), &(&1.dir == @media)) do
+      File.rm_rf(@media)
+      File.rm(@media <> ".device")
+    end
+  end
+
+  # What the installer takes from the media (os_files/2), read without the
+  # kernel's ISO 9660 driver (Lepton.ISO9660), which the Asahi kernel on a
+  # Mac doesn't have: copied into RAM under @media, with the drive they
+  # came from remembered (media_device/0), so it isn't offered as a target.
+  @media_files ~w(.disk/info boot/grub/grub.cfg boot/vmlinuz boot/initrd.img boot/asahi boot/asahi.img EFI/BOOT/BOOTAA64.EFI)
+  @optional_media_files ~w(boot/asahi boot/asahi.img)
+
+  defp copy_media(ctx, source) do
+    with {:ok, read, close} <- Lepton.ISO9660.reader(source) do
+      try do
+        if Lepton.ISO9660.iso?(read) and match?({:ok, _, _}, Lepton.ISO9660.locate(read, ".disk/info")) do
+          IO.puts(ctx, "Reading #{source} (this kernel can't mount ISO 9660; copying Lepton's files to memory)...")
+          File.rm_rf(@media)
+          File.mkdir_p!(@media)
+
+          result =
+            Enum.reduce_while(@media_files, :ok, fn f, :ok ->
+              case Lepton.ISO9660.extract(read, f, Path.join(@media, f)) do
+                :ok -> {:cont, :ok}
+                {:error, _} when f in @optional_media_files -> {:cont, :ok}
+                error -> {:halt, error}
+              end
+            end)
+
+          if result == :ok, do: File.write!(@media <> ".device", source), else: File.rm_rf(@media)
+          result
+        else
+          {:error, :not_lepton}
+        end
+      after
+        close.()
+      end
+    end
+  end
+
   defp media_device do
-    Enum.find_value(Lepton.Sys.mounts(), fn m -> if m.dir == @media, do: m.device end)
+    Enum.find_value(Lepton.Sys.mounts(), fn m -> if m.dir == @media, do: m.device end) ||
+      case File.read(@media <> ".device") do
+        {:ok, dev} -> if File.exists?(Path.join(@media, ".disk/info")), do: dev
+        _ -> nil
+      end
   end
 
   @doc """

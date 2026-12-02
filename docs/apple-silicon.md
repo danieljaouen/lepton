@@ -65,7 +65,10 @@ it is.
 
 To keep your files, run `lepton-install` and install to an external
 drive (a USB drive or SSD, the one you booted from or another one), then
-start from it as above. The installed drive carries both kernels, so it
+start from it as above. (The Asahi kernel can't mount the ISO's
+filesystem, ISO 9660, so on a Mac `lepton-install` reads the files it
+needs from the USB drive itself and copies them to memory first; that
+takes a moment longer.) The installed drive carries both kernels, so it
 starts on a Mac and in a VM alike, and upgrades (`lepton-install
 --upgrade`) replace both. Other partitions on the drive, macOS's
 included, are left as they are.

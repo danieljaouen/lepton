@@ -241,8 +241,8 @@ virtual machine of its own. With nested virtualization (`mix lepton.qemu
 about as long as on the Mac; see docs/virtual-machines.md.
 
 Current results: 676 tests, 0 failures inside the VM (run from the live
-ISO; the 24 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 659 passing plus 41 excluded (native/network) on the host.
+ISO; the 25 `:docs` tests, for the docs, site tags and build tasks, are
+host-only), and 660 passing plus 41 excluded (native/network) on the host.
 
 ## Version updates
 
