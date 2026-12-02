@@ -140,6 +140,24 @@ defmodule Lepton.BluetoothTest do
     assert Enum.map(~w(input-keyboard input-mouse audio-headphones audio-headset phone x), &Bluetooth.kind/1) == [:keyboard, :mouse, :headphones, :headphones, :phone, :device]
   end
 
+  test "headphones: bluez-alsa 4's PCMs (ObjectManager) that play to a connected device" do
+    phones = device("soundcore Space One", "E8:EE:CC:BB:D2:F8", connected: true, kind: :headphones)
+    gone = device("Old Speaker", "AA:BB:CC:DD:EE:09")
+
+    # As bluealsa 4.3 lists them (org.bluealsa.PCM1's properties).
+    pcm = fn dev, transport, mode ->
+      {"/org/bluealsa/hci0/dev_x/#{transport}/#{mode}",
+       %{"Device" => dev.path, "Transport" => transport, "Mode" => mode, "Channels" => 2, "Sampling" => 48000, "Codec" => "SBC"}}
+    end
+
+    pcms = [pcm.(phones, "A2DP-source", "sink"), pcm.(phones, "HFP-AG", "sink"), pcm.(phones, "A2DP-source", "source"), pcm.(gone, "A2DP-source", "sink")]
+
+    assert [%{address: "E8:EE:CC:BB:D2:F8", name: "soundcore Space One", rate: 48000, channels: 2, pcm: "/org/bluealsa/hci0/dev_x/A2DP-source/sink"}] =
+             Bluetooth.pcm_outputs(pcms, [phones, gone])
+
+    assert Bluetooth.pcm_outputs([], [phones]) == []
+  end
+
   test "the classic desktop's Bluetooth applet: devices to pair, connect or disconnect" do
     key = {Bluetooth, :summary}
     # The running Bluetooth service (inside Lepton) would put the real state

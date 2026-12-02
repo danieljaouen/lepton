@@ -500,18 +500,31 @@ defmodule Lepton.Bluetooth do
 
   # Headphones and speakers: bluealsa's A2DP PCMs that play to a device.
   defp outputs(conn, devices) do
-    if Enum.any?(devices, & &1.connected) do
-      case DBus.call(conn, @bluealsa, "/org/bluealsa", "org.bluealsa.Manager1", "GetPCMs", "", [], 3_000) do
-        {:ok, [pcms]} ->
-          for {pcm, p} <- pcms, p["Transport"] =~ "A2DP", p["Mode"] == "sink", d = Enum.find(devices, &(&1.path == p["Device"])), d != nil do
-            %{pcm: pcm, address: d.address, name: d.name, channels: p["Channels"] || 2, rate: p["Rate"] || p["Sampling"] || 44100}
-          end
+    if Enum.any?(devices, & &1.connected), do: pcm_outputs(bluealsa_pcms(conn), devices), else: []
+  end
 
-        _ ->
-          []
-      end
-    else
-      []
+  @doc false
+  # bluealsa's PCMs, `[{path, properties}]`: bluez-alsa 4 lists them with
+  # D-Bus's ObjectManager (interface org.bluealsa.PCM1); 3.x had
+  # Manager1.GetPCMs, which 4 no longer answers.
+  def bluealsa_pcms(conn) do
+    case DBus.call(conn, @bluealsa, "/org/bluealsa", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", [], 3_000) do
+      {:ok, [objects]} ->
+        for {path, ifs} <- objects, p = ifs["org.bluealsa.PCM1"], p != nil, do: {path, p}
+
+      _ ->
+        case DBus.call(conn, @bluealsa, "/org/bluealsa", "org.bluealsa.Manager1", "GetPCMs", "", [], 3_000) do
+          {:ok, [pcms]} -> Enum.to_list(pcms)
+          _ -> []
+        end
+    end
+  end
+
+  @doc false
+  # The PCMs that play to a connected device (A2DP, bluealsa's "sink" mode).
+  def pcm_outputs(pcms, devices) do
+    for {pcm, p} <- pcms, p["Transport"] =~ "A2DP", p["Mode"] == "sink", d = Enum.find(devices, &(&1.path == p["Device"] and &1.connected)), d != nil do
+      %{pcm: pcm, address: d.address, name: d.name, channels: p["Channels"] || 2, rate: p["Rate"] || p["Sampling"] || 44100}
     end
   end
 end

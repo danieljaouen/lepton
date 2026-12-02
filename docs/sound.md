@@ -7,8 +7,9 @@ summary: Sound cards, the volume (volume, the volume keys, the classic desktop's
 
 # Sound
 
-Lepton plays sound through the VM's sound device or a USB headset,
-speaker or dock. There is one volume for everything: Lepton's own sounds
+Lepton plays sound through the VM's sound device, a USB headset,
+speaker or dock, [Bluetooth headphones](bluetooth.html), and a Mac's
+own speakers ([Macs with Apple silicon](apple-silicon.html)). There is one volume for everything: Lepton's own sounds
 and [Firefox](apps.html) alike.
 
 ```sh
@@ -67,6 +68,18 @@ which doesn't use them.
 virtio-sound, and USB audio (headsets, speakers, sound cards, docks).
 They load when the device appears. Bluetooth headphones and speakers
 play through bluez-alsa; see [Bluetooth](bluetooth.html).
+
+On a **Mac with Apple silicon**, its sound card (`MacBook Pro J293`, say)
+plays on the built-in speakers once Asahi's speaker safety daemon,
+`speakersafetyd`, has unlocked them. Lepton runs it, and `sound` adds a
+line saying whether the speakers are on:
+
+```text
+$ sound
+* 0  MacBook Pro J293             volume: Lepton Playback Volume
+(* plays sound: the card added last)
+The Mac's speakers are on (speakersafetyd keeps them from overheating).
+```
 
 ## In UTM
 

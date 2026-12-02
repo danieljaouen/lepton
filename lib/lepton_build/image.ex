@@ -106,7 +106,9 @@ defmodule LeptonBuild.Image do
     {"exfatprogs", "usr/sbin/fsck.exfat"},
     {"ntfs-3g-progs", "usr/bin/ntfsfix"},
     # a terminal for native programs: chroot, packages' programs (Lepton.Apps.Terminal)
-    {"util-linux-misc", "usr/bin/script"}
+    {"util-linux-misc", "usr/bin/script"},
+    # a Mac's speakers (Lepton.Sound.Speakers)
+    {"speakersafetyd", "usr/bin/speakersafetyd"}
   ]
   @musl_lib_dir "/usr/lib/musl"
 
@@ -719,7 +721,17 @@ defmodule LeptonBuild.Image do
         {:symlink, "#{@musl_lib_dir}/libc.musl-aarch64.so.1", "../ld-musl-aarch64.so.1"},
         # Search only Alpine's libraries: /usr/lib also holds glibc's libssl.
         {:file, "/etc/ld-musl-aarch64.path", 0o644, {:data, @musl_lib_dir <> "\n"}}
-      ] ++ alsa_config(src)
+      ] ++ alsa_config(src) ++ share_tree(src["speakersafetyd"].dir, "usr/share/speakersafetyd")
+  end
+
+  # A package's data folder, copied as it is (speakersafetyd's profiles of
+  # each Mac's speakers).
+  defp share_tree(pkg_dir, rel) do
+    root = Path.join(pkg_dir, rel)
+    files = Path.wildcard(Path.join(root, "**/*"))
+    dirs = for f <- files, File.dir?(f), do: {:dir, Path.join("/" <> rel, Path.relative_to(f, root)), 0o755}
+    regular = for f <- files, File.regular?(f), do: {:file, Path.join("/" <> rel, Path.relative_to(f, root)), 0o644, {:path, f}}
+    [{:dir, "/" <> rel, 0o755}] ++ dirs ++ regular
   end
 
   # alsa-lib's configuration (/usr/share/alsa), which aplay reads.

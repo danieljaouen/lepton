@@ -34,6 +34,32 @@ defmodule Lepton.SoundTest do
            ]
   end
 
+  test "a Mac's speakers: the models speakersafetyd protects, and the card with speaker sense" do
+    alias Lepton.Sound.Speakers
+    dir = tmp_dir("speakers")
+    dt = fn name, text -> Path.join(dir, name) |> tap(&File.write!(&1, text)) end
+
+    assert Speakers.model(dt.("j293", "apple,j293\0apple,t8103\0apple,arm-platform\0")) == {:ok, "j293"}
+    # (one Asahi doesn't turn on yet, and a VM)
+    assert Speakers.model(dt.("j180", "apple,j180d\0apple,t6022\0")) == :error
+    assert Speakers.model(dt.("vm", "linux,dummy-virt\0")) == :error
+    assert Speakers.model(Path.join(dir, "none")) == :error
+
+    # The profiles in the image are the models' names.
+    assert Speakers.args() == ["-c", "/usr/share/speakersafetyd/", "-m", "7"]
+
+    proc = tmp_dir("speakers-asound")
+    File.mkdir_p!(Path.join(proc, "card0"))
+    File.write!(Path.join(proc, "card0/id"), "Headset\n")
+    assert Speakers.card(proc) == nil
+    File.mkdir_p!(Path.join(proc, "card1/pcm2c"))
+    File.write!(Path.join(proc, "card1/id"), "AppleJ293\n")
+    assert Speakers.card(proc) == 1
+
+    # No Mac: nothing to say.
+    assert Speakers.status() == :none
+  end
+
   test "the software volume follows softvol: linear in dB from -51 dB, silent at 0" do
     assert Sound.soft_value(100) == 255
     assert Sound.soft_value(0) == 0
@@ -99,6 +125,16 @@ defmodule Lepton.SoundTest do
     assert {"", 2} = sh("volume 101")
     assert {"", 2} = sh("beep 5")
     assert {"", 2} = sh("play")
+  end
+
+  # Inside Lepton: the image carries speakersafetyd for a Mac's speakers,
+  # with the libraries it needs; a VM leaves it unstarted.
+  @tag :native
+  test "the image has speakersafetyd, its profiles and libraries; a VM doesn't start it" do
+    assert File.exists?("/usr/libexec/lepton/speakersafetyd")
+    for m <- Lepton.Sound.Speakers.models(), do: assert(File.exists?("/usr/share/speakersafetyd/apple/#{m}.conf"), m)
+    assert File.exists?("/usr/lib/musl/libgcc_s.so.1") and File.exists?("/usr/lib/musl/libasound.so.2")
+    assert Lepton.Sound.Speakers.status() == :none
   end
 
   # Inside Lepton: `mix lepton.qemu --test` gives the VM Intel HD Audio,

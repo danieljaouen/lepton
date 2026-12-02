@@ -15,6 +15,7 @@ defmodule Lepton.Application do
       Lepton.USB,
       Lepton.Media,
       Lepton.Sound,
+      Lepton.Sound.Speakers,
       Lepton.Memory,
       Lepton.KernelLog,
       Lepton.Bluetooth,

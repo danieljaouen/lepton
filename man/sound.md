@@ -7,7 +7,9 @@ when they appear and hand back when they go.
 ## COMMANDS
 
 - `sound`, `sound list`: the sound cards, with a `*` on the one playing
-  sound.
+  sound. On a Mac with Apple silicon, also whether its speakers are on
+  (Lepton runs Asahi's `speakersafetyd`, which keeps them from
+  overheating; the kernel keeps them silent without it).
 - `use N`: always play on card N.
 - `use bluetooth`: play on the Bluetooth headphones.
 - `use auto`: play on the card added last again.

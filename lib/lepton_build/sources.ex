@@ -61,7 +61,12 @@ defmodule LeptonBuild.Sources do
     {"main", "ntfs-3g-progs"},
     {"main", "ntfs-3g-libs"},
     # util-linux's script: a terminal for native programs (chroot, apps)
-    {"main", "util-linux-misc"}
+    {"main", "util-linux-misc"},
+    # Macs with Apple silicon: Asahi's speaker safety daemon, which keeps
+    # the speakers from overheating and unlocks their volume
+    # (Lepton.Sound.Speakers), and the libgcc_s it links against.
+    {"community", "speakersafetyd"},
+    {"main", "libgcc"}
   ]
 
   @alpine_firmware ~w(mediatek rtw88 rtw89 rtlwifi realtek rtl_bt ath9k_htc brcm cypress other)

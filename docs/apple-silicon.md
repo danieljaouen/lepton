@@ -125,9 +125,24 @@ Mac's firmware). A few things are different:
   programs that assume 4 KB pages can crash. Firefox is fine, but some
   [apps](apps.html) may not be. Those need fixes from their makers, not
   a reinstall.
-- **The speakers stay off.** Driving a Mac's speakers safely needs a
-  daemon Lepton doesn't have yet (Asahi's `speakersafetyd`). Headphones
-  and USB or Bluetooth audio aren't affected.
+- **The speakers play, kept safe by `speakersafetyd`.** A MacBook's
+  speakers can be driven hot enough to break, so the kernel keeps their
+  volume locked down until Asahi's speaker safety daemon runs: it
+  watches what each speaker draws and turns them down before they
+  overheat. Lepton runs it (and starts it again if it stops) on the Macs
+  Asahi turns it on for: the MacBook Airs and Pros, the Mac minis and the
+  Mac Studios with M1 and M2 chips. `sound` says whether the speakers are
+  on. They sound plainer than in macOS (or Asahi Linux, which adds
+  Apple-tuned equalization with PipeWire), and the headphone jack isn't
+  switched on yet: use Bluetooth or USB headphones.
+- **External displays: not yet.** The M1 and M2 MacBooks have no HDMI
+  port, and the Asahi kernel Lepton uses doesn't drive displays through
+  the USB-C ports (DisplayPort Alternate Mode, so USB-C to HDMI
+  adapters and docks too): that's still experimental in Asahi Linux's own
+  kernel, which Lepton doesn't carry. Macs with an HDMI port (the
+  14-inch and 16-inch MacBook Pros, the Mac mini, the Mac Studio) are
+  untried. The kernel has the driver for DisplayLink's USB 2.0 display
+  adapters ([USB, hubs and displays](usb.html)), untried on a Mac.
 - **The GPU, with the `mesa` app.** The Asahi kernel's GPU driver
   loads at boot. Programs draw with it once Mesa is installed: `sudo app
   install mesa` (Alpine's Mesa, with Asahi's driver: OpenGL, OpenGL ES

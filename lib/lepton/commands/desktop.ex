@@ -239,6 +239,14 @@ defmodule Lepton.Commands.Desktop do
           IO.puts(ctx, "(* plays sound: #{how})")
         end
 
+        case Lepton.Sound.Speakers.status() do
+          :none -> :ok
+          :on -> IO.puts(ctx, "The Mac's speakers are on (speakersafetyd keeps them from overheating).")
+          :starting -> IO.puts(ctx, "The Mac's speakers: starting speakersafetyd.")
+          :missing -> IO.puts(ctx, "The Mac's speakers stay off: this Lepton has no speakersafetyd.")
+          {:off, why} -> IO.puts(ctx, "The Mac's speakers are off: #{why}.")
+        end
+
         0
 
       ["use", "auto"] ->
