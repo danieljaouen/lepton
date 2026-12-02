@@ -290,4 +290,164 @@ defmodule Lepton.InstallTest do
     assert {:ok, _} = Lepton.Pkg.install(ctx, "decimal", "~> 2.0", true)
     assert {"3\n", 0} = sh(~s|elixir -e 'IO.puts(Decimal.add(1, 2))'|)
   end
+  # -- a Mac's internal SSD: 4096-byte sectors ----------------------------------------------
+
+  # The SSD of a Mac with Apple silicon after Asahi's installer ("UEFI
+  # environment only"): iBoot's container, macOS's, Asahi's boot container
+  # and EFI partition, free space, and recovery at the end. LBAs of 4 KiB.
+  defp mac_ssd do
+    {path, fd} = image(6144)
+    ss = 4096
+    mib = 256
+    sectors = 6144 * mib
+    apfs = "7C3457EF-0000-11AA-AA11-00306543ECAC"
+    isc = "69646961-6700-11AA-AA11-00306543ECAC"
+    recovery = "52637672-7900-11AA-AA11-00306543ECAC"
+
+    for {off, data} <- GPT.build(sectors, [
+          %{type: isc, name: "iBootSystemContainer", first: 6, last: 6 + 500 * mib - 1},
+          %{type: apfs, name: "Container", first: 6 + 500 * mib, last: 2000 * mib - 1},
+          %{type: apfs, name: "Asahi Linux", first: 2000 * mib, last: 2600 * mib - 1},
+          %{type: GPT.esp_type(), name: "EFI - ASAHI", first: 2600 * mib, last: 3100 * mib - 1},
+          %{type: recovery, name: "RecoveryOSContainer", first: 5600 * mib, last: sectors - 6}
+        ], GPT.random_guid(), sector: ss),
+        do: Disk.pwrite(fd, off, data)
+
+    for at <- [6, 6 + 500 * mib, 2000 * mib, 5600 * mib], do: :ok = :file.pwrite(fd, at * ss + 32, "NXSB")
+    :ok = :file.pwrite(fd, 1000 * mib * ss, :binary.copy("macOS", 10_000))
+    {path, fd, %{path: path, bytes: sectors * ss, sector: ss, model: "APPLE SSD"}}
+  end
+
+  test "GPT with 4096-byte sectors (a Mac's SSD): the header at 4 KiB, the entries after it" do
+    {_path, fd, _disk} = mac_ssd()
+    assert %{first_usable: 6, entries: 128, entry_size: 128} = GPT.header(fd, 4096)
+    assert GPT.header(fd) == nil
+    assert [%{name: "iBootSystemContainer", first: 6} | _] = GPT.read(fd, 4096)
+    {:ok, <<head::binary-size(16), crc::little-32, rest::binary-size(72)>>} = :file.pread(fd, 4096, 92)
+    assert :erlang.crc32(head <> <<0::32>> <> rest) == crc
+    # the backup header in the last sector
+    {:ok, <<"EFI PART", _::binary>>} = :file.pread(fd, 6144 * 1024 * 1024 - 4096, 8)
+  end
+
+  test "FAT16 with 4096-byte sectors: a FAT's sector is the disk's" do
+    {_path, fd} = image(600)
+    sectors = 512 * 256
+    :ok = FAT16.format(fd, 1024 * 1024, sectors, 256, [{"EFI/BOOT/BOOTAA64.EFI", {:data, "MZgrub"}}, {"BOOT/INFO", {:data, "Lepton"}}], 4096)
+    {:ok, bpb} = :file.pread(fd, 1024 * 1024, 512)
+    # 4096-byte sectors, 4 to a 16 KiB cluster; 256 sectors before it; all of it counted
+    <<_::binary-size(11), 4096::little-16, 4, 4::little-16, 2, 512::little-16, 0::16, 0xF8, _fat::little-16, _::binary-size(4), 256::little-32, total::little-32, _::binary>> = bpb
+    assert total == sectors
+    assert binary_part(bpb, 510, 2) == <<0x55, 0xAA>>
+    # (sparse files: their sizes, without the memory)
+    sized = fn mib ->
+      f = Path.join(tmp_dir("fits"), "big")
+      {:ok, h} = :file.open(f, [:write, :raw, :binary])
+      :ok = :file.pwrite(h, mib * 1024 * 1024 - 1, <<0>>)
+      :file.close(h)
+      [{"BOOT/BIG", {:path, f}}]
+    end
+
+    assert FAT16.fits?(sectors, sized.(400), 4096) == :ok
+    assert {:error, _, _} = FAT16.fits?(sectors, sized.(520), 4096)
+  end
+
+  @tag :native
+  test "Linux reads the FAT16 written with 4096-byte sectors" do
+    {path, fd} = image(600)
+    :ok = FAT16.format(fd, 0, 512 * 256, 0, [{"EFI/BOOT/BOOTAA64.EFI", {:data, "MZgrub"}}, {"BOOT/INFO", {:data, "Lepton 4K\n"}}], 4096)
+    :file.close(fd)
+    dir = tmp_dir("fat4k")
+    Enum.each(~w(loop vfat nls_cp437 nls_iso8859-1), &Lepton.Kmod.modprobe/1)
+    assert :ok = Lepton.Sys.mount("vfat", path, dir, "ro,loop")
+
+    try do
+      # (the names as the writer made them: linux-lts mounts FAT with utf8, case-sensitively)
+      assert File.read!(Path.join(dir, "BOOT/INFO")) == "Lepton 4K\n"
+      assert File.read!(Path.join(dir, "EFI/BOOT/BOOTAA64.EFI")) == "MZgrub"
+    after
+      Lepton.Sys.umount(dir)
+    end
+  end
+
+  test "a Mac's SSD (4096-byte sectors): Lepton goes into the free space after Asahi's EFI partition; nothing else moves" do
+    {_path, fd, disk} = mac_ssd()
+    layout = Lepton.Installer.places(disk)
+    whys = Map.new(layout.parts, &{&1.index, &1.why})
+    # iBoot's and the recovery containers, macOS's, Asahi's: none of them
+    for i <- 1..5, do: assert(whys[i] =~ "system partition", "partition #{i}: #{inspect(whys[i])}")
+    assert [%{kind: :free, first: free_first, last: free_last}] = layout.places
+    assert free_first == 3100 * 256 and free_last == 5600 * 256 - 1
+
+    before = GPT.read(fd, 4096)
+    keep = for {lba, n} <- [{0, 4096}, {6, 4 * 1024 * 1024}, {1000 * 256, 50_000}, {2600 * 256, 4 * 1024 * 1024}, {5600 * 256, 1024 * 1024}], do: hash4k(fd, lba, n)
+
+    Lepton.Installer.install_into(ctx(), disk, hd(layout.places), media("one"))
+
+    after_parts = GPT.read(fd, 4096)
+    for p <- before, do: assert(Enum.find(after_parts, &(&1.index == p.index)) == p)
+    assert for({lba, n} <- [{0, 4096}, {6, 4 * 1024 * 1024}, {1000 * 256, 50_000}, {2600 * 256, 4 * 1024 * 1024}, {5600 * 256, 1024 * 1024}], do: hash4k(fd, lba, n)) == keep
+    assert %{first_usable: 6} = GPT.header(fd, 4096)
+
+    assert %{index: 6, name: "LEPTON-OS", first: os_first, last: os_last} = os = Enum.find(after_parts, &(&1.name == "LEPTON-OS"))
+    assert os_first == 3100 * 256 and (os_last - os_first + 1) * 4096 == 512 * 1024 * 1024
+    assert %{index: 7, first: data_first, last: data_last} = data = Enum.find(after_parts, &(&1.name == "LEPTON-DATA"))
+    assert data_first == os_last + 1 and data_last <= free_last
+    # FAT16 in 4 KiB sectors; ext2's superblock 1 KiB into the data partition
+    assert {:ok, <<_::binary-11, 4096::little-16, _::binary>>} = :file.pread(fd, os_first * 4096, 16)
+    assert {:ok, <<_::binary-56, 0x53, 0xEF, _::binary>>} = :file.pread(fd, data_first * 4096 + 1024, 64)
+    {:ok, os_bytes} = :file.pread(fd, os_first * 4096, 4 * 1024 * 1024)
+    assert os_bytes =~ "INITRD-one"
+
+    assert %{os: %{index: 6}, data: ^data} = existing = Lepton.Installer.existing(disk)
+    assert {:ok, _, _} = Lepton.Installer.upgrade(ctx(), disk, existing, media("two"))
+    {:ok, os_bytes} = :file.pread(fd, os.first * 4096, 4 * 1024 * 1024)
+    assert os_bytes =~ "INITRD-two"
+    assert Lepton.Installer.places(disk).places == []
+  end
+
+  test "the Mac starts Lepton from its SSD: GRUB in Asahi's EFI partition, handing over to LEPTON-OS" do
+    esp = tmp_dir("asahiesp")
+    grub = Path.join(tmp_dir("grub"), "BOOTAA64.EFI")
+    File.write!(grub, "MZ lepton grub")
+
+    # Not one Asahi's installer made: left alone.
+    assert Lepton.Asahi.install_boot(esp, 6, grub) == {:error, :not_asahi}
+    refute File.exists?(Path.join(esp, "EFI"))
+
+    File.mkdir_p!(Path.join(esp, "m1n1"))
+    File.write!(Path.join(esp, "m1n1/boot.bin"), "m1n1")
+    assert Lepton.Asahi.install_boot(esp, 6, grub) == :ok
+    assert File.read!(Path.join(esp, "EFI/BOOT/BOOTAA64.EFI")) == "MZ lepton grub"
+    cfg = File.read!(Path.join(esp, "EFI/BOOT/grub.cfg"))
+    assert cfg == File.read!(Path.join(esp, "boot/grub/grub.cfg"))
+    assert cfg =~ ~s(set lepton_os="${lepton_disk},gpt6")
+    assert cfg =~ "configfile ($root)/boot/grub/grub.cfg"
+    assert File.read!(Path.join(esp, "m1n1/boot.bin")) == "m1n1"
+
+    # An EFI folder already there in another case is used, not doubled.
+    File.rm_rf!(Path.join(esp, "EFI"))
+    File.mkdir_p!(Path.join(esp, "efi/boot"))
+    assert Lepton.Asahi.install_boot(esp, 6, grub) == :ok
+    assert File.ls!(esp) |> Enum.filter(&(String.downcase(&1) == "efi")) |> length() == 1
+    assert Lepton.Asahi.fat_path(esp, "EFI/BOOT/x") =~ ~r{/efi/boot/x$}i
+
+    # Again (an upgrade): replaced. Another system's boot loader: kept.
+    File.write!(grub, "MZ newer")
+    assert Lepton.Asahi.install_boot(esp, 6, grub) == :ok
+    assert File.read!(Lepton.Asahi.fat_path(esp, "EFI/BOOT/BOOTAA64.EFI")) == "MZ newer"
+    File.write!(Lepton.Asahi.fat_path(esp, "EFI/BOOT/grub.cfg"), "search --label fedora\n")
+    assert {:error, "another system's" <> _} = Lepton.Asahi.install_boot(esp, 6, grub)
+    assert File.read!(Lepton.Asahi.fat_path(esp, "EFI/BOOT/grub.cfg")) == "search --label fedora\n"
+
+    # The partition m1n1 starts from, as the device tree names it.
+    dt = Path.join(tmp_dir("dt"), "esp")
+    File.write!(dt, "2d5f5b29-3d2c-4f0b-8f1e-6a1c2b3d4e5f\0")
+    assert Lepton.Asahi.boot_esp_guid(dt) == GPT.guid("2D5F5B29-3D2C-4F0B-8F1E-6A1C2B3D4E5F")
+    assert Lepton.Asahi.boot_esp_guid(Path.join(tmp_dir("dt"), "none")) == nil
+  end
+
+  defp hash4k(fd, lba, bytes) do
+    {:ok, data} = :file.pread(fd, lba * 4096, bytes)
+    :crypto.hash(:sha256, data)
+  end
 end

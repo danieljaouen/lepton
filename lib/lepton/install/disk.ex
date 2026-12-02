@@ -6,7 +6,12 @@ defmodule Lepton.Install.Disk do
 
   import Bitwise, only: [<<<: 2]
 
-  @doc "Candidate install targets: [%{name, path, bytes, model, removable}]."
+  @doc """
+  Candidate install targets: [%{name, path, bytes, sector, model,
+  removable}]. `sector` is the disk's logical sector size: 512, or 4096
+  on drives such as a Mac's internal SSD (its partition table counts in
+  those).
+  """
   def disks do
     case File.ls("/sys/block") do
       {:ok, names} ->
@@ -18,6 +23,7 @@ defmodule Lepton.Install.Disk do
             name: name,
             path: "/dev/" <> name,
             bytes: sectors * 512,
+            sector: logical_sector(name),
             model: read("/sys/block/#{name}/device/model") || read("/sys/block/#{name}/device/vendor") || "virtual disk",
             removable: read("/sys/block/#{name}/removable") == "1"
           }
@@ -27,6 +33,16 @@ defmodule Lepton.Install.Disk do
 
       _ ->
         []
+    end
+  end
+
+  @doc "A disk's logical sector size (512 when it isn't said)."
+  def sector(disk), do: Map.get(disk, :sector) || 512
+
+  defp logical_sector(name) do
+    case read("/sys/block/#{name}/queue/logical_block_size") do
+      s when s in ["512", "1024", "2048", "4096"] -> String.to_integer(s)
+      _ -> 512
     end
   end
 
@@ -85,8 +101,10 @@ end
 
 defmodule Lepton.Install.GPT do
   @moduledoc """
-  GUID Partition Table writer/reader (UEFI spec 2.x, 512-byte LBAs):
-  protective MBR, primary header and entry array, backup array and header.
+  GUID Partition Table writer/reader (UEFI spec 2.x): protective MBR,
+  primary header and entry array, backup array and header. LBAs are the
+  disk's logical sectors, 512 bytes unless `sector` says otherwise (4096
+  on a Mac's internal SSD).
   """
 
   @esp_type "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
@@ -103,10 +121,14 @@ defmodule Lepton.Install.GPT do
   at its own `index` (1-based: other systems' partitions keep their
   numbers). `type` is a GUID string or its 16 on-disk bytes; `guid` (the
   partition's own, on-disk bytes) and `attrs` are kept when given.
-  Returns [{byte_offset, binary}] to write.
+  Returns [{byte_offset, binary}] to write. `opts`: `sector` (the LBA
+  size, 512 by default) and `first_usable` (kept from the table being
+  rewritten; else the first LBA after the entries).
   """
-  def build(sectors, partitions, disk_guid \\ random_guid()) do
-    entry_lbas = div(@entries * @entry_size, 512)
+  def build(sectors, partitions, disk_guid \\ random_guid(), opts \\ []) do
+    ss = opts[:sector] || 512
+    entry_lbas = div(@entries * @entry_size + ss - 1, ss)
+    first_usable = opts[:first_usable] || 2 + entry_lbas
     last_usable = sectors - 1 - entry_lbas - 1
 
     slots =
@@ -129,33 +151,33 @@ defmodule Lepton.Install.GPT do
 
     entries_crc = :erlang.crc32(entries)
 
-    primary = header(1, sectors - 1, 2, last_usable, disk_guid, entries_crc)
-    backup = header(sectors - 1, 1, sectors - 1 - entry_lbas, last_usable, disk_guid, entries_crc)
+    primary = header(1, sectors - 1, 2, first_usable, last_usable, disk_guid, entries_crc, ss)
+    backup = header(sectors - 1, 1, sectors - 1 - entry_lbas, first_usable, last_usable, disk_guid, entries_crc, ss)
 
     [
-      {0, protective_mbr(sectors)},
-      {512, primary},
-      {1024, entries},
-      {(sectors - 1 - entry_lbas) * 512, entries},
-      {(sectors - 1) * 512, backup}
+      {0, protective_mbr(sectors, ss)},
+      {ss, primary},
+      {2 * ss, entries},
+      {(sectors - 1 - entry_lbas) * ss, entries},
+      {(sectors - 1) * ss, backup}
     ]
   end
 
-  defp header(my_lba, alt_lba, entries_lba, last_usable, disk_guid, entries_crc) do
+  defp header(my_lba, alt_lba, entries_lba, first_usable, last_usable, disk_guid, entries_crc, ss) do
     fields = fn crc ->
       <<"EFI PART", 0x00010000::little-32, 92::little-32, crc::little-32, 0::32, my_lba::little-64, alt_lba::little-64,
-        34::little-64, last_usable::little-64>> <>
+        first_usable::little-64, last_usable::little-64>> <>
         disk_guid <> <<entries_lba::little-64, @entries::little-32, @entry_size::little-32, entries_crc::little-32>>
     end
 
     crc = :erlang.crc32(fields.(0))
-    pad(fields.(crc), 512)
+    pad(fields.(crc), ss)
   end
 
-  defp protective_mbr(sectors) do
+  defp protective_mbr(sectors, ss) do
     size = min(sectors - 1, 0xFFFFFFFF)
     part = <<0, 0, 2, 0, 0xEE, 0xFF, 0xFF, 0xFF, 1::little-32, size::little-32>>
-    :binary.copy(<<0>>, 446) <> part <> :binary.copy(<<0>>, 48) <> <<0x55, 0xAA>>
+    pad(:binary.copy(<<0>>, 446) <> part <> :binary.copy(<<0>>, 48) <> <<0x55, 0xAA>>, ss)
   end
 
   @doc "Encode a GUID string in the mixed-endian on-disk layout."
@@ -185,9 +207,9 @@ defmodule Lepton.Install.GPT do
   Read partition entries from a device: [%{index, type, guid, attrs,
   name, first, last}] (`type` and `guid` as their on-disk bytes).
   """
-  def read(fd) do
-    with {:ok, <<"EFI PART", _::binary-size(64), entries_lba::little-64, count::little-32, size::little-32, _::binary>>} <- :file.pread(fd, 512, 92),
-         {:ok, data} <- :file.pread(fd, entries_lba * 512, count * size) do
+  def read(fd, ss \\ 512) do
+    with {:ok, <<"EFI PART", _::binary-size(64), entries_lba::little-64, count::little-32, size::little-32, _::binary>>} <- :file.pread(fd, ss, 92),
+         {:ok, data} <- :file.pread(fd, entries_lba * ss, count * size) do
       for {<<type::binary-size(16), uniq::binary-size(16), first::little-64, last::little-64, attrs::little-64, name::binary-size(72)>>, i} <-
             Enum.with_index(for(<<e::binary-size(^size) <- data>>, do: binary_part(e, 0, 128)), 1),
           type != :binary.copy(<<0>>, 16) do
@@ -198,11 +220,14 @@ defmodule Lepton.Install.GPT do
     end
   end
 
-  @doc "The table's header: `%{disk_guid, first_usable, last_usable}`, or nil (no GPT)."
-  def header(fd) do
-    case :file.pread(fd, 512, 92) do
-      {:ok, <<"EFI PART", _::binary-size(32), first::little-64, last::little-64, disk_guid::binary-16, _::binary>>} ->
-        %{disk_guid: disk_guid, first_usable: first, last_usable: last}
+  @doc """
+  The table's header, read with LBAs of `ss` bytes: `%{disk_guid,
+  first_usable, last_usable, entries, entry_size}`, or nil (no GPT there).
+  """
+  def header(fd, ss \\ 512) do
+    case :file.pread(fd, ss, 92) do
+      {:ok, <<"EFI PART", _::binary-size(32), first::little-64, last::little-64, disk_guid::binary-16, _::64, count::little-32, size::little-32, _::binary>>} ->
+        %{disk_guid: disk_guid, first_usable: first, last_usable: last, entries: count, entry_size: size}
 
       _ ->
         nil

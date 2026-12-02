@@ -4,11 +4,12 @@ defmodule Lepton.Install.FAT16 do
   writes files into it, streaming file contents (the kernel and initramfs
   are ~120 MB). Contiguous allocation, 8.3 names; clusters of 4 KiB, or
   bigger for partitions over 256 MiB (FAT16 counts at most 65,524).
+  Sectors are the disk's logical ones: 512 bytes, or 4096 on a Mac's
+  internal SSD (`ss`; a FAT's sectors can't be smaller than the disk's).
   """
 
   alias Lepton.Install.Disk
 
-  @sector 512
   @reserved 4
   @nfats 2
   @root_entries 512
@@ -16,47 +17,50 @@ defmodule Lepton.Install.FAT16 do
   @doc """
   `files`: [{"EFI/BOOT/BOOTAA64.EFI", {:path, src} | {:data, bin}}].
   `offset` is the partition's byte offset, `sectors` its length,
-  `hidden` its starting LBA.
+  `hidden` its starting LBA, all in sectors of `ss` bytes.
   """
-  def format(fd, offset, sectors, hidden, files) do
-    spc = sectors_per_cluster(sectors)
-    cluster = spc * @sector
-    root_sectors = div(@root_entries * 32, @sector)
+  def format(fd, offset, sectors, hidden, files, ss \\ 512) do
+    spc = sectors_per_cluster(sectors, ss)
+    cluster = spc * ss
+    root_sectors = div(@root_entries * 32 + ss - 1, ss)
     clusters_est = div(sectors, spc)
-    fat_sectors = div(clusters_est * 2 + 4 + @sector - 1, @sector)
+    fat_sectors = div(clusters_est * 2 + 4 + ss - 1, ss)
     data_start = @reserved + @nfats * fat_sectors + root_sectors
     clusters = div(sectors - data_start, spc)
     unless clusters in 4085..65524, do: raise("partition size not suitable for FAT16 (#{clusters} clusters)")
 
-    if fits?(sectors, files) != :ok, do: raise("files do not fit in the EFI partition")
+    if fits?(sectors, files, ss) != :ok, do: raise("files do not fit in the EFI partition")
     tree = build_tree(files)
     {tree, _next, chains} = allocate(tree, 2, %{}, cluster)
 
-    cluster_offset = fn c -> offset + (data_start + (c - 2) * spc) * @sector end
+    cluster_offset = fn c -> offset + (data_start + (c - 2) * spc) * ss end
 
     # Boot sector, FATs, root directory.
-    Disk.zero(fd, offset, data_start * @sector)
-    Disk.pwrite(fd, offset, boot_sector(sectors, spc, fat_sectors, hidden))
-    fat = encode_fat(chains, clusters + 2) |> pad(fat_sectors * @sector)
-    for i <- 0..(@nfats - 1), do: Disk.pwrite(fd, offset + (@reserved + i * fat_sectors) * @sector, fat)
-    Disk.pwrite(fd, offset + (@reserved + @nfats * fat_sectors) * @sector, dir_entries(tree, nil, nil, true))
+    Disk.zero(fd, offset, data_start * ss)
+    Disk.pwrite(fd, offset, boot_sector(sectors, spc, fat_sectors, hidden, ss))
+    fat = encode_fat(chains, clusters + 2) |> pad(fat_sectors * ss)
+    for i <- 0..(@nfats - 1), do: Disk.pwrite(fd, offset + (@reserved + i * fat_sectors) * ss, fat)
+    Disk.pwrite(fd, offset + (@reserved + @nfats * fat_sectors) * ss, dir_entries(tree, nil, nil, true))
 
     write_tree(fd, tree, nil, cluster_offset, cluster)
     :ok
   end
 
   @doc "Whether `files` fit in a partition of `sectors`: `:ok`, or `{:error, bytes_needed, bytes_free}`."
-  def fits?(sectors, files) do
-    spc = sectors_per_cluster(sectors)
-    cluster = spc * @sector
-    fat_sectors = div(div(sectors, spc) * 2 + 4 + @sector - 1, @sector)
-    clusters = div(sectors - (@reserved + @nfats * fat_sectors + div(@root_entries * 32, @sector)), spc)
+  def fits?(sectors, files, ss \\ 512) do
+    spc = sectors_per_cluster(sectors, ss)
+    cluster = spc * ss
+    fat_sectors = div(div(sectors, spc) * 2 + 4 + ss - 1, ss)
+    clusters = div(sectors - (@reserved + @nfats * fat_sectors + div(@root_entries * 32 + ss - 1, ss)), spc)
     {_tree, next, _} = allocate(build_tree(files), 2, %{}, cluster)
     if next - 2 <= clusters, do: :ok, else: {:error, (next - 2) * cluster, clusters * cluster}
   end
 
   # The smallest cluster (4 KiB up to 32 KiB) that FAT16 can count to the end of the partition.
-  defp sectors_per_cluster(sectors), do: Enum.find([8, 16, 32, 64], 64, &(div(sectors, &1) <= 65_000))
+  defp sectors_per_cluster(sectors, ss) do
+    choices = for bytes <- [4096, 8192, 16_384, 32_768], bytes >= ss, do: div(bytes, ss)
+    Enum.find(choices, List.last(choices), &(div(sectors, &1) <= 65_000))
+  end
 
   # tree: %{name => {:dir, sub} | {:file, source, size}} -> annotated with first clusters
   defp build_tree(files) do
@@ -154,9 +158,9 @@ defmodule Lepton.Install.FAT16 do
     for i <- 0..(n - 1), into: <<>>, do: <<Map.get(table, i, 0)::little-16>>
   end
 
-  defp boot_sector(sectors, spc, fat_sectors, hidden) do
+  defp boot_sector(sectors, spc, fat_sectors, hidden, ss) do
     bpb =
-      <<0xEB, 0x3C, 0x90, "LEPTON  ", @sector::little-16, spc, @reserved::little-16, @nfats, @root_entries::little-16,
+      <<0xEB, 0x3C, 0x90, "LEPTON  ", ss::little-16, spc, @reserved::little-16, @nfats, @root_entries::little-16,
         0::little-16, 0xF8, fat_sectors::little-16, 63::little-16, 255::little-16, hidden::little-32,
         sectors::little-32, 0x80, 0, 0x29, 0x4C455054::little-32, "LEPTON ESP ", "FAT16   ">>
 

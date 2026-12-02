@@ -85,7 +85,7 @@ defmodule Lepton.Asahi do
 
       try do
         with :ok <- Lepton.Sys.mount("vfat", dev, dir, "ro"),
-             {:ok, cpio} <- File.read(Path.join(dir, @firmware)) do
+             {:ok, cpio} <- File.read(fat_path(dir, @firmware)) do
           {:ok, unpack(cpio, dest), dev}
         else
           _ -> nil
@@ -164,6 +164,120 @@ defmodule Lepton.Asahi do
     end
 
     :ok
+  end
+
+  # -- starting Lepton from the internal SSD ----------------------------------------------------
+
+  @doc """
+  The partition m1n1 starts systems from: its GUID (on-disk bytes), from
+  the device tree m1n1 hands the kernel (`chosen/asahi,efi-system-partition`),
+  or nil.
+  """
+  def boot_esp_guid(file \\ "/proc/device-tree/chosen/asahi,efi-system-partition") do
+    with {:ok, text} <- File.read(file),
+         uuid = text |> String.trim_trailing(<<0>>) |> String.trim(),
+         true <- uuid =~ ~r/^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$/ do
+      Lepton.Install.GPT.guid(uuid)
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "Is the mounted FAT at `dir` an EFI partition Asahi's installer made (m1n1, or the Mac's firmware)?"
+  def asahi_esp?(dir), do: File.dir?(fat_path(dir, "m1n1")) or File.exists?(fat_path(dir, @firmware))
+
+  @doc """
+  `rel` under `dir` as the FAT there spells it: each part that exists in
+  another case (`efi/boot` for `EFI/BOOT`) as it is; the rest as given.
+  FAT names ignore case, but Linux mounts them case-sensitively with
+  utf8 (linux-lts's default): this keeps one EFI folder, not two.
+  """
+  def fat_path(dir, rel) do
+    rel
+    |> Path.split()
+    |> Enum.reduce(dir, fn part, at ->
+      found =
+        case File.ls(at) do
+          {:ok, names} -> Enum.find(names, &(String.downcase(&1) == String.downcase(part)))
+          _ -> nil
+        end
+
+      Path.join(at, found || part)
+    end)
+  end
+
+  @mark "# Written by lepton-install"
+
+  @doc """
+  Make a Mac start Lepton from its internal SSD. A Mac starts other
+  systems only from the EFI partition Asahi's installer made (m1n1, then
+  U-Boot, which starts `EFI/BOOT/BOOTAA64.EFI` there). Lepton's GRUB
+  (`grub_efi`) goes there, with a configuration (`boot_cfg/1`) that hands
+  over to Lepton's own, on partition `os_index` of the same disk.
+
+  `dir` is that partition, mounted. `:ok`; `{:error, :not_asahi}` when it
+  isn't one Asahi's installer made; or `{:error, reason}` when another
+  system's boot loader is already there (it is left as it is).
+  """
+  def install_boot(dir, os_index, grub_efi) do
+    efi = fat_path(dir, "EFI/BOOT/BOOTAA64.EFI")
+    cfg = fat_path(dir, "EFI/BOOT/grub.cfg")
+    ours? = match?({:ok, @mark <> _}, File.read(cfg))
+
+    cond do
+      not asahi_esp?(dir) ->
+        {:error, :not_asahi}
+
+      File.exists?(efi) and not ours? ->
+        {:error, "another system's boot loader is in the Mac's EFI partition (EFI/BOOT/BOOTAA64.EFI); it was left as it is, so the Mac doesn't start Lepton from its SSD"}
+
+      true ->
+        text = boot_cfg(os_index)
+
+        with :ok <- File.mkdir_p(Path.dirname(efi)),
+             {:ok, _} <- File.copy(grub_efi, efi),
+             :ok <- File.write(cfg, text),
+             :ok <- File.mkdir_p(fat_path(dir, "boot/grub")),
+             :ok <- File.write(fat_path(dir, "boot/grub/grub.cfg"), text) do
+          :ok
+        end
+    end
+  end
+
+  @doc """
+  GRUB's configuration in Asahi's EFI partition: Lepton's OS partition is
+  partition `os_index` of the disk GRUB started from; its menu follows.
+  With a Lepton USB drive plugged in, a short menu first offers that
+  drive instead (to upgrade Lepton, or to start it when the SSD's won't).
+  """
+  def boot_cfg(os_index) do
+    """
+    #{@mark}: this Mac starts Lepton from partition #{os_index}
+    # of this disk (LEPTON-OS). Lepton's own menu comes next.
+    if regexp --set=1:lepton_disk '^([^,]+),' "$root"; then
+      set lepton_os="${lepton_disk},gpt#{os_index}"
+    else
+      search --no-floppy --file --set=lepton_os /boot/info
+    fi
+    export lepton_os
+
+    if search --no-floppy --file --set=lepton_usb /.disk/info; then
+      export lepton_usb
+      set timeout=5
+      set default=0
+      menuentry "Lepton on this Mac's SSD" {
+        set root="$lepton_os"
+        configfile ($root)/boot/grub/grub.cfg
+      }
+      menuentry "Lepton from the USB drive (to upgrade, or when the SSD's won't start)" {
+        set root="$lepton_usb"
+        configfile ($root)/boot/grub/grub.cfg
+      }
+    else
+      set root="$lepton_os"
+      configfile ($root)/boot/grub/grub.cfg
+    fi
+    """
   end
 
   @doc """

@@ -40,10 +40,12 @@ it is.
    ```
 
 2. When it asks what to install, choose **UEFI environment only (m1n1 +
-   U-Boot + ESP)**. It makes room next to macOS (a few hundred megabytes
-   is enough) and copies the Mac's own firmware for Wi-Fi and Bluetooth
-   to the new EFI partition (`vendorfw/firmware.cpio`), which Lepton reads
-   at boot.
+   U-Boot + ESP)**. It makes room next to macOS, and copies the Mac's own
+   firmware for Wi-Fi and Bluetooth to the new EFI partition
+   (`vendorfw/firmware.cpio`), which Lepton reads at boot. To install
+   Lepton on the Mac's SSD later, give it room for that too: 10 GB or
+   more (it leaves what it doesn't use as free space). To run Lepton from
+   USB drives only, a few hundred megabytes is enough.
 3. Follow its steps to the end. They include shutting down, starting
    again while holding the power button, and confirming the new system
    in the startup options. This is Apple's way of letting another system
@@ -61,17 +63,31 @@ it is.
 3. GRUB starts Lepton with the Asahi kernel. The live system runs in RAM,
    as it does in UTM.
 
-## Install to an external drive
+## Install Lepton
 
-To keep your files, run `lepton-install` and install to an external
-drive (a USB drive or SSD, the one you booted from or another one), then
-start from it as above. (The Asahi kernel can't mount the ISO's
-filesystem, ISO 9660, so on a Mac `lepton-install` reads the files it
-needs from the USB drive itself and copies them to memory first; that
-takes a moment longer.) The installed drive carries both kernels, so it
-starts on a Mac and in a VM alike, and upgrades (`lepton-install
---upgrade`) replace both. Other partitions on the drive, macOS's
-included, are left as they are.
+To keep your files, start Lepton from the USB drive and run
+`lepton-install`. It offers two kinds of place:
+
+- **The Mac's SSD**, in the free space Asahi's installer left next to
+  macOS (1 GiB or more). Lepton makes its two partitions there and puts
+  its boot loader in the EFI partition Asahi's installer made, so from
+  then on the Mac starts Lepton when you choose that system at startup.
+  macOS and every other partition stay as they are, and Lepton never
+  offers to erase the SSD.
+- **An external drive** (a USB drive or SSD, the one you booted from or
+  another one), started from as above.
+
+(The Asahi kernel can't mount the ISO's filesystem, ISO 9660, so on a
+Mac `lepton-install` reads the files it needs from the USB drive itself
+and copies them to memory first; that takes a moment longer.) An
+installed Lepton carries both kernels, so an external drive starts on a
+Mac and in a VM alike, and upgrades (`lepton-install --upgrade`) replace
+both. Other partitions, macOS's included, are left as they are.
+
+To upgrade Lepton on the SSD, start the new release's USB drive: with it
+plugged in, a short menu at startup offers "Lepton from the USB drive".
+Or run `lepton-install --iso lepton.iso` with the downloaded ISO from
+the installed system.
 
 A drive Lepton was installed on before mid-November 2026 has a smaller
 OS partition (200 MiB, named "EFI System" rather than `LEPTON-OS`) with
@@ -79,9 +95,12 @@ no room for the Asahi kernel. Upgrades there
 leave it out and say so, so that drive starts in a VM but not on a Mac.
 To start one on a Mac, install it afresh.
 
-On a Mac, `lepton-install` never offers the internal disk, and refuses
-it when you name it. macOS lives there, and a Mac whose internal disk
-was erased starts nothing until it is restored from another Mac.
+On a Mac, `lepton-install` never erases the SSD, and refuses `--erase`
+there. macOS lives on it, and a Mac whose SSD was erased starts nothing
+until it is restored from another Mac. Its partitions (iBoot's, macOS's,
+recovery's and Asahi's) are never offered either. If another system's
+boot loader is already in Asahi's EFI partition (Asahi Linux, say),
+Lepton leaves it there and says so.
 
 ## What works, and what doesn't yet
 

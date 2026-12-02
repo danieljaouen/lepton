@@ -17,9 +17,12 @@ empty partition or free space, never into EFI, Apple or Microsoft
 system partitions or one with files in it. Name a PARTITION to choose
 the place yourself.
 
-On a Mac with Apple silicon (booted with the Asahi kernel) the internal
-disk, macOS's, is never offered and is refused when named: Lepton
-installs to an external drive there.
+On a Mac with Apple silicon (booted with the Asahi kernel) Lepton goes
+into free space on the Mac's SSD (left by Asahi's installer) or on an
+external drive. The SSD is never erased (`--erase` is refused there),
+and its own partitions are never offered. Installed on the SSD, Lepton's
+boot loader goes in the EFI partition Asahi's installer made, so the
+Mac starts Lepton from there.
 
 ## OPTIONS
 

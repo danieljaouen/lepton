@@ -194,7 +194,15 @@ defmodule Lepton.Installer do
          {:ok, account} <- account(ctx, opts) do
       if place == :disk, do: install(ctx, disk, media), else: install_into(ctx, disk, place, media)
       create_account(ctx, disk, account)
+      mac = mac_internal?(disk) && mac_boot(ctx, disk, media)
       where = if place == :disk, do: disk.path, else: "#{disk.path}, alongside the partitions already there"
+
+      start =
+        case mac do
+          :ok -> "2. Unplug the USB drive. Start the Mac holding the power button and choose\n     the icon Asahi's installer added (it starts Lepton from the SSD from now on)."
+          m when is_binary(m) -> "2. The Mac can't start Lepton from its SSD yet: #{m}"
+          _ -> "2. In UTM: remove the ISO (CD/DVD -> Clear), then start the VM again.\n     With QEMU: boot without -cdrom."
+        end
 
       IO.puts(ctx, """
 
@@ -202,8 +210,7 @@ defmodule Lepton.Installer do
 
       Next steps:
         1. poweroff
-        2. In UTM: remove the ISO (CD/DVD -> Clear), then start the VM again.
-           With QEMU: boot without -cdrom.
+        #{start}
         3. Log in as #{account.name}. Use sudo for administration (sudo poweroff).
            On first boot you'll be offered a short tutorial.
 
@@ -222,10 +229,15 @@ defmodule Lepton.Installer do
   defp run_upgrade(ctx, disk, existing, media, iso_file?) do
     case upgrade(ctx, disk, existing, media) do
       {:ok, from, to} ->
+        # (a Mac's SSD: GRUB in Asahi's EFI partition, this release's)
+        if mac_internal?(disk), do: mac_boot(ctx, disk, media)
+
         next =
-          if iso_file?,
-            do: "Restart (sudo reboot) to start the new release.",
-            else: "Power off (sudo poweroff), remove the ISO (in UTM: CD/DVD -> Clear) and start the VM again."
+          cond do
+            iso_file? -> "Restart (sudo reboot) to start the new release."
+            mac_internal?(disk) -> "Power off (sudo poweroff), unplug the USB drive and start the Mac again."
+            true -> "Power off (sudo poweroff), remove the ISO (in UTM: CD/DVD -> Clear) and start the VM again."
+          end
 
         IO.puts(ctx, """
 
@@ -328,33 +340,21 @@ defmodule Lepton.Installer do
 
   defp pick_disk(ctx, rest) do
     media_dev = media_device()
-    # On a Mac with Apple silicon, never its internal disk (macOS's): erased,
-    # the Mac starts nothing until restored from another Mac.
-    mac = Lepton.Asahi.mac?()
-    disks = Disk.disks() |> Enum.reject(&(&1.path == media_dev or &1.bytes < 512 * 1024 * 1024 or (mac and Lepton.Asahi.internal_disk?(&1.name))))
+    # (a Mac's internal SSD is offered too, but only its free space and
+    # empty partitions: mode/5 and where/3 never erase it)
+    disks = Disk.disks() |> Enum.reject(&(&1.path == media_dev or &1.bytes < 512 * 1024 * 1024))
 
     case {rest, disks} do
       {[path | _], _} ->
-        found = {Enum.find(Disk.disks(), &(&1.path == path)), partition_of(path)}
-
-        internal? =
-          mac and
-            case found do
-              {%{name: name}, _} -> Lepton.Asahi.internal_disk?(name)
-              {nil, {disk_name, _}} -> Lepton.Asahi.internal_disk?(disk_name)
-              _ -> false
-            end
-
-        case found do
-          _ when internal? -> {:error, "#{path} is on this Mac's internal disk, where macOS lives: on a Mac, Lepton installs to an external drive (a USB drive or SSD)"}
+        case {Enum.find(Disk.disks(), &(&1.path == path)), partition_of(path)} do
           {nil, {disk_name, index}} -> {:ok, Enum.find(Disk.disks(), &(&1.name == disk_name)), index}
           {nil, nil} -> {:error, "no such disk or partition: #{path}"}
           {d, _} -> {:ok, d}
         end
 
       {[], []} ->
-        if mac,
-          do: {:error, "no external drive found: on a Mac, Lepton installs to a USB drive or SSD (never the internal disk, macOS's). Plug one in and run lepton-install again."},
+        if Lepton.Asahi.mac?(),
+          do: {:error, "no drive found to install to: Lepton goes into free space on this Mac's SSD (made by Asahi's installer), or on a USB drive or SSD"},
           else: {:error, "no suitable disk found. In UTM add a drive (Drives -> New -> VirtIO, 4 GB or more), then boot again."}
 
       {[], [only]} ->
@@ -370,7 +370,15 @@ defmodule Lepton.Installer do
             IO.puts(ctx, "Available disks:")
 
             Enum.with_index(many, 1)
-            |> Enum.each(fn {d, i} -> IO.puts(ctx, "  #{i}) #{d.path}  #{Disk.human(d.bytes)}  #{d.model}#{if existing(d), do: "  (Lepton is installed)", else: ""}") end)
+            |> Enum.each(fn {d, i} ->
+              note = cond do
+                existing(d) -> "  (Lepton is installed)"
+                mac_internal?(d) -> "  (this Mac's SSD: its free space only; macOS stays)"
+                true -> ""
+              end
+
+              IO.puts(ctx, "  #{i}) #{d.path}  #{Disk.human(d.bytes)}  #{d.model}#{note}")
+            end)
 
             case ask(ctx, "Install to which disk? [1-#{length(many)}]: ") do
               nil ->
@@ -472,7 +480,7 @@ defmodule Lepton.Installer do
     case Disk.open_read(disk.path) do
       {:ok, fd} ->
         try do
-          parts = GPT.read(fd)
+          parts = GPT.read(fd, Disk.sector(disk))
           data = Enum.find(parts, &(&1.name == "LEPTON-DATA"))
 
           # LEPTON-OS; on disks from before it was named, the EFI system
@@ -500,8 +508,10 @@ defmodule Lepton.Installer do
   defp mode(ctx, disk, partition, opts, yes) do
     found = existing(disk)
     own? = own_disk?(disk)
+    internal? = mac_internal?(disk)
 
     cond do
+      internal? and opts["erase"] -> {:error, "#{disk.path} is this Mac's SSD, where macOS lives: Lepton never erases it, it only goes into free space there (or an empty partition)"}
       opts["upgrade"] && found == nil -> {:error, "Lepton isn't installed on #{disk.path} (to install it: lepton-install #{disk.path})"}
       opts["upgrade"] -> {:ok, {:upgrade, found}}
       (opts["erase"] || partition) && own? -> {:error, "#{disk.path}'s data partition is in use (Lepton mounted it at boot), so it can only be upgraded. To erase it, start the ISO again and choose \"live: leave installed disks alone\" in the boot menu"}
@@ -509,9 +519,13 @@ defmodule Lepton.Installer do
       opts["erase"] -> {:ok, :install}
       found != nil and (yes or own?) -> {:ok, {:upgrade, found}}
       found != nil -> ask_mode(ctx, disk, found)
-      true -> where(ctx, disk, yes)
+      true -> where(ctx, disk, yes, internal?)
     end
   end
+
+  @doc false
+  # A Mac's internal SSD (Apple's NVMe), where macOS lives.
+  def mac_internal?(disk), do: Lepton.Asahi.mac?() and Lepton.Asahi.internal_disk?(Path.basename(disk.path))
 
   defp into_partition(disk, index) do
     layout = places(disk)
@@ -527,25 +541,28 @@ defmodule Lepton.Installer do
   end
 
   # A disk without Lepton: where to put it.
-  defp where(ctx, disk, yes) do
+  defp where(ctx, disk, yes, internal?) do
     layout = places(disk)
 
     cond do
+      # (a Mac's SSD whose partition table can't be read is never taken for blank)
+      internal? and layout.parts == [] -> {:error, "#{disk.path}'s partition table (this Mac's SSD) can't be read, so Lepton leaves it alone"}
+      internal? and layout.places == [] -> {:error, "#{disk.path} (this Mac's SSD) has no free space for Lepton (1 GiB or more). Make room with Asahi's installer in macOS (\"UEFI environment only\"), then run lepton-install again"}
       layout.parts == [] and not layout.mbr -> {:ok, :install}
       yes and layout.places != [] -> {:ok, {:into, hd(layout.places)}}
       yes -> {:error, "#{disk.path} has no empty partition or free space for Lepton (1 GiB or more). To erase the whole disk: lepton-install --erase #{disk.path}"}
-      true -> ask_place(ctx, disk, layout)
+      true -> ask_place(ctx, disk, layout, internal?)
     end
   end
 
-  defp ask_place(ctx, disk, layout) do
+  defp ask_place(ctx, disk, layout, internal?) do
     IO.puts(ctx, "\n#{disk.path} (#{Disk.human(disk.bytes)}, #{disk.model}) has:")
 
     if layout.mbr and layout.parts == [],
       do: IO.puts(ctx, "  an MBR partition table (Lepton installs alongside GPT ones only)"),
       else: for(p <- layout.parts, do: IO.puts(ctx, "  #{part_name(disk, p.index)}  #{String.pad_leading(Disk.human(p.bytes), 9)}  #{p.what}"))
 
-    choices = Enum.map(layout.places, &{:into, &1}) ++ [:erase]
+    choices = Enum.map(layout.places, &{:into, &1}) ++ if(internal?, do: [], else: [:erase])
 
     IO.puts(ctx, "\nWhere should Lepton go?")
 
@@ -589,7 +606,7 @@ defmodule Lepton.Installer do
       b -> " (build #{b})"
     end}.
       u) Upgrade it: replace Lepton with this release, keep your files, apps,
-         accounts and settings (the data partition, #{Disk.human((found.data.last - found.data.first + 1) * 512)})
+         accounts and settings (the data partition, #{Disk.human((found.data.last - found.data.first + 1) * Disk.sector(disk))})
       e) Erase the disk and install from scratch
     """)
 
@@ -694,6 +711,50 @@ defmodule Lepton.Installer do
     end
   end
 
+  # A Mac's SSD: Lepton's GRUB goes in the EFI partition Asahi's installer
+  # made, which is where the Mac starts other systems from (the one m1n1
+  # names first). :ok, or why it couldn't (Lepton is installed all the same).
+  defp mac_boot(ctx, disk, media) do
+    with %{os: os} <- existing(disk) do
+      {:ok, fd} = Disk.open_read(disk.path)
+      parts = try do GPT.read(fd, Disk.sector(disk)) after :file.close(fd) end
+      want = Lepton.Asahi.boot_esp_guid()
+      esps = parts |> Enum.filter(&(&1.type == GPT.guid(GPT.esp_type()) and &1.index != os.index)) |> Enum.sort_by(&(&1.guid != want))
+      grub = Path.join(media, "EFI/BOOT/BOOTAA64.EFI")
+      dir = "/run/install/asahi-esp"
+      File.mkdir_p!(dir)
+
+      result =
+        Enum.reduce_while(esps, {:error, :not_asahi}, fn p, acc ->
+          dev = partition_device(disk, p.index)
+
+          if dev && Lepton.Sys.mount("vfat", dev, dir, "rw") == :ok do
+            r = try do Lepton.Asahi.install_boot(dir, os.index, grub) after Lepton.Sys.umount(dir) end
+            if r == {:error, :not_asahi}, do: {:cont, acc}, else: {:halt, {r, dev}}
+          else
+            {:cont, acc}
+          end
+        end)
+
+      case result do
+        {:ok, dev} ->
+          step(ctx, "The Mac starts Lepton from its SSD: GRUB is in the EFI partition Asahi's installer made (#{dev})")
+          :ok
+
+        {{:error, why}, _dev} ->
+          IO.err(ctx, "lepton-install: #{why}")
+          why
+
+        {:error, :not_asahi} ->
+          why = "no EFI partition from Asahi's installer was found on #{disk.path} (run it in macOS: \"UEFI environment only\")"
+          IO.err(ctx, "lepton-install: #{why}")
+          why
+      end
+    else
+      _ -> "Lepton's partitions weren't found on #{disk.path}"
+    end
+  end
+
   defp wait_for_partition(_disk, 0), do: nil
 
   defp wait_for_partition(disk, tries) do
@@ -709,12 +770,15 @@ defmodule Lepton.Installer do
 
   @doc "Install afresh: partition `disk`, write the OS partition and format the data partition."
   def install(ctx, disk, media) do
-    sectors = div(disk.bytes, 512)
-    os_first = 2048
-    os_last = os_first + @os_mib * 2048 - 1
+    ss = Disk.sector(disk)
+    mib = div(1024 * 1024, ss)
+    sectors = div(disk.bytes, ss)
+    os_first = mib
+    os_last = os_first + @os_mib * mib - 1
     data_first = os_last + 1
-    data_last = sectors - 34 - 1
-    data_last = data_last - rem(data_last - data_first + 1, 8)
+    # (the backup table: its entries, then its header)
+    data_last = sectors - div(16_384, ss) - 1 - 1
+    data_last = data_last - rem(data_last - data_first + 1, per_block(ss))
 
     {:ok, fd} = Disk.open(disk.path)
 
@@ -726,14 +790,14 @@ defmodule Lepton.Installer do
       for {off, data} <- GPT.build(sectors, [
             %{type: GPT.esp_type(), name: "LEPTON-OS", first: os_first, last: os_last},
             %{type: GPT.linux_type(), name: "LEPTON-DATA", first: data_first, last: data_last}
-          ]),
+          ], GPT.random_guid(), sector: ss),
           do: Disk.pwrite(fd, off, data)
 
       step(ctx, "Writing Lepton to LEPTON-OS (FAT16 EFI system partition: GRUB, kernel and initramfs)")
-      write_os(fd, os_first, os_last - os_first + 1, os_files(media))
+      write_os(fd, os_first, os_last - os_first + 1, os_files(media), ss)
 
-      step(ctx, "Formatting LEPTON-DATA (ext2, #{Disk.human((data_last - data_first + 1) * 512)})")
-      Ext2.format(fd, data_first * 512, (data_last - data_first + 1) * 512)
+      step(ctx, "Formatting LEPTON-DATA (ext2, #{Disk.human((data_last - data_first + 1) * ss)})")
+      Ext2.format(fd, data_first * ss, (data_last - data_first + 1) * ss)
       :file.sync(fd)
       step(ctx, "Done")
     after
@@ -747,7 +811,8 @@ defmodule Lepton.Installer do
 
   # Partition types that are never Lepton's to take, whatever is in them:
   # EFI system, BIOS boot, Microsoft reserved and recovery, and Apple's
-  # (APFS, HFS+, boot, recovery, Core Storage).
+  # (APFS, HFS+, boot, recovery, Core Storage; and on Macs with Apple
+  # silicon, the iBoot system and recovery containers).
   @system_types [
     "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
     "21686148-6449-6E6F-744E-656564454649",
@@ -757,7 +822,9 @@ defmodule Lepton.Installer do
     "48465300-0000-11AA-AA11-00306543ECAC",
     "426F6F74-0000-11AA-AA11-00306543ECAC",
     "5265636F-7665-11AA-AA11-00306543ECAC",
-    "53746F72-6167-11AA-AA11-00306543ECAC"
+    "53746F72-6167-11AA-AA11-00306543ECAC",
+    "69646961-6700-11AA-AA11-00306543ECAC",
+    "52637672-7900-11AA-AA11-00306543ECAC"
   ]
 
   @doc """
@@ -771,15 +838,16 @@ defmodule Lepton.Installer do
   """
   def places(disk) do
     {:ok, fd} = Disk.open_read(disk.path)
+    ss = Disk.sector(disk)
 
     try do
-      header = GPT.header(fd)
-      parts = if header, do: GPT.read(fd), else: []
+      header = GPT.header(fd, ss)
+      parts = if header, do: GPT.read(fd, ss), else: []
 
       described =
         for p <- parts do
-          {fs, label} = FS.detect(fn off, len -> read_at(fd, p.first * 512 + off, len) end)
-          bytes = (p.last - p.first + 1) * 512
+          {fs, label} = FS.detect(fn off, len -> read_at(fd, p.first * ss + off, len) end)
+          bytes = (p.last - p.first + 1) * ss
           system? = Enum.any?(@system_types, &(GPT.guid(&1) == p.type))
 
           {what, why} =
@@ -794,7 +862,7 @@ defmodule Lepton.Installer do
           Map.merge(p, %{bytes: bytes, what: what, why: why})
         end
 
-      free = if header, do: free_space(header, parts), else: []
+      free = if header, do: free_space(header, parts, ss), else: []
       takeable = for p <- described, p.why == nil, do: %{kind: :partition, index: p.index, first: p.first, last: p.last, bytes: p.bytes, what: p.what}
 
       %{parts: described, places: Enum.sort_by(takeable, &(-&1.bytes)) ++ Enum.sort_by(free, &(-&1.bytes)), mbr: header == nil and mbr_partitions?(fd)}
@@ -815,7 +883,7 @@ defmodule Lepton.Installer do
   end
 
   # Gaps between partitions (aligned to 1 MiB) of 1 GiB or more.
-  defp free_space(header, parts) do
+  defp free_space(header, parts, ss) do
     used = parts |> Enum.map(&{&1.first, &1.last}) |> Enum.sort()
 
     {gaps, at} =
@@ -824,12 +892,15 @@ defmodule Lepton.Installer do
       end)
 
     for {first, last} <- Enum.reverse([{at, header.last_usable} | gaps]),
-        first = align(first, 2048),
-        (last - first + 1) * 512 >= @min_bytes,
-        do: %{kind: :free, index: nil, first: first, last: last, bytes: (last - first + 1) * 512, what: "free space"}
+        first = align(first, div(1024 * 1024, ss)),
+        (last - first + 1) * ss >= @min_bytes,
+        do: %{kind: :free, index: nil, first: first, last: last, bytes: (last - first + 1) * ss, what: "free space"}
   end
 
   defp align(n, a), do: div(n + a - 1, a) * a
+
+  # Sectors in one of ext2's 4 KiB blocks (the data partition holds whole ones).
+  defp per_block(ss), do: max(div(4096, ss), 1)
 
   # An MBR (not a protective one) with partitions in it.
   defp mbr_partitions?(fd) do
@@ -867,16 +938,18 @@ defmodule Lepton.Installer do
   """
   def install_into(ctx, disk, place, media) do
     {:ok, fd} = Disk.open(disk.path)
-    sectors = div(disk.bytes, 512)
+    ss = Disk.sector(disk)
+    mib = div(1024 * 1024, ss)
+    sectors = div(disk.bytes, ss)
 
     try do
-      header = GPT.header(fd)
-      kept = Enum.reject(GPT.read(fd), &(&1.index == place[:index]))
-      first = align(place.first, 2048)
-      os_last = first + @os_mib * 2048 - 1
+      header = GPT.header(fd, ss) || raise("#{disk.path}'s partition table can't be read")
+      kept = Enum.reject(GPT.read(fd, ss), &(&1.index == place[:index]))
+      first = align(place.first, mib)
+      os_last = first + @os_mib * mib - 1
       data_first = os_last + 1
-      data_last = place.last - rem(place.last - data_first + 1, 8)
-      if data_last - data_first + 1 < 256 * 2048, do: raise("not enough room for Lepton there")
+      data_last = place.last - rem(place.last - data_first + 1, per_block(ss))
+      if data_last - data_first + 1 < 256 * mib, do: raise("not enough room for Lepton there")
 
       # LEPTON-OS takes the partition's number; LEPTON-DATA the first free one.
       taken = MapSet.new(kept, & &1.index)
@@ -893,13 +966,13 @@ defmodule Lepton.Installer do
       step(ctx, "Writing the partition table (keeping #{length(kept)} partition#{if length(kept) == 1, do: "", else: "s"} as they are)")
 
       # (the MBR stays: the disk's other systems may rely on theirs)
-      for {off, data} <- GPT.build(sectors, partitions, header.disk_guid), off != 0, do: Disk.pwrite(fd, off, data)
+      for {off, data} <- GPT.build(sectors, partitions, header.disk_guid, sector: ss, first_usable: header.first_usable), off != 0, do: Disk.pwrite(fd, off, data)
 
       step(ctx, "Writing Lepton to LEPTON-OS (FAT16 EFI system partition: GRUB, kernel and initramfs)")
-      write_os(fd, first, os_last - first + 1, os_files(media))
+      write_os(fd, first, os_last - first + 1, os_files(media), ss)
 
-      step(ctx, "Formatting LEPTON-DATA (ext2, #{Disk.human((data_last - data_first + 1) * 512)})")
-      Ext2.format(fd, data_first * 512, (data_last - data_first + 1) * 512)
+      step(ctx, "Formatting LEPTON-DATA (ext2, #{Disk.human((data_last - data_first + 1) * ss)})")
+      Ext2.format(fd, data_first * ss, (data_last - data_first + 1) * ss)
       :file.sync(fd)
       step(ctx, "Done")
     after
@@ -917,20 +990,21 @@ defmodule Lepton.Installer do
   """
   def upgrade(ctx, disk, existing, media) do
     %{os: os} = existing
+    ss = Disk.sector(disk)
     sectors = os.last - os.first + 1
     files = os_files(media)
 
     # An OS partition from before (200 MiB) may not hold the Asahi kernel
     # as well: then it is left out (only the "on a Mac" entries need it).
     files =
-      if FAT16.fits?(sectors, files) != :ok and FAT16.fits?(sectors, os_files(media, false)) == :ok do
+      if FAT16.fits?(sectors, files, ss) != :ok and FAT16.fits?(sectors, os_files(media, false), ss) == :ok do
         step(ctx, "(the Asahi kernel, for Macs with Apple silicon, doesn't fit in #{disk.path}'s OS partition: left out)")
         os_files(media, false)
       else
         files
       end
 
-    case FAT16.fits?(sectors, files) do
+    case FAT16.fits?(sectors, files, ss) do
       {:error, need, free} ->
         {:error,
          "this release (#{Disk.human(need)}) doesn't fit in #{disk.path}'s OS partition (#{Disk.human(free)}). " <>
@@ -944,7 +1018,7 @@ defmodule Lepton.Installer do
         {:ok, fd} = Disk.open(disk.path)
 
         try do
-          write_os(fd, os.first, sectors, files)
+          write_os(fd, os.first, sectors, files, ss)
           :file.sync(fd)
         after
           :file.close(fd)
@@ -955,7 +1029,7 @@ defmodule Lepton.Installer do
     end
   end
 
-  defp write_os(fd, first, sectors, files), do: FAT16.format(fd, first * 512, sectors, first, files)
+  defp write_os(fd, first, sectors, files, ss), do: FAT16.format(fd, first * ss, sectors, first, files, ss)
 
   # What the OS partition holds: GRUB, its configuration, the kernel and
   # initramfs, and BOOT/INFO (the release and its build: a hash of the
