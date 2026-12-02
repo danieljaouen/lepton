@@ -145,9 +145,15 @@ Mac's firmware). A few things are different:
   there's no stand-in yet. A USB keyboard has them all.
 - **The keyboard:** Cmd is Super. To use it as Alt, run `keyboard
   swap-alt on` ([Languages and keyboards](keyboard.html#alt-and-super-cmd-swapped)).
-- Without Asahi's installer having copied the Mac's firmware, Wi-Fi and
-  Bluetooth don't work, and the log says so (`asahi: no
-  vendorfw/firmware.cpio ...`).
+- **Wi-Fi: use the Mac's own.** Its firmware is on the SSD, where
+  Asahi's installer copied it; Lepton looks for it for up to 45 seconds
+  after starting (the SSD comes up a little after the rest) and then
+  starts the Wi-Fi and Bluetooth chips with it. Without it they don't
+  work. **USB Wi-Fi adapters mostly don't work on a Mac yet**: the Asahi
+  kernel Lepton uses leaves out their drivers (Realtek, MediaTek,
+  Ralink, Atheros), though the same adapter works in UTM. When there's
+  no Wi-Fi, `wifi` says why: whether the Mac's firmware was found, any
+  USB device without a driver (its ID), and what the kernel said.
 
 To see what the kernel found, start the "verbose boot" entry for Macs,
 and look at `dmesg` and `lsmod` once Lepton runs.

@@ -117,4 +117,53 @@ defmodule Lepton.AsahiTest do
       assert Enum.any?(needs, &(&1 =~ "drm_dma_helper"))
     end
   end
+  test "with the Mac's firmware in place, its Wi-Fi and Bluetooth drivers let go of their chips, to start over with it" do
+    sys = tmp_dir("asahipci2")
+
+    for {dev, driver} <- [{"0000:01:00.0", "brcmfmac"}, {"0000:01:00.1", "hci_bcm4377"}, {"0000:00:00.0", "pcieport"}] do
+      File.mkdir_p!(Path.join(sys, "devices/#{dev}"))
+      File.mkdir_p!(Path.join(sys, "drivers/#{driver}"))
+      File.ln_s!(Path.join(sys, "drivers/#{driver}"), Path.join(sys, "devices/#{dev}/driver"))
+    end
+
+    assert Asahi.restart_devices(sys) == :ok
+    assert File.read!(Path.join(sys, "drivers/brcmfmac/unbind")) == "0000:01:00.0"
+    assert File.read!(Path.join(sys, "drivers/hci_bcm4377/unbind")) == "0000:01:00.1"
+    refute File.exists?(Path.join(sys, "drivers/pcieport/unbind"))
+  end
+
+  test "no Wi-Fi interface: the hints say why (the Mac's firmware, a USB device with no driver, what the kernel said)" do
+    usb = fn ->
+      [
+        %Lepton.USB{name: "usb1", vendor: "1d6b", product_id: "0002", class: "09", drivers: []},
+        %Lepton.USB{name: "1-1", vendor: "0bda", product_id: "c811", product: "802.11ac NIC", class: "00", drivers: []},
+        %Lepton.USB{name: "1-2", vendor: "05ac", product_id: "0274", product: "Keyboard", class: "00", drivers: ["usbhid"]}
+      ]
+    end
+
+    log = fn ->
+      [
+        "[    5.1] brcmfmac 0000:01:00.0: Direct firmware load for brcm/brcmfmac4378b1-pcie.apple,shikoku.bin failed with error -2",
+        "[    5.2] usb 1-1: new high-speed USB device number 2 using xhci-hcd",
+        "[    6.0] cfg80211: loaded regulatory.db is malformed or signature is missing/invalid"
+      ]
+    end
+
+    :persistent_term.put({Asahi, :firmware}, :missing)
+
+    try do
+      hints = Lepton.Wifi.hints(log, usb)
+      assert Enum.at(hints, 0) =~ "the Mac's Wi-Fi firmware wasn't found"
+      assert "USB device 0bda:c811 802.11ac NIC: no driver for it" in hints
+      refute Enum.any?(hints, &(&1 =~ "Keyboard" or &1 =~ "1d6b"))
+      assert "kernel: brcmfmac 0000:01:00.0: Direct firmware load for brcm/brcmfmac4378b1-pcie.apple,shikoku.bin failed with error -2" in hints
+      assert Enum.any?(hints, &(&1 =~ "regulatory.db is malformed"))
+      refute Enum.any?(hints, &(&1 =~ "new high-speed"))
+
+      :persistent_term.put({Asahi, :firmware}, {:ok, 12, "/dev/nvme0n1p4"})
+      assert hd(Lepton.Wifi.hints(fn -> [] end, fn -> [] end)) == "the Mac's Wi-Fi firmware: 12 files from /dev/nvme0n1p4"
+    after
+      :persistent_term.erase({Asahi, :firmware})
+    end
+  end
 end

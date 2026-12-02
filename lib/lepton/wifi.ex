@@ -337,8 +337,13 @@ defmodule Lepton.Wifi do
 
     wifi =
       case wireless_interfaces() do
-        [] -> ["wireless: no Wi-Fi hardware (UTM/QEMU have none; pass a USB Wi-Fi adapter through to the VM)"]
-        list -> Enum.map(list, &interface_line/1)
+        [] ->
+          if Lepton.Sys.qemu?(),
+            do: ["wireless: no Wi-Fi hardware (UTM/QEMU have none; pass a USB Wi-Fi adapter through to the VM)"],
+            else: ["wireless: no Wi-Fi interface"] ++ Enum.map(hints(), &("  " <> &1))
+
+        list ->
+          Enum.map(list, &interface_line/1)
       end
 
     saved = case networks() do
@@ -347,6 +352,43 @@ defmodule Lepton.Wifi do
     end
 
     (if wired == [], do: ["wired: no DHCP lease yet"], else: wired) ++ wifi ++ saved
+  end
+
+  @doc """
+  Why there may be no Wi-Fi interface: the Mac's firmware (Asahi's
+  installer copies it; `Lepton.Asahi.firmware_status/0`), USB devices
+  with no driver, and what the kernel said about Wi-Fi drivers and
+  firmware (`kernel_log` gives its lines; the kernel's, by default).
+  """
+  def hints(kernel_log \\ &kernel_log/0, usb \\ &Lepton.USB.devices/0) do
+    mac =
+      case Lepton.Asahi.firmware_status() do
+        nil -> []
+        :looking -> ["the Mac's Wi-Fi firmware: still being looked for on Asahi's EFI partition"]
+        :missing -> ["the Mac's Wi-Fi firmware wasn't found (vendorfw/firmware.cpio on Asahi's EFI partition: run Asahi's installer in macOS)"]
+        {:ok, n, from} -> ["the Mac's Wi-Fi firmware: #{n} files from #{from}"]
+      end
+
+    # (hubs have no driver of their own; nor the root hubs)
+    driverless =
+      for d <- usb.(), d.drivers == [], d.class != "09", not String.starts_with?(d.name, "usb"),
+          do: String.replace("USB device #{d.vendor}:#{d.product_id} #{d.product}: no driver for it", "  ", " ")
+
+    said =
+      kernel_log.()
+      |> Enum.filter(&(&1 =~ ~r/brcmf|rtw|rtl8|r8188|mt76|mt79|mt7601|ath9k|ath6k|carl9170|rt2x00|rt2800|p54|rsi_|mwifiex|cfg80211|wlan|firmware/i))
+      |> Enum.filter(&(&1 =~ ~r/fail|error|not found|unable|timed? ?out|missing|denied|invalid|-\d+\b/i))
+      |> Enum.take(-6)
+      |> Enum.map(&("kernel: " <> String.replace(&1, ~r/^\[\s*[\d.]+\]\s*/, "")))
+
+    mac ++ driverless ++ said
+  end
+
+  defp kernel_log do
+    case Lepton.Sys.shim("dmesg", []) do
+      {out, 0} -> String.split(out, "\n", trim: true)
+      _ -> []
+    end
   end
 
   defp interface_line(iface) do

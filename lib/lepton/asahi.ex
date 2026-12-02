@@ -53,25 +53,68 @@ defmodule Lepton.Asahi do
     end
   end
 
-  @doc "At boot, on a Mac: the Mac's firmware into /lib/firmware, then the waiting devices probed again."
+  # How long the Mac's firmware is looked for (seconds), and the drivers
+  # that ask for it (Wi-Fi, Bluetooth): restarted once it's there.
+  @firmware_wait 45
+  @firmware_drivers ~w(brcmfmac hci_bcm4377)
+
+  @doc """
+  At boot, on a Mac: the Mac's firmware into /lib/firmware, then its Wi-Fi
+  and Bluetooth started again with it. The firmware is on the SSD, which
+  comes up on its own time (its controller first boots a coprocessor), so
+  it's looked for in the background, every second for #{@firmware_wait}
+  seconds (`firmware_status/0` says how that went).
+  """
   def setup do
     if mac?() do
       # Apple's drivers come up in a longer chain than a VM's (the IOMMU,
       # PCIe, then the disk and Wi-Fi behind it, ...): more rounds of
-      # drivers by hardware ID, so the disk with the firmware is there.
+      # drivers by hardware ID.
       Lepton.Kmod.load_for_hardware()
-
-      case install_firmware() do
-        {:ok, n, from} ->
-          Logger.info("asahi: #{n} firmware files from #{from}")
-          reprobe()
-
-        :none ->
-          Logger.warning("asahi: no #{@firmware} on any EFI partition: Wi-Fi and Bluetooth need the Mac's firmware (set up the Mac with Asahi's installer)")
-      end
+      :persistent_term.put({__MODULE__, :firmware}, :looking)
+      spawn(fn -> firmware_loop(@firmware_wait) end)
     end
 
     :ok
+  end
+
+  @doc "The Mac's firmware: `:looking`, `{:ok, files, partition}`, `:missing`, or nil (not a Mac)."
+  def firmware_status, do: :persistent_term.get({__MODULE__, :firmware}, nil)
+
+  defp firmware_loop(0) do
+    :persistent_term.put({__MODULE__, :firmware}, :missing)
+    Logger.warning("asahi: no #{@firmware} on any EFI partition: Wi-Fi and Bluetooth need the Mac's firmware (set up the Mac with Asahi's installer)")
+  end
+
+  defp firmware_loop(n) do
+    case install_firmware() do
+      {:ok, count, from} ->
+        Logger.info("asahi: #{count} firmware files from #{from}")
+        :persistent_term.put({__MODULE__, :firmware}, {:ok, count, from})
+        # (a chip that came up after the boot's rounds has no driver loaded yet)
+        Lepton.Kmod.load_for_hardware()
+        restart_devices()
+
+      :none ->
+        Process.sleep(1000)
+        firmware_loop(n - 1)
+    end
+  end
+
+  @doc """
+  With the firmware in place: the Wi-Fi and Bluetooth chips' drivers let
+  go of them (they started without it, and gave up), and every device
+  without a driver is probed again, so they start over with it.
+  """
+  def restart_devices(sys \\ "/sys/bus/pci") do
+    for dev <- Path.wildcard(Path.join(sys, "devices/*")),
+        {:ok, link} <- [File.read_link(Path.join(dev, "driver"))],
+        driver = Path.basename(link),
+        driver in @firmware_drivers do
+      File.write(Path.join([sys, "drivers", driver, "unbind"]), Path.basename(dev))
+    end
+
+    reprobe(sys)
   end
 
   @doc """
