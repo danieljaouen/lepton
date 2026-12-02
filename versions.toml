@@ -3,7 +3,7 @@
 # builds.hex.pm) and Elixir (the build machine's, from Homebrew; its OTP
 # must be the same as the image's). `mix lepton.versions` compares them
 # with upstream; an update (on request, or tools/daily-update) moves them.
-kernel = "6.18.65-r0"
+kernel = "6.18.66-r0"
 # Macs with Apple silicon: postmarketOS's Asahi kernel for that Alpine
 # release (lib/lepton_build/sources.ex), 16K pages.
 asahi_kernel = "7.0.10_p2-r0"
