@@ -24,7 +24,11 @@ defmodule Lepton.Photon.Input do
   As on a Mac: a tap clicks (two fingers: the right button, three: the
   middle one), two fingers moving scroll (`{:wheel, _}` and `{:hwheel,
   _}`, which Photon turns natural or not), and pressing the pad with two
-  fingers on it is a right click. Touchpads on USB, Bluetooth and I2C
+  fingers on it is a right click. As on a Mac (and with libinput), a tap
+  while typing isn't a click: one whose touch starts within half a second
+  of a key press, or during which a key is pressed, is a palm resting by
+  the keyboard (modifiers don't count, so Ctrl+tap still clicks).
+  Pressing the pad still clicks, and the pointer still moves. Touchpads on USB, Bluetooth and I2C
   (laptops' built-in ones) all arrive the same way.
 
   Devices plugged in while Photon runs are picked up within a second.
@@ -56,6 +60,10 @@ defmodule Lepton.Photon.Input do
   # moving no more than this many pixels (of pointer movement).
   @tap_ms 200
   @tap_px 18
+  # Disable while typing: a tap this soon after a key press is a palm.
+  @typing_ms 500
+  # Modifier keys (Ctrl, Shift, Alt, Super, both sides) aren't typing.
+  @modifiers [29, 42, 54, 56, 97, 100, 125, 126]
   # Two-finger scrolling: one wheel step per this many pixels moved.
   @scroll_px 24
 
@@ -138,9 +146,17 @@ defmodule Lepton.Photon.Input do
   devices every second and starts a reader for each. A reader stops when
   its device goes away (the read fails), or after `target` has.
   """
-  def start(target), do: spawn(fn -> watch(target, Process.monitor(target), %{}) end)
+  def start(target) do
+    spawn(fn ->
+      # When a key was last pressed (event time, ms): the keyboards'
+      # readers set it, the touchpads' read it.
+      typed = :atomics.new(1, signed: true)
+      :atomics.put(typed, 1, -1_000_000)
+      watch(target, Process.monitor(target), %{}, typed)
+    end)
+  end
 
-  defp watch(target, ref, readers) do
+  defp watch(target, ref, readers, typed) do
     devices = devices()
     tablets = for {path, :tablet} <- devices, do: path
 
@@ -150,7 +166,7 @@ defmodule Lepton.Photon.Input do
           readers
         else
           kind = if kind == :tablet, do: {:tablet, Enum.find_index(tablets, &(&1 == path))}, else: kind
-          {pid, mref} = spawn_monitor(fn -> read(path, kind, target) end)
+          {pid, mref} = spawn_monitor(fn -> read(path, kind, target, typed) end)
           Map.put(readers, path, {pid, mref})
         end
       end)
@@ -160,20 +176,25 @@ defmodule Lepton.Photon.Input do
         :ok
 
       {:DOWN, mref, _, _, _} ->
-        watch(target, ref, Map.reject(readers, fn {_, {_, r}} -> r == mref end))
+        watch(target, ref, Map.reject(readers, fn {_, {_, r}} -> r == mref end), typed)
     after
-      @rescan -> watch(target, ref, readers)
+      @rescan -> watch(target, ref, readers, typed)
     end
   end
 
-  defp read(path, kind, target) do
+  defp read(path, kind, target, typed) do
     ref = Process.monitor(target)
 
     case :file.open(String.to_charlist(path), [:raw, :binary, :read]) do
-      {:ok, f} -> loop(f, device(f, kind), target, ref, %{})
+      {:ok, f} -> loop(f, device(f, kind), target, ref, typed, %{})
       _ -> :ok
     end
   end
+
+  @doc false
+  # A key pressed on a keyboard (not a modifier, not a repeat): typing.
+  def typing?(%{kind: :keyboard}, @ev_key, code, 1), do: code < 0x100 and code not in @modifiers
+  def typing?(_dev, _type, _code, _value), do: false
 
   # What decoding needs to know: the kind, and an absolute device's ranges.
   defp device(f, {:tablet, n}), do: %{device(f, :tablet) | index: n}
@@ -196,16 +217,19 @@ defmodule Lepton.Photon.Input do
 
   # One read returns one 24-byte input_event; a blocked read ends at the
   # next event, after which a reader whose Photon has gone stops.
-  defp loop(f, kind, target, ref, acc) do
+  defp loop(f, kind, target, ref, typed, acc) do
     receive do
       {:DOWN, ^ref, _, _, _} -> :file.close(f)
     after
       0 ->
         case :file.read(f, 24) do
           {:ok, <<sec::native-64, usec::native-64, type::native-16, code::native-16, value::native-signed-32>>} ->
-            {events, acc} = decode(type, code, value, kind, Map.put(acc, :time, sec * 1000 + div(usec, 1000)))
+            time = sec * 1000 + div(usec, 1000)
+            if typing?(kind, type, code, value), do: :atomics.put(typed, 1, time)
+            acc = if kind.kind == :touchpad, do: Map.put(acc, :typed, :atomics.get(typed, 1)), else: acc
+            {events, acc} = decode(type, code, value, kind, Map.put(acc, :time, time))
             Enum.each(events, &send(target, {:input, tag(&1, kind)}))
-            loop(f, kind, target, ref, acc)
+            loop(f, kind, target, ref, typed, acc)
 
           _ ->
             :file.close(f)
@@ -327,15 +351,18 @@ defmodule Lepton.Photon.Input do
     {events, {rx - h * @scroll_px, ry - v * @scroll_px}}
   end
 
-  # The fingers lifted: a tap when quick, still and not a press of the pad.
+  # The fingers lifted: a tap when quick, still, not a press of the pad,
+  # and not a palm while typing (`:typed`, when a key was last pressed,
+  # from the reader: from @typing_ms before the touch on).
   defp tap(acc) do
     acc = Map.drop(acc, [:lifted, :scroll])
 
     case acc[:tap] do
       %{t0: t0, moved: moved, fingers: n, pressed: false} when is_integer(t0) ->
         quick? = is_integer(acc[:time]) and acc[:time] - t0 <= @tap_ms
+        typing? = is_integer(acc[:typed]) and acc[:typed] > t0 - @typing_ms
         button = Enum.at([@btn_left, @btn_right, @btn_middle], min(n, 3) - 1)
-        events = if quick? and moved <= @tap_px, do: [{:button, button, true}, {:button, button, false}], else: []
+        events = if quick? and moved <= @tap_px and not typing?, do: [{:button, button, true}, {:button, button, false}], else: []
         {events, Map.delete(acc, :tap)}
 
       _ ->

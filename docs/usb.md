@@ -59,6 +59,9 @@ appears.
   clicks (a two-finger tap right-clicks, a three-finger tap
   middle-clicks), two fingers scroll (up and down, and sideways), and
   pressing the pad clicks (with two fingers on it, a right click).
+  While you type, taps are ignored (for half a second after a key, as on
+  a Mac), so a palm brushing the pad doesn't click; pressing the pad
+  still does.
   Scrolling follows `mouse scroll` (natural by default). Laptops'
   built-in touchpads and touchscreens, which sit on an I2C bus rather
   than USB, work too: HID over I2C (most of them, described by ACPI or

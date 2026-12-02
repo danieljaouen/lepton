@@ -221,7 +221,29 @@ defmodule Lepton.PhotonTest do
     assert {[], acc} = feed.(up.(7180, 0x14D), acc)
     # One finger: the left button.
     {[], acc} = feed.(down.(8000, 0x145, 100, 100), acc)
-    assert {[{:button, 0x110, true}], _} = feed.([{8100, 1, 0x110, 1}, {8100, 0, 0, 0}], acc)
+    assert {[{:button, 0x110, true}], acc} = feed.([{8100, 1, 0x110, 1}, {8100, 0, 0, 0}], acc)
+    {[{:button, 0x110, false}], acc} = feed.([{8150, 1, 0x110, 0}, {8150, 0, 0, 0}], acc)
+    {[], acc} = feed.(up.(8180, 0x145), acc)
+
+    # While typing, a tap is a palm: one starting within half a second of
+    # a key press (`:typed`, from the reader), or during which a key is
+    # pressed, doesn't click; long enough after, it does.
+    typing = fn events, acc, typed -> feed.(events, Map.put(acc, :typed, typed)) end
+    {[], acc} = typing.(down.(9000, 0x145, 100, 100), acc, 8700)
+    assert {[], acc} = typing.(up.(9080, 0x145), acc, 8700)
+    {[], acc} = typing.(down.(10_000, 0x145, 100, 100), acc, 9000)
+    assert {[], acc} = typing.(up.(10_080, 0x145), acc, 10_050)
+    {[], acc} = typing.(down.(11_000, 0x145, 100, 100), acc, 10_050)
+    {taps, _} = typing.(up.(11_080, 0x145), acc, 10_050)
+    assert taps == click.(0x110)
+
+    # Typing: a keyboard's key, not a modifier (Ctrl+tap still clicks), a release or a repeat.
+    kb = %{kind: :keyboard, index: 0}
+    assert Input.typing?(kb, 1, 30, 1)
+    refute Input.typing?(kb, 1, 29, 1)
+    refute Input.typing?(kb, 1, 30, 2)
+    refute Input.typing?(kb, 1, 30, 0)
+    refute Input.typing?(pad, 1, 0x110, 1)
   end
 
   test "the font: PSF glyphs, text rows, and PNG screenshots" do
