@@ -166,7 +166,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   def signature(s, info) do
-    {s.menu, s.hover, s.selected, s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.w, s.h, s.bar_w, clock(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
+    {s.menu, s.hover, s.selected, s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
   end
 
   @impl true
@@ -266,7 +266,8 @@ defmodule Lepton.Photon.WM.Classic do
       end)
 
     # The tray: the input source (with more than one), Wi-Fi (with Wi-Fi
-    # hardware), Bluetooth, the volume's speaker, the emoji picker and the clock.
+    # hardware), Bluetooth, the volume's speaker, the emoji picker, the
+    # battery (with one) and the clock.
     tray = tray(s)
     %{muted: muted} = sound()
     wifi = Lepton.Wifi.summary()
@@ -278,6 +279,7 @@ defmodule Lepton.Photon.WM.Classic do
     |> then(&if(tray.bluetooth, do: bt_icon(&1, tray.bluetooth + 2, 7, bt_on?()), else: &1))
     |> speaker(tray.speaker, 7, muted)
     |> smiley(tray.emoji, 7, s.emoji != nil)
+    |> then(&if(tray.battery, do: battery_icon(&1, tray.battery, 7, battery(), face), else: &1))
     |> Canvas.text(w - Canvas.text_width(clock()) - 13, 7, clock(), Render.rgb(@dark), face)
     |> layer(0, s.h - @taskbar)
   end
@@ -292,9 +294,42 @@ defmodule Lepton.Photon.WM.Classic do
         &elem(&1, 1)
       )
 
-    x = s.bar_w - Canvas.text_width(clock()) - 62 - 20 * length(icons)
+    battery_w = if b = battery(), do: 20 + Canvas.text_width(battery_label(b)) + 8, else: 0
+    x = s.bar_w - Canvas.text_width(clock()) - 62 - 20 * length(icons) - battery_w
     at = icons |> Enum.with_index() |> Map.new(fn {{name, _}, i} -> {name, x + 4 + 20 * i} end)
-    %{x: x, keyboard: at[:keyboard], wifi: at[:wifi], bluetooth: at[:bluetooth], speaker: x + 4 + 20 * length(icons), emoji: x + 24 + 20 * length(icons)}
+    %{x: x, keyboard: at[:keyboard], wifi: at[:wifi], bluetooth: at[:bluetooth], speaker: x + 4 + 20 * length(icons), emoji: x + 24 + 20 * length(icons),
+      battery: if(battery_w > 0, do: x + 44 + 20 * length(icons))}
+  end
+
+  # The battery (nil without one): what the tray shows of it.
+  defp battery do
+    case Lepton.Battery.status() do
+      nil -> nil
+      st -> Map.take(st, [:percent, :state])
+    end
+  end
+
+  defp battery_label(%{percent: p}), do: if(p, do: "#{p}%", else: "?%")
+
+  # A battery's outline, filled as full as it is (green while charging,
+  # red at 10% and below), and its percentage after it.
+  defp battery_icon(c, x, y, %{percent: p, state: state} = b, face) do
+    level = p || 0
+    fill_w = div(12 * level + 99, 100)
+    color = cond do
+      state in [:charging, :full, :not_charging] -> "#008000"
+      level <= 10 -> "#c00000"
+      true -> @dark
+    end
+
+    c
+    |> Canvas.fill(x, y + 3, 14, 1, Render.rgb(@dark))
+    |> Canvas.fill(x, y + 11, 14, 1, Render.rgb(@dark))
+    |> Canvas.fill(x, y + 3, 1, 9, Render.rgb(@dark))
+    |> Canvas.fill(x + 13, y + 3, 1, 9, Render.rgb(@dark))
+    |> Canvas.fill(x + 14, y + 5, 2, 5, Render.rgb(@dark))
+    |> Canvas.fill(x + 1, y + 4, fill_w, 7, Render.rgb(color))
+    |> Canvas.text(x + 19, y, battery_label(b), Render.rgb(@dark), face)
   end
 
   # The input source: EN, KO (Hangul; "A" when Korean types English), TH, ...

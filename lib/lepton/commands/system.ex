@@ -799,6 +799,68 @@ defmodule Lepton.Commands.System do
     end
   end
 
+  defcmd "battery", "the battery: how full, charging or not, and how long it lasts",
+    usage: "battery [-s]" do
+    case {args, Lepton.Battery.status()} do
+      {a, nil} when a in [[], ["-s"]] ->
+        IO.err(ctx, "battery: no battery (a desktop computer, or a virtual machine)")
+        1
+
+      {[], st} ->
+        IO.puts(ctx, "Battery: " <> Lepton.Battery.text(st))
+        0
+
+      {["-s"], st} ->
+        IO.puts(ctx, if(st.percent, do: "#{st.percent}%", else: "?%"))
+        0
+
+      _ ->
+        IO.err(ctx, "usage: battery [-s]")
+        2
+    end
+  end
+
+  defcmd "power", "the battery, and what the power key and closing the lid do (lid: the screen off, power off, or nothing)",
+    usage: "power [status] | lid [display-off | poweroff | nothing]" do
+    case args do
+      a when a in [[], ["status"]] ->
+        battery = case Lepton.Battery.status() do
+          nil -> "none"
+          st -> Lepton.Battery.text(st)
+        end
+
+        lid = %{"display-off" => "turns the screen off until it opens", "poweroff" => "powers off", "nothing" => "does nothing"}[Lepton.Power.lid_action()]
+        IO.puts(ctx, "Battery:    #{battery}\nPower key:  powers off cleanly (as poweroff)\nLid closed: #{lid} (power lid #{Lepton.Power.lid_action()})")
+        0
+
+      ["lid"] ->
+        IO.puts(ctx, Lepton.Power.lid_action())
+        0
+
+      ["lid", action] ->
+        cond do
+          not Lepton.Users.root?(ctx) ->
+            IO.err(ctx, "power: only root can change what the lid does (sudo power lid #{action})")
+            1
+
+          true ->
+            case Lepton.Power.set_lid_action(action) do
+              :ok ->
+                IO.puts(ctx, "Closing the lid now #{%{"display-off" => "turns the screen off", "poweroff" => "powers off", "nothing" => "does nothing"}[action]}.")
+                0
+
+              {:error, why} ->
+                IO.err(ctx, "power: #{why}")
+                2
+            end
+        end
+
+      _ ->
+        IO.err(ctx, "usage: power [status] | lid [display-off | poweroff | nothing]")
+        2
+    end
+  end
+
   defcmd "reboot", "reboot the machine", usage: "reboot", root: true do
     IO.puts(ctx, "Rebooting...")
     Process.sleep(200)

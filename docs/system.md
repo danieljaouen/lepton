@@ -149,7 +149,13 @@ one boot to the next.
 `poweroff` (also `halt`, `shutdown`) and `reboot` stop services, flush the
 data partition and remount it read-only first. They need root: `sudo
 poweroff`. UTM's **Request power down** does the same through the virtual
-power button.
+power button, as a laptop's power key does.
+
+On a laptop (a Mac with Apple silicon, say), `battery` shows the charge
+and the time left, and Lepton warns when it runs low (10%, then 5%).
+`power` shows the battery and what the power key and the lid do; closing
+the lid turns the screen off until it opens, and `sudo power lid
+poweroff` (or `nothing`) changes that.
 
 ## Terminals
 
@@ -237,4 +243,4 @@ message and `help` point here, to <https://trylepton.app/docs/>.
 mounts, drivers, DHCP, the shell, editor, multiplexer, git, packages and
 services. `--only TAG` and file arguments pick tests.
 
-<!-- commands: ps top kill pgrep pkill df du ncdu cloc free mount poweroff reboot resize pbcopy pbpaste iex elixir mix help man apropos whatis keys neofetch lepton-test -->
+<!-- commands: ps top kill pgrep pkill df du ncdu cloc free mount poweroff reboot battery power resize pbcopy pbpaste iex elixir mix help man apropos whatis keys neofetch lepton-test -->

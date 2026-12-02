@@ -108,6 +108,15 @@ What the Asahi kernel drives, Lepton uses: the internal display (through
 KMS), the keyboard and trackpad, USB, Wi-Fi and Bluetooth (with the
 Mac's firmware). A few things are different:
 
+- **The battery and the lid.** The kernel saves power by itself: the
+  CPU slows down when there's little to do, idle cores sleep, and parts
+  of the chip nothing uses are switched off. `battery` shows the charge
+  and the time left (the classic desktop's taskbar does too), and Lepton
+  warns at 10% and 5%. The power key powers off cleanly; closing the lid
+  turns the screen off until it opens (`power lid` changes that: power
+  off, or nothing). The Mac doesn't sleep yet, so with the lid closed it
+  keeps running.
+
 - **16 KB memory pages.** The Asahi kernel uses 16 KB pages where
   `linux-lts` uses 4 KB. Lepton itself doesn't mind. A few native
   programs that assume 4 KB pages can crash. Firefox is fine, but some
