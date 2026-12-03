@@ -99,7 +99,9 @@ installed system keeps `/var/log` on its data partition:
 
 - at each boot, the last boot's log moves to
   `/var/log/messages.previous`, so after a crash it shows what led up to
-  it;
+  it; the four boots before are `messages.previous.2` (two boots ago) to
+  `messages.previous.5`, so a problem a few restarts back can still be
+  looked into;
 - if Lepton itself stops, its crash dump goes to
   `/var/log/erl_crash.dump`.
 

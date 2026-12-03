@@ -115,4 +115,29 @@ defmodule Lepton.SystemTest do
     assert Lepton.Net.leases() != %{}
     assert {:ok, _} = :inet.getaddr(~c"github.com", :inet)
   end
+
+  # The logs of the last five boots stay (one wasn't enough to find what a
+  # boot a few restarts back had said).
+  test "boot logs: the last five boots' kept, each with its second part; the oldest goes" do
+    dir = tmp_dir("bootlogs")
+    boot = fn label, big? ->
+      File.write!(Path.join(dir, "messages"), label)
+      if big?, do: File.write!(Path.join(dir, "messages.0"), label <> "-part0")
+      :ok = Lepton.Init.keep_boot_logs(dir)
+    end
+
+    # (boot 2 passed 4 MiB: a second part)
+    for n <- 1..7, do: boot.("boot#{n}", n == 2)
+    files = dir |> File.ls!() |> Enum.sort()
+    assert files == ["messages.previous", "messages.previous.2", "messages.previous.3", "messages.previous.4", "messages.previous.5"]
+    assert for(f <- files, do: File.read!(Path.join(dir, f))) == ["boot7", "boot6", "boot5", "boot4", "boot3"]
+
+    # boot 2's second part went with it; one now moves along with its boot.
+    boot.("boot8", true)
+    assert File.read!(Path.join(dir, "messages.previous.0")) == "boot8-part0"
+    boot.("boot9", false)
+    refute File.exists?(Path.join(dir, "messages.previous.0"))
+    assert File.read!(Path.join(dir, "messages.previous.2.0")) == "boot8-part0"
+    assert File.read!(Path.join(dir, "messages.previous.2")) == "boot8"
+  end
 end

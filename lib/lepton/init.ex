@@ -268,12 +268,40 @@ defmodule Lepton.Init do
   defp keep_log do
     dir = "/persist/log"
     File.mkdir_p!(dir)
-    for f <- ["messages", "messages.0"], do: File.rename(Path.join(dir, f), Path.join(dir, String.replace(f, "messages", "messages.previous")))
+    keep_boot_logs(dir)
     :logger.remove_handler(:lepton_file)
     File.cp("/var/log/messages", Path.join(dir, "messages"))
     Sys.shim("mount", ["-o", "bind", dir, "/var/log"])
     log_to_file()
     System.put_env("ERL_CRASH_DUMP", "/var/log/erl_crash.dump")
+  end
+
+  @doc """
+  At boot, the logs of the last `boots` boots kept in `dir`: the last
+  boot's `messages` becomes `messages.previous`, the one before
+  `messages.previous.2`, and so on to `messages.previous.5`; the oldest
+  goes. A boot's second part (`.0`: its log passed 4 MiB) moves with it.
+  (One previous boot wasn't enough to find what a boot that went wrong,
+  a few restarts back, had said.)
+  """
+  def keep_boot_logs(dir, boots \\ 5) do
+    name = fn
+      0 -> "messages"
+      1 -> "messages.previous"
+      n -> "messages.previous.#{n}"
+    end
+
+    for n <- boots..0//-1, part <- ["", ".0"] do
+      from = Path.join(dir, name.(n) <> part)
+
+      cond do
+        # (the oldest kept goes, its second part too)
+        n == boots -> File.rm(from)
+        true -> File.rename(from, Path.join(dir, name.(n + 1) <> part))
+      end
+    end
+
+    :ok
   end
 
   # Disks are probed asynchronously; give an installed disk time to appear.
