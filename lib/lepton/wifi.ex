@@ -434,6 +434,18 @@ defmodule Lepton.Wifi do
   @doc "Manage `iface` again."
   def manage(iface), do: call({:manage, iface})
 
+  @doc """
+  The data partition is mounted (at boot, `Lepton.Init`): the saved
+  networks are the installed system's now. Until then, Lepton as PID 1
+  starts no wpa_supplicant: one started earlier read the initramfs's
+  empty file and never joined a saved network (a Mac's Wi-Fi can be up
+  before the data partition is). Any already running reads them again.
+  """
+  def reload do
+    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, :reload, 30_000)
+    :ok
+  end
+
   defp call(msg) do
     if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, msg, 10_000), else: {:error, :not_running}
   end
@@ -442,7 +454,8 @@ defmodule Lepton.Wifi do
   def init(_opts) do
     # Only on a booted Lepton (not `mix test` on a Mac) with the supplicant.
     if Lepton.Sys.native?() and File.exists?(@supplicant), do: send(self(), :tick)
-    {:ok, %{supplicants: %{}, ifindex: %{}, configured: MapSet.new(), dhcp: %{}, released: MapSet.new(), networks: [], scanning: nil}}
+    # (ready: the saved networks are there to read; as PID 1, once the data partition is mounted: reload/0)
+    {:ok, %{supplicants: %{}, ifindex: %{}, configured: MapSet.new(), dhcp: %{}, released: MapSet.new(), networks: [], scanning: nil, ready: not Lepton.Sys.pid1?()}}
   end
 
   @impl true
@@ -472,6 +485,13 @@ defmodule Lepton.Wifi do
     {:reply, :ok, %{st | released: MapSet.put(st.released, iface)}}
   end
 
+  def handle_call(:reload, _from, st) do
+    for iface <- Map.keys(st.supplicants), do: ctrl(iface, "RECONFIGURE")
+    st = %{st | ready: true}
+    st = Enum.reduce(to_start(st, managed(st)), st, &start_supplicant(&2, &1))
+    {:reply, :ok, st}
+  end
+
   def handle_call({:manage, iface}, _from, st) do
     send(self(), :tick)
     {:reply, :ok, %{st | released: MapSet.delete(st.released, iface)}}
@@ -490,7 +510,7 @@ defmodule Lepton.Wifi do
       end)
 
     st = Enum.reduce(Map.keys(st.supplicants) -- ifaces, st, &stop_supplicant(&2, &1))
-    st = Enum.reduce(ifaces -- Map.keys(st.supplicants), st, &start_supplicant(&2, &1))
+    st = Enum.reduce(to_start(st, ifaces), st, &start_supplicant(&2, &1))
     {:noreply, ifaces |> Enum.reduce(st, &check_dhcp(&2, &1)) |> publish()}
   end
 
@@ -544,6 +564,11 @@ defmodule Lepton.Wifi do
   end
 
   def handle_info(_msg, st), do: {:noreply, st}
+
+  @doc false
+  # The interfaces that need a supplicant started: none before the saved networks are there (reload/0).
+  def to_start(%{ready: false}, _ifaces), do: []
+  def to_start(st, ifaces), do: ifaces -- Map.keys(st.supplicants)
 
   defp managed(st), do: wireless_interfaces() |> Enum.reject(&MapSet.member?(st.released, &1))
 

@@ -114,6 +114,18 @@ defmodule Lepton.WifiTest do
     assert Lepton.Wifi.replaced(%{"wlan0" => 3, "wlan1" => 7}, %{"wlan0" => 3, "wlan1" => 9}) == ["wlan1"]
   end
 
+  test "no wpa_supplicant before the saved networks are there (the data partition), then one per interface" do
+    # (a Mac's Wi-Fi can be up before the data partition: a supplicant then
+    # read the initramfs's empty file and never joined a saved network)
+    assert Lepton.Wifi.to_start(%{ready: false, supplicants: %{}}, ["wlan0"]) == []
+    assert Lepton.Wifi.to_start(%{ready: true, supplicants: %{}}, ["wlan0"]) == ["wlan0"]
+    assert Lepton.Wifi.to_start(%{ready: true, supplicants: %{"wlan0" => :port}}, ["wlan0", "wlan1"]) == ["wlan1"]
+
+    # The manager is ready: at once when it isn't PID 1 (tests, hosted), else after the mount (reload/0, again here).
+    assert Lepton.Wifi.reload() == :ok
+    assert :sys.get_state(Lepton.Wifi).ready
+  end
+
   test "choosing a saved network: its id in wpa_supplicant's list" do
     list = "network id / ssid / bssid / flags\n0\thome\tany\t\n1\tBob's Wi-Fi\tany\t[CURRENT]\n"
     assert Wifi.network_id(list, "Bob's Wi-Fi") == "1"
