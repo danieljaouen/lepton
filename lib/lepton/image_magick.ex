@@ -13,9 +13,9 @@ defmodule Lepton.ImageMagick do
   ImageMagick looks for its format modules and settings where Alpine put
   them (`/usr/lib/ImageMagick-7...`); the app lives in its own folder, so
   the environment points it there (`MAGICK_CODER_MODULE_PATH` and the
-  others). Its standard error goes to a file of its own and is shown
-  after it, so an image written to standard output (`png:-`) comes
-  through unmixed.
+  others; for HEIC, libheif's decoder plugins: `LIBHEIF_PLUGIN_PATH`).
+  Its standard error goes to a file of its own and is shown after it, so
+  an image written to standard output (`png:-`) comes through unmixed.
   """
 
   alias Lepton.Apps
@@ -51,6 +51,9 @@ defmodule Lepton.ImageMagick do
       "MAGICK_CODER_FILTER_PATH" => Path.join(modules, "filters"),
       "MAGICK_CONFIGURE_PATH" => types <> ":" <> config,
       "FONTCONFIG_FILE" => fonts,
+      # HEIC and AVIF: libheif decodes them with plugins (libde265 for
+      # HEVC, dav1d for AV1), which it looks for where Alpine put them.
+      "LIBHEIF_PLUGIN_PATH" => Path.join(p, "usr/lib/libheif"),
       # PDF and PostScript: Ghostscript, which ImageMagick runs as `gs`
       # (first on the path), with its resources where the app has them.
       "PATH" => Path.join(p, "usr/bin") <> ":" <> (ctx.env["PATH"] || "/bin"),

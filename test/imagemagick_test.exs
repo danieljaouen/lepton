@@ -15,6 +15,13 @@ defmodule Lepton.ImageMagickTest do
     end
   end
 
+  test "HEIC (iPhone photos): libheif finds its HEVC decoder in the app, not in /usr/lib" do
+    if ImageMagick.installed?() do
+      env = ImageMagick.env(%Lepton.Ctx{env: %{}, cwd: tmp_dir("im-heic")})
+      assert File.exists?(Path.join(env["LIBHEIF_PLUGIN_PATH"], "libheif-libde265.so"))
+    end
+  end
+
   test "with ImageMagick: make, crop, resize, convert, identify, mogrify; text; errors on stderr; binary to stdout" do
     if ImageMagick.installed?() do
       dir = tmp_dir("im-run")

@@ -168,6 +168,17 @@ defmodule Lepton.PhotonTest do
     {[], acc} = feed.([{1, 0x14A, 0}, {0, 0, 0}, {1, 0x14A, 1}, {3, 0, 900}, {0, 0, 0}], acc)
     assert {[{:button, 0x110, true}], _} = feed.([{1, 0x110, 1}, {0, 0, 0}], acc)
 
+    # A report with only X (evdev sends the axes that changed: a finger
+    # landing on a Mac's trackpad), then Y: no crash; it moves on X alone
+    # until there is a Y to move from.
+    {[], acc} = feed.([{1, 0x14A, 1}, {3, 0, 100}, {0, 0, 0}], %{})
+    {moved, acc} = feed.([{3, 0, 150}, {3, 1, -5146}, {0, 0, 0}], acc)
+    assert [{:motion, dx, +0.0}] = moved
+    assert_in_delta dx, 30.0, 0.001
+    {moved, _} = feed.([{3, 1, -5136}, {0, 0, 0}], acc)
+    assert [{:motion, +0.0, dy}] = moved
+    assert_in_delta dy, 6.0, 0.001
+
     assert Input.bitmap("120013") == 0x120013
     assert Input.bitmap("1 0") == Bitwise.bsl(1, 64)
   end

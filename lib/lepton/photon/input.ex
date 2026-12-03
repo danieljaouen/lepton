@@ -320,11 +320,14 @@ defmodule Lepton.Photon.Input do
     y = acc[:ay] || ly
     {events, _} = decode(@ev_syn, 0, 0, %{dev | kind: :mouse}, Map.take(acc, [:dx, :dy, :wheel, :hwheel]))
 
-    # Movement while the finger is down, scaled to pixels.
+    # Movement while the finger is down, scaled to pixels. An axis moves
+    # only once it has a position to move from: a report may carry X
+    # without Y (evdev sends the axes that changed), and `last` then
+    # has none for Y.
     {dx, dy} =
-      if acc[:touch] != false and lx != nil and x != nil and {x, y} != {lx, ly} do
+      if acc[:touch] != false and acc[:last] != nil and {x, y} != {lx, ly} do
         {sx, sy} = touch_scale(dev)
-        {(x - lx) * sx, (y - ly) * sy}
+        {if(x && lx, do: (x - lx) * sx, else: 0.0), if(y && ly, do: (y - ly) * sy, else: 0.0)}
       else
         {0, 0}
       end
