@@ -116,6 +116,8 @@ defmodule Lepton.Init do
       Lepton.Bridge.start_all()
       Lepton.Pkg.load_installed()
       Lepton.Power.start()
+      # A MacBook Pro's Touch Bar: brightness and volume (only on Macs that have one)
+      Lepton.TouchBar.start()
       Lepton.Net.start_background()
       Lepton.Services.boot()
       wait_for_consoles()

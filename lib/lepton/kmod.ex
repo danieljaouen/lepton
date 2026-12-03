@@ -6,7 +6,7 @@ defmodule Lepton.Kmod do
   `finit_module(2)` goes through `Lepton.Sys.insmod/2`.
 
   There is no udev: `load_for_hardware/0` matches the `modalias` of every
-  USB, SDIO, PCI, platform, I2C, SPI, HID and virtio device against
+  USB, SDIO, PCI, platform, I2C, SPI, HID, virtio and MIPI DSI device against
   `modules.alias` and loads the drivers, which is how Wi-Fi adapters
   (including ones plugged in later), SD card slots, card readers, sound
   cards, keyboards and mice that need their own HID driver (Apple,
@@ -97,14 +97,16 @@ defmodule Lepton.Kmod do
     end
   end
 
-  @hotplug_buses ~w(usb sdio pci platform i2c spi hid virtio)
+  # (mipi-dsi: panels behind a display controller's DSI link, as a
+  # MacBook Pro's Touch Bar is)
+  @hotplug_buses ~w(usb sdio pci platform i2c spi hid virtio mipi-dsi)
   # Platform, I2C and SPI devices' aliases are by name, by device tree
   # compatible string (of:) or by ACPI ID (acpi:, as laptops describe
   # their I2C controllers and HID-over-I2C touchpads: PNP0C50).
   @alias_prefixes ~w(usb sdio pci platform i2c spi of acpi hid virtio)
 
   @doc """
-  Load the drivers for USB, SDIO, PCI, platform, I2C, SPI, HID and virtio
+  Load the drivers for USB, SDIO, PCI, platform, I2C, SPI, HID, virtio and MIPI DSI
   devices present now, again for the devices those drivers bring (up to
   `rounds` times). Returns the modules loaded.
   """
@@ -167,14 +169,33 @@ defmodule Lepton.Kmod do
     end
   end
 
-  def device_aliases do
+  @doc """
+  The `modalias` of every device on the buses above (`/sys/bus`). A bus
+  whose devices have no `modalias` file (mipi-dsi: a MacBook Pro's Touch
+  Bar panel) has it in their `uevent` (`MODALIAS=`).
+  """
+  def device_aliases(sys \\ "/sys/bus") do
     for bus <- @hotplug_buses,
-        file <- Path.wildcard("/sys/bus/#{bus}/devices/*/modalias"),
-        {:ok, text} <- [File.read(file)],
-        alias = String.trim(text),
-        alias != "",
+        dir <- Path.wildcard(Path.join([sys, bus, "devices", "*"])),
+        alias = modalias(dir),
+        alias != nil,
         uniq: true,
         do: alias
+  end
+
+  defp modalias(dir) do
+    case File.read(Path.join(dir, "modalias")) do
+      {:ok, text} ->
+        if String.trim(text) != "", do: String.trim(text)
+
+      _ ->
+        with {:ok, text} <- File.read(Path.join(dir, "uevent")),
+             [_, alias] <- Regex.run(~r/^MODALIAS=(.+)$/m, text) do
+          String.trim(alias)
+        else
+          _ -> nil
+        end
+    end
   end
 
   @doc "Modules whose aliases match a device's `modalias`."

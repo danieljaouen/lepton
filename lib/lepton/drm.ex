@@ -220,11 +220,20 @@ defmodule Lepton.DRM do
     {:ok, preferred || hd(modes)}
   end
 
+  # The buffer's rows are a multiple of this many pixels (64 bytes): a
+  # MacBook Pro's Touch Bar (adpdrm, 60 pixels wide) shows a buffer of
+  # 240-byte rows sheared, thin lines smeared into dots, and one of
+  # 256-byte rows right (Asahi's tiny-dfr makes its buffer 64 wide too).
+  # The display shows the mode's width of each row.
+  @row_align 16
+
   defp dumb(drm) do
-    with {:ok, got, _} <- call(drm, @create_dumb, <<drm.height::little-32, drm.width::little-32, 32::little-32, 0::32, 0::32, 0::32, 0::64>>),
+    bw = div(drm.width + @row_align - 1, @row_align) * @row_align
+
+    with {:ok, got, _} <- call(drm, @create_dumb, <<drm.height::little-32, bw::little-32, 32::little-32, 0::32, 0::32, 0::32, 0::64>>),
          <<_::binary-size(16), handle::little-32, pitch::little-32, size::little-64>> = got,
          drm = %{drm | handle: handle, pitch: pitch, size: size},
-         {:ok, got, _} <- call(drm, @addfb, <<0::32, drm.width::little-32, drm.height::little-32, pitch::little-32, 32::little-32, 24::little-32, handle::little-32>>),
+         {:ok, got, _} <- call(drm, @addfb, <<0::32, bw::little-32, drm.height::little-32, pitch::little-32, 32::little-32, 24::little-32, handle::little-32>>),
          <<fb::little-32, _::binary>> = got,
          drm = %{drm | fb: fb},
          {:ok, got, _} <- call(drm, @map_dumb, <<handle::little-32, 0::32, 0::64>>),

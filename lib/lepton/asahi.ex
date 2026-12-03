@@ -94,6 +94,9 @@ defmodule Lepton.Asahi do
         # (a chip that came up after the boot's rounds has no driver loaded yet)
         Lepton.Kmod.load_for_hardware()
         restart_devices()
+        # A MacBook Pro's Touch Bar (apple-z2, on SPI) gave up without its
+        # firmware too (apple/dfrmtfw-*.bin).
+        reprobe("/sys/bus/spi")
 
       :none ->
         Process.sleep(1000)
@@ -235,7 +238,7 @@ defmodule Lepton.Asahi do
     if rel == "" or ".." in parts or String.starts_with?(rel, "/"), do: nil, else: Path.join(dest, rel)
   end
 
-  @doc "Ask the kernel to probe again every PCI device without a driver (Wi-Fi, Bluetooth: they wanted their firmware)."
+  @doc "Ask the kernel to probe again every device on a bus (PCI, SPI) without a driver (Wi-Fi, Bluetooth, the Touch Bar: they wanted their firmware)."
   def reprobe(sys \\ "/sys/bus/pci") do
     for dev <- Path.wildcard(Path.join(sys, "devices/*")), not File.exists?(Path.join(dev, "driver")) do
       File.write(Path.join(sys, "drivers_probe"), Path.basename(dev))

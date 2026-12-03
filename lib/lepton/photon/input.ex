@@ -85,6 +85,8 @@ defmodule Lepton.Photon.Input do
     abs? = bit?(ev, @ev_abs) and bit?(bits(caps, "abs"), 0)
 
     cond do
+      # (a MacBook Pro's Touch Bar: Lepton.TouchBar's, not a pointer)
+      Lepton.TouchBar.input?(Path.join(caps, "..")) -> nil
       abs? and pointer? and bit?(key, @btn_tool_finger) -> :touchpad
       abs? and (bit?(key, @btn_left) or bit?(key, @btn_touch)) -> :tablet
       bit?(ev, @ev_rel) and bit?(bits(caps, "rel"), 0) -> :mouse

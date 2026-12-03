@@ -188,6 +188,34 @@ defmodule Lepton.Commands.Desktop do
     end
   end
 
+  defcmd "brightness", "the screen's brightness: show it, set it (0-100, +N, -N)",
+    usage: "brightness [N | +N | -N | up | down]" do
+    result =
+      case args do
+        [] -> Lepton.Brightness.status()
+        ["up"] -> Lepton.Brightness.change(5)
+        ["down"] -> Lepton.Brightness.change(-5)
+        ["+" <> n] -> with {d, ""} <- Integer.parse(n), do: Lepton.Brightness.change(d), else: (_ -> :usage)
+        ["-" <> n] -> with {d, ""} <- Integer.parse(n), do: Lepton.Brightness.change(-d), else: (_ -> :usage)
+        [n] -> with {v, ""} when v in 0..100 <- Integer.parse(String.trim_trailing(n, "%")), do: Lepton.Brightness.set(v), else: (_ -> :usage)
+        _ -> :usage
+      end
+
+    case result do
+      {:ok, st} ->
+        IO.puts(ctx, "Brightness: #{st.percent}% (#{st.name})")
+        0
+
+      {:error, reason} ->
+        IO.err(ctx, "brightness: #{reason}")
+        1
+
+      :usage ->
+        IO.err(ctx, "usage: brightness [N | +N | -N | up | down]")
+        2
+    end
+  end
+
   @doc """
   `play` with WAV files only: Lepton plays them itself, no FFmpeg needed
   (the media player, `Lepton.Commands.Media`, sends them here). C-c stops.
