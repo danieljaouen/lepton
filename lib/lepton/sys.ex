@@ -442,7 +442,7 @@ defmodule Lepton.Sys do
     Lepton.Tor.await_stopped()
     Lepton.Persist.shutdown()
     sync()
-    sysrq("o")
+    kernel("poweroff", "o")
   end
 
   def reboot do
@@ -456,7 +456,7 @@ defmodule Lepton.Sys do
     Lepton.Tor.await_stopped()
     Lepton.Persist.shutdown()
     sync()
-    sysrq("b")
+    kernel("reboot", "b")
   end
 
   @doc """
@@ -507,6 +507,16 @@ defmodule Lepton.Sys do
       (String.starts_with?(m.device, "/dev/") and m.device != persist and m.dir != "/") or String.starts_with?(m.type, "fuse")
     end)
     |> Enum.sort_by(&(-length(Path.split(&1.dir))))
+  end
+
+  # The kernel's reboot(2), as busybox's `reboot -f` and `poweroff -f`
+  # call it: the drivers shut their devices down first (the Wi-Fi's stops
+  # its chip), then the machine's handler (a Mac's SMC) restarts or powers
+  # off. SysRq-B, used before, is the emergency restart, which shuts no
+  # driver down. SysRq stays for when busybox can't (it returns only then).
+  defp kernel(applet, key) do
+    if native?(), do: shim(applet, ["-f"])
+    sysrq(key)
   end
 
   defp sysrq(key) do

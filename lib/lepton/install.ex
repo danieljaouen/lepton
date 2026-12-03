@@ -114,10 +114,33 @@ defmodule Lepton.Persist do
       # (the overlay on /etc writes to the data partition: off it first)
       Lepton.Persist.Etc.unmount()
       Sys.sync()
-      Sys.shim("mount", ["-o", "remount,ro", "/persist"])
+      remount_ro(3)
     end
 
     :ok
+  end
+
+  # A file still open for writing there (a program not yet gone) makes
+  # the remount fail: tried again a moment later; if it still fails, said
+  # on the console. (Its data is written out either way; the next boot
+  # checks the partition, "not cleanly unmounted".)
+  defp remount_ro(tries) do
+    case Sys.shim("mount", ["-o", "remount,ro", "/persist"]) do
+      {_, 0} ->
+        :ok
+
+      {out, _} when tries > 1 ->
+        require Logger
+        Logger.warning("shutdown: /persist busy (#{String.trim(out)}), trying again")
+        Process.sleep(1_000)
+        Sys.sync()
+        remount_ro(tries - 1)
+
+      {out, _} ->
+        require Logger
+        Logger.warning("shutdown: /persist stays writable (#{String.trim(out)}); the next boot checks it")
+        :error
+    end
   end
 end
 

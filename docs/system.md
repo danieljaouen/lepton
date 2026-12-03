@@ -160,8 +160,10 @@ one boot to the next.
 ## Power
 
 `poweroff` (also `halt`, `shutdown`) and `reboot` stop services, flush the
-data partition and remount it read-only first. They need root: `sudo
-poweroff`. UTM's **Request power down** does the same through the virtual
+data partition and remount it read-only first, then have the kernel shut
+every driver down before the machine restarts or powers off (on a Mac,
+through its SMC: a full reset, the Wi-Fi chip's included). They need
+root: `sudo poweroff`. UTM's **Request power down** does the same through the virtual
 power button, as a laptop's power key does.
 
 On a laptop (a Mac with Apple silicon, say), `battery` shows the charge

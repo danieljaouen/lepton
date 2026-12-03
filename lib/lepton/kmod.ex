@@ -6,7 +6,7 @@ defmodule Lepton.Kmod do
   `finit_module(2)` goes through `Lepton.Sys.insmod/2`.
 
   There is no udev: `load_for_hardware/0` matches the `modalias` of every
-  USB, SDIO, PCI, platform, I2C, SPI, HID, virtio and MIPI DSI device against
+  USB, SDIO, PCI, platform, I2C, SPI, HID, virtio, MIPI DSI and SPMI device against
   `modules.alias` and loads the drivers, which is how Wi-Fi adapters
   (including ones plugged in later), SD card slots, card readers, sound
   cards, keyboards and mice that need their own HID driver (Apple,
@@ -99,14 +99,17 @@ defmodule Lepton.Kmod do
 
   # (mipi-dsi: panels behind a display controller's DSI link, as a
   # MacBook Pro's Touch Bar is)
-  @hotplug_buses ~w(usb sdio pci platform i2c spi hid virtio mipi-dsi)
+  # spmi: a Mac's PMIC, whose nvmem cells (apple_nvmem_spmi) the SMC's
+  # reboot driver waits for: without it, reboot and poweroff had no Mac
+  # handler, and the Wi-Fi sometimes didn't come back after a reboot.
+  @hotplug_buses ~w(usb sdio pci platform i2c spi hid virtio mipi-dsi spmi)
   # Platform, I2C and SPI devices' aliases are by name, by device tree
   # compatible string (of:) or by ACPI ID (acpi:, as laptops describe
   # their I2C controllers and HID-over-I2C touchpads: PNP0C50).
   @alias_prefixes ~w(usb sdio pci platform i2c spi of acpi hid virtio)
 
   @doc """
-  Load the drivers for USB, SDIO, PCI, platform, I2C, SPI, HID, virtio and MIPI DSI
+  Load the drivers for USB, SDIO, PCI, platform, I2C, SPI, HID, virtio, MIPI DSI and SPMI
   devices present now, again for the devices those drivers bring (up to
   `rounds` times). Returns the modules loaded.
   """

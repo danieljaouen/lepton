@@ -638,8 +638,10 @@ defmodule Lepton.Wifi do
   # started on; `now`: the indexes now). A driver that restarts (a Mac's
   # Wi-Fi, once its firmware is there) makes wlan0 again, often between
   # two ticks, and the supplicant on the old one never sees the new one.
+  # One started while the interface had no index (as it was being made)
+  # can't be known to be on this one: it starts again too.
   def replaced(started, now) do
-    for {iface, index} <- started, index != nil, now[iface] != nil, now[iface] != index, do: iface
+    for {iface, index} <- started, now[iface] != nil, now[iface] != index, do: iface
   end
 
   defp ifindex(iface) do

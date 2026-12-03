@@ -106,10 +106,11 @@ defmodule Lepton.WifiTest do
   test "an interface made again under the same name gets its wpa_supplicant again" do
     assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{"wlan0" => 5}) == ["wlan0"]
     assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{"wlan0" => 3}) == []
-    # (gone: stopped as before; unknown index: left alone)
+    # (gone: stopped as before; no index now: left alone)
     assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{}) == []
     assert Lepton.Wifi.replaced(%{"wlan0" => 3}, %{"wlan0" => nil}) == []
-    assert Lepton.Wifi.replaced(%{"wlan0" => nil}, %{"wlan0" => 4}) == []
+    # (started while it had no index: not known to be this one)
+    assert Lepton.Wifi.replaced(%{"wlan0" => nil}, %{"wlan0" => 4}) == ["wlan0"]
     assert Lepton.Wifi.replaced(%{"wlan0" => 3, "wlan1" => 7}, %{"wlan0" => 3, "wlan1" => 9}) == ["wlan1"]
   end
 

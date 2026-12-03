@@ -260,7 +260,8 @@ defmodule LeptonBuild.QemuHarness do
 
       # A user powers off with sudo.
       send_line(port, if(login, do: "echo #{elem(login, 1)} | sudo -S poweroff", else: "poweroff"))
-      wait_exit(port, 10_000)
+      # (the guest powers itself off: poweroff, the kernel's reboot(2))
+      if wait_exit(port, 10_000) == :timeout, do: Mix.shell().error("QEMU didn't power off within 10 s of poweroff")
       Enum.join([summarize_boot(boot_log) | outputs], "\n")
     after
       # Still open: QEMU is still running (it closes the port as it

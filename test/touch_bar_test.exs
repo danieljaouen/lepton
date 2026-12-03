@@ -172,7 +172,7 @@ defmodule Lepton.TouchBarTest do
     assert TouchBar.scale(11522, {0, 23045}, 2008) == 1004
   end
 
-  test "drivers for MIPI DSI devices, whose modalias is only in their uevent (the Touch Bar's panel)" do
+  test "drivers for MIPI DSI and SPMI devices, whose modalias is only in their uevent (the Touch Bar's panel, a Mac's PMIC)" do
     sys = tmp_dir("bus")
     panel = Path.join(sys, "mipi-dsi/devices/228600000.dsi.0")
     File.mkdir_p!(panel)
@@ -182,9 +182,16 @@ defmodule Lepton.TouchBarTest do
     File.write!(Path.join(spi, "modalias"), "spi:j293-touchbar\n")
     File.write!(Path.join(spi, "uevent"), "MODALIAS=spi:ignored\n")
 
+    # A Mac's PMIC, on the SPMI bus: its nvmem cells, which the SMC's
+    # reboot driver waits for (without them, reboot had no Mac handler).
+    pmic = Path.join(sys, "spmi/devices/0-0f")
+    File.mkdir_p!(pmic)
+    File.write!(Path.join(pmic, "uevent"), "MODALIAS=of:NpmicT(null)Capple,sera-pmicCapple,spmi-nvmem\n")
+
     aliases = Kmod.device_aliases(sys)
-    assert Enum.sort(aliases) == ["of:NpanelT(null)Capple,j293-summitCapple,summit", "spi:j293-touchbar"]
-    table = Kmod.parse_aliases("alias of:N*T*Capple,summit panel_summit\nalias of:N*T*Capple,summitC* panel_summit\n")
-    assert Kmod.modules_for(hd(Enum.filter(aliases, &String.starts_with?(&1, "of:"))), table) == ["panel_summit"]
+    assert Enum.sort(aliases) == ["of:NpanelT(null)Capple,j293-summitCapple,summit", "of:NpmicT(null)Capple,sera-pmicCapple,spmi-nvmem", "spi:j293-touchbar"]
+    table = Kmod.parse_aliases("alias of:N*T*Capple,summit panel_summit\nalias of:N*T*Capple,summitC* panel_summit\nalias of:N*T*Capple,spmi-nvmem apple_nvmem_spmi\nalias of:N*T*Capple,spmi-nvmemC* apple_nvmem_spmi\n")
+    assert Kmod.modules_for("of:NpanelT(null)Capple,j293-summitCapple,summit", table) == ["panel_summit"]
+    assert Kmod.modules_for("of:NpmicT(null)Capple,sera-pmicCapple,spmi-nvmem", table) == ["apple_nvmem_spmi"]
   end
 end
