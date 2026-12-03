@@ -39,7 +39,11 @@ defmodule Lepton.Apps.Packages do
   @doc "Is `name` a package installed as an app (not one of Lepton's own apps)?"
   def generic?(name), do: Apps.get_builtin(name) == nil and File.exists?(def_file(name))
 
-  @doc "The app definition of an installed package, or nil."
+  @doc """
+  The app definition of an installed package, or nil. (Installed before
+  its commands were looked for in the packages built with it, as
+  yt-dlp's are: the program named after it, if it has one.)
+  """
   def definition(name) do
     with {:ok, bin} <- File.read(def_file(name)),
          %{} = d <- safe_term(bin) do
@@ -52,7 +56,7 @@ defmodule Lepton.Apps.Packages do
         exe: nil,
         gtk: false,
         generic: true,
-        commands: d.commands
+        commands: if(d.commands == [] and program(name, name) != nil, do: [name], else: d.commands)
       }
     else
       _ -> nil
@@ -83,8 +87,9 @@ defmodule Lepton.Apps.Packages do
     with {:ok, index} <- if(opts[:index], do: {:ok, opts[:index]}, else: index()),
          %Alpine.Pkg{} = pkg <- index.packages[name] || {:error, not_found(index, name)} do
       File.mkdir_p!(defs_dir())
-      File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: Alpine.commands(pkg), url: pkg.url}))
+      File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: commands_of(index, pkg), url: pkg.url}))
       forget_commands()
+      say.(caution())
 
       case Apps.install(name, say) do
         :ok ->
@@ -98,6 +103,27 @@ defmodule Lepton.Apps.Packages do
           error
       end
     end
+  end
+
+  @caution "Note: Alpine's programs run on Lepton as they are; not all of them work, graphical (GUI) apps especially."
+
+  @doc "What `app install` says before installing a package: not everything works."
+  def caution, do: @caution
+
+  @doc """
+  The commands package `pkg` brings: its own `cmd:` entries, and those of
+  the packages it installs that are built from the same source (Alpine's
+  origin): `yt-dlp` is a package with no files of its own, its program
+  being in `yt-dlp-core`.
+  """
+  def commands_of(index, %Alpine.Pkg{} = pkg) do
+    same =
+      case Alpine.resolve(index, [pkg.name], @exclude) do
+        {:ok, pkgs} -> Enum.filter(pkgs, &(&1.name == pkg.name or (pkg.origin != nil and &1.origin == pkg.origin)))
+        _ -> [pkg]
+      end
+
+    same |> Enum.flat_map(&Alpine.commands/1) |> Enum.uniq() |> Enum.sort()
   end
 
   defp not_found(index, name) do
@@ -210,7 +236,42 @@ defmodule Lepton.Apps.Packages do
         user = Lepton.Users.get(ctx.user) || Lepton.Users.get("root")
         bins = Enum.map_join(@bin_dirs, ":", &Path.join(prefix, &1))
         env = ctx.env |> Map.put("HOME", ctx.env["HOME"] || user.home) |> then(&Apps.env(prefix, &1)) |> Map.update("PATH", bins, &(bins <> ":" <> &1))
-        Lepton.Apps.Terminal.run(Lepton.Chroot.script() || Path.join(prefix, "usr/bin/script"), [exe | args], ctx, user, env)
+        Lepton.Apps.Terminal.run(Lepton.Chroot.script() || Path.join(prefix, "usr/bin/script"), interpreted(prefix, exe) ++ args, ctx, user, env)
     end
+  end
+
+  @doc """
+  How to run `exe` from the app in `prefix`: `[exe]`, or for a script
+  whose interpreter is in the app (`#!/usr/bin/python3`, as yt-dlp's;
+  `#!/usr/bin/env perl`), that interpreter, in the app's folder, with
+  the script: the system has no `/usr/bin/python3` of its own, so the
+  kernel couldn't start it (status 126).
+  """
+  def interpreted(prefix, exe) do
+    with {:ok, "#!" <> head} <- File.open(exe, [:read, :binary], &IO.binread(&1, 256)),
+         [interp | arg] <- head |> String.split("\n", parts: 2) |> hd() |> String.trim() |> String.split(~r/\s+/, parts: 2),
+         {path, arg} when path != nil <- interpreter(prefix, interp, arg) do
+      [path | arg] ++ [exe]
+    else
+      _ -> [exe]
+    end
+  end
+
+  # `env NAME`: NAME in the app, else as the system finds it.
+  defp interpreter(prefix, interp, arg) do
+    if Path.basename(interp) == "env" do
+      case arg |> Enum.flat_map(&String.split/1) |> Enum.reject(&String.starts_with?(&1, "-")) do
+        [name | rest] -> {in_app(prefix, name) || System.find_executable(name), rest}
+        [] -> {nil, arg}
+      end
+    else
+      # (one the system has, /bin/sh, is the kernel's to find)
+      {if(File.exists?(interp), do: nil, else: in_app(prefix, Path.basename(interp), interp)), arg}
+    end
+  end
+
+  defp in_app(prefix, name, path \\ nil) do
+    candidates = if(path, do: [Path.join(prefix, path)], else: []) ++ Enum.map(@bin_dirs, &Path.join([prefix, &1, name]))
+    Enum.find(candidates, &File.exists?/1)
   end
 end

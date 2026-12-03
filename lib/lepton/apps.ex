@@ -750,7 +750,10 @@ defmodule Lepton.Apps do
   Firefox, Wayland and software rendering.
   """
   def env(prefix, base) do
-    lib = Enum.map_join(["usr/lib/firefox", "usr/lib", "lib"], ":", &Path.join(prefix, &1))
+    # (usr/lib/pulseaudio: libpulse finds libpulsecommon there through a
+    # RUNPATH of /usr/lib/pulseaudio, which isn't the app's: FFmpeg, in
+    # yt-dlp's app too, didn't start without it)
+    lib = Enum.map_join(["usr/lib/firefox", "usr/lib", "lib", "usr/lib/pulseaudio"], ":", &Path.join(prefix, &1))
     icu = Path.wildcard(Path.join(prefix, "usr/share/icu/*")) |> List.first()
 
     base
@@ -772,6 +775,9 @@ defmodule Lepton.Apps do
       "LANG" => base["LANG"] || "C.UTF-8"
     })
     |> then(&if(icu, do: Map.put(&1, "ICU_DATA", icu), else: &1))
+    # OpenSSL's providers (legacy.so), where the app has them: without,
+    # Python (yt-dlp) warned that the legacy provider failed to load.
+    |> then(&if(File.dir?(Path.join(prefix, "usr/lib/ossl-modules")), do: Map.put(&1, "OPENSSL_MODULES", Path.join(prefix, "usr/lib/ossl-modules")), else: &1))
     |> gpu_env(prefix)
   end
 

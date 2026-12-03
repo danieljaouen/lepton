@@ -19,8 +19,11 @@ installing, updating and removing take `sudo`.
 - `info NAME`: a package's description, home page, license, commands,
   and what it needs (how many packages, how big).
 - `install NAME`: download and install an app: one of Lepton's, or any
-  Alpine package and what it depends on. A package's commands become
-  Lepton commands (not over Lepton's own of the same name).
+  Alpine package and what it depends on. A package's commands (and
+  those of the packages built with it, as `yt-dlp-core`'s for
+  `yt-dlp`) become Lepton commands (not over Lepton's own of the same
+  name); scripts run with the app's own interpreter. Not every program
+  works on Lepton, graphical (GUI) apps especially: it says so.
 - `run NAME COMMAND [ARGS]`: run a package's command, also one named
   like a Lepton command.
 - `update [NAME]`: update an app (all installed apps with no NAME) to

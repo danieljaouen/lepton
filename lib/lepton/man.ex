@@ -61,7 +61,7 @@ defmodule Lepton.Man do
         # A package's command without a page gets one from its summary.
         case Lepton.Commands.lookup(name) do
           {:ok, c} ->
-            body = source(c.name) || "## DESCRIPTION\n\n#{capitalize(c.summary)}.\n"
+            body = source(c.name) || "## DESCRIPTION\n\n#{capitalize(c.summary)}.\n" <> package_note(c)
             %{name: c.name, names: [c.name | c.aliases], summary: c.summary, synopsis: List.wrap(c.usage), body: body}
 
           :error ->
@@ -84,6 +84,13 @@ defmodule Lepton.Man do
       }
     end
   end
+
+  # A native program from an Alpine package: its own help.
+  defp package_note(%{package: pkg, name: name}) when is_binary(pkg) do
+    "\nA native Linux program, from Alpine's packages; `#{name} --help` (or `-h`) shows its own help.\n\n## SEE ALSO\n\napp(1)\n"
+  end
+
+  defp package_note(_), do: ""
 
   defp capitalize(<<c::utf8, rest::binary>>), do: String.upcase(<<c::utf8>>) <> rest
 

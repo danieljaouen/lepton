@@ -87,7 +87,7 @@ defmodule Lepton.AppsTest do
 
   test "apps: the environment Firefox runs in" do
     env = Apps.env("/apps/firefox", %{"WAYLAND_DISPLAY" => "wayland-0", "HOME" => "/home/alice"})
-    assert env["LD_LIBRARY_PATH"] == "/apps/firefox/usr/lib/firefox:/apps/firefox/usr/lib:/apps/firefox/lib"
+    assert env["LD_LIBRARY_PATH"] == "/apps/firefox/usr/lib/firefox:/apps/firefox/usr/lib:/apps/firefox/lib:/apps/firefox/usr/lib/pulseaudio"
     assert env["MOZ_ENABLE_WAYLAND"] == "1" and env["GDK_BACKEND"] == "wayland"
     assert env["WAYLAND_DISPLAY"] == "wayland-0" and env["HOME"] == "/home/alice"
     assert env["FONTCONFIG_FILE"] == "/apps/firefox/etc/fonts/lepton.conf"
@@ -313,6 +313,36 @@ defmodule Lepton.AppsTest do
       assert Alpine.subpackage?("htop-doc") and Alpine.subpackage?("git-bash-completion") and not Alpine.subpackage?("docker")
     end
 
+    # yt-dlp is a package with no files: its program, and the index's
+    # cmd: entries, are yt-dlp-core's, built from the same source.
+    test "a package's commands include those of the packages built from the same source" do
+      index = """
+      P:yt-dlp
+      V:2026.11.23-r0
+      o:yt-dlp
+      D:python3 yt-dlp-core=2026.11.23-r0
+
+      P:yt-dlp-core
+      V:2026.11.23-r0
+      o:yt-dlp
+      D:python3
+      p:cmd:youtube-dl=2026.11.23-r0 cmd:yt-dlp=2026.11.23-r0
+
+      P:python3
+      V:3.14.10-r0
+      o:python3
+      p:cmd:python3=3.14.10-r0
+      """
+
+      pkgs = Alpine.parse_index(index, "community")
+      idx = %{packages: Map.new(pkgs, &{&1.name, &1}), provides: %{}}
+      # (not python3's: a dependency's commands stay its own)
+      assert Lepton.Apps.Packages.commands_of(idx, idx.packages["yt-dlp"]) == ["youtube-dl", "yt-dlp"]
+      assert Lepton.Apps.Packages.commands_of(idx, idx.packages["python3"]) == ["python3"]
+      # (install says, before it starts, that not everything works)
+      assert Lepton.Apps.Packages.caution() =~ "graphical (GUI) apps"
+    end
+
     test "an installed package's commands are Lepton commands (not over Lepton's own); app list, app run; removed with it" do
       state = tmp_dir("pkgstate")
       prev = System.get_env("LEPTON_STATE_DIR")
@@ -338,10 +368,26 @@ defmodule Lepton.AppsTest do
         # Lepton's ls stays ls; app run reaches the package's
         refute elem(sh("ls /"), 0) =~ "not-the-real-ls"
         assert {"not-the-real-ls\n", 0} = sh("app run hello ls")
+        # A script whose interpreter is in the app (yt-dlp's #!/usr/bin/python3),
+        # and one through env: the app's interpreter runs it.
+        File.write!(Path.join(app, "usr/bin/hello-lang"), "#!/bin/sh\necho \"hello-lang ran ${1##*/} $2\"\n")
+        File.write!(Path.join(app, "usr/bin/greet"), "#!/usr/bin/hello-lang\n")
+        File.write!(Path.join(app, "usr/bin/greet2"), "#!/usr/bin/env hello-lang\n")
+        for f <- ["hello-lang", "greet", "greet2"], do: File.chmod!(Path.join(app, "usr/bin/" <> f), 0o755)
+        assert {"hello-lang ran greet x\n", 0} = sh("app run hello greet x")
+        assert {"hello-lang ran greet2 y\n", 0} = sh("app run hello greet2 y")
+        assert Lepton.Apps.Packages.interpreted(app, Path.join(app, "usr/bin/hello")) == [Path.join(app, "usr/bin/hello")]
         assert {out, 0} = sh("app list")
         assert out =~ ~r/Packages installed as apps:\nhello\s+2\.12-r0 - commands: hello ls/
         assert {out, 0} = sh("type hello")
         assert out =~ "hello"
+        # Its manual page: the package's summary, and its own help.
+        assert {out, 0} = sh("man hello")
+        assert out =~ "hello, from the hello package" and out =~ "hello --help"
+        # Installed before its commands were looked for in the packages
+        # built with it (none recorded): the program named after it.
+        File.write!(Path.join(state, "apps/.packages/hello"), :erlang.term_to_binary(%{description: "Says hello", commands: [], url: nil}))
+        assert Lepton.Apps.Packages.definition("hello").commands == ["hello"]
         assert :ok = Apps.remove("hello")
         assert {_, 127} = sh("hello")
         refute File.exists?(Path.join(state, "apps/.packages/hello"))

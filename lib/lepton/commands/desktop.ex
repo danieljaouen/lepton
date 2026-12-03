@@ -653,7 +653,7 @@ defmodule Lepton.Commands.Desktop do
                 _ -> {0, p.size, p.installed_size}
               end
 
-            cmds = Lepton.Alpine.commands(p)
+            cmds = Lepton.Apps.Packages.commands_of(index, p)
             builtin = for c <- cmds, Map.has_key?(Lepton.Commands.builtins(), c), do: c
             IO.puts(ctx, "#{p.name} #{p.version} (Alpine #{Lepton.Alpine.branch()}, #{p.repo})")
             IO.puts(ctx, "  #{p.description}")

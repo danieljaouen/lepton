@@ -155,6 +155,21 @@ they get one of their own (full-screen programs such as `htop`, `vim` or
 A command with the name of one of Lepton's own (`ls`, `grep`, `ssh`...)
 doesn't replace it: `app run PACKAGE COMMAND` runs the package's.
 
+A package's commands include those of the packages built with it
+(`yt-dlp`'s program is in `yt-dlp-core`), and scripts run with the
+interpreter that came with them (`#!/usr/bin/python3` is the app's
+Python). `man COMMAND` gives a short page; `COMMAND --help` is the
+program's own help.
+
+```sh
+sudo app install yt-dlp
+yt-dlp -x --audio-format mp3 URL   # with the FFmpeg it brings
+```
+
+Alpine's programs run as they are, and not all of them work on Lepton:
+command-line programs mostly do, graphical (GUI) apps often don't (they
+expect an X11 or a full Wayland desktop). `app install` says so.
+
 A package's settings files (its `/etc`, such as `/etc/nginx/nginx.conf`)
 are put in `/etc` when it's installed, where its programs look for them,
 unless a file is already there; on an installed system your edits to
