@@ -365,6 +365,7 @@ programs leave theirs out.
 The screen's brightness (a laptop's, or a Mac's built-in display) is
 the `brightness` command: `brightness 60`, `brightness +10`. On a
 MacBook Pro with a Touch Bar the strip has brightness and volume
-controls ([Macs with Apple silicon](apple-silicon.html)).
+controls, and **fn** opens Esc and F1 to F12 there (× closes them:
+[Macs with Apple silicon](apple-silicon.html)).
 
 <!-- commands: photon classic open brightness -->

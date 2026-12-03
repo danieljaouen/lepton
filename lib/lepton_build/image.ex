@@ -59,6 +59,11 @@ defmodule LeptonBuild.Image do
     i2c-qcom-geni i2c-rk3x i2c-tegra i2c-bcm2835
   )
 
+  # Virtual input devices (uinput): the Touch Bar's Esc and F1 to F12
+  # (Lepton.TouchBar.Keys), loaded when first used. (The Asahi kernel has
+  # it built in.)
+  @input_modules ~w(uinput)
+
   # Removable storage (Lepton.Media): SD card slots and USB card readers,
   # and the filesystems USB drives and SD cards come with.
   @storage_modules ~w(
@@ -632,7 +637,7 @@ defmodule LeptonBuild.Image do
     root = modules_root(src, kver)
 
     deps = module_deps(root)
-    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules)
+    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @input_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules)
     shipped = MapSet.new(wanted, &module_name/1)
 
     # Aliases of the shipped modules only, for loading drivers by hardware

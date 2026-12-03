@@ -155,19 +155,25 @@ Mac's firmware). A few things are different:
   Photon itself still puts the windows on the screen with the CPU,
   copying each frame a program drew; without the `mesa` app (and in a
   VM) programs draw with the CPU, as before.
-- **The Touch Bar: brightness and volume** (MacBook Pros that have
-  one). Lepton draws the screen's brightness on the left of the strip
-  and the volume on the right: tap the small or the large sun for dimmer
-  or brighter, the speakers for quieter or louder (hold to keep going),
-  the crossed-out speaker to mute (it turns red), or touch a slider to
-  set the level where your finger is. The strip dims after a minute
-  untouched and goes dark after five (it's an OLED panel); a touch
-  lights it again. The same levels are the `brightness` and `volume`
-  commands. Its touchscreen needs the Mac's firmware, as the Wi-Fi does
-  (below). The strip has **no Esc or F1 to F12 keys** yet (Asahi's
-  `tiny-dfr` draws those), so neither do those Macs in Lepton. Ctrl+[ is Esc in terminal windows,
-  the shell and `le`; elsewhere (Firefox, Photon's own Esc to cancel)
-  there's no stand-in yet. A USB keyboard has them all.
+- **The Touch Bar: brightness, volume and the function keys** (MacBook
+  Pros that have one). Lepton draws the screen's brightness on the left
+  of the strip and the volume on the right: tap the small or the large
+  sun for dimmer or brighter, the speakers for quieter or louder (hold
+  to keep going), the crossed-out speaker to mute (it turns red), or
+  touch a slider to set the level where your finger is. The strip dims
+  after a minute untouched and goes dark after five (it's an OLED
+  panel); a touch lights it again. The same levels are the `brightness`
+  and `volume` commands. Its touchscreen needs the Mac's firmware, as
+  the Wi-Fi does (below).
+
+  **fn**, in the middle of the strip, opens the function keys: **esc**
+  and **F1** to **F12**, which stay until you tap **×** (on the left)
+  to close them and get the brightness and volume back. They type like
+  a keyboard's keys, in Photon's windows, Firefox and the text console
+  alike (Lepton makes a keyboard for them, "Lepton Touch Bar keys",
+  with the kernel's `uinput`): a key is pressed while your finger is on
+  it, so holding one repeats. Ctrl+[ is still Esc in terminal windows,
+  the shell and `le`, without opening them.
 - **The keyboard:** Cmd is Super. To use it as Alt, run `keyboard
   swap-alt on` ([Languages and keyboards](keyboard.html#alt-and-super-cmd-swapped)).
 - **Wi-Fi: use the Mac's own.** Its firmware is on the SSD, where

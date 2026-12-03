@@ -13,11 +13,19 @@ defmodule Lepton.TouchBar do
   `start/0` (at boot, on a Mac that has one) waits for them, takes the
   display (`Lepton.DRM`) and draws the strip:
 
-      [ ☼ ] [====brightness====] [ ☀ ]   ...   [ mute ] [ 🔈 ] [=====volume=====] [ 🔊 ]
+      [ ☼ ] [====brightness====] [ ☀ ]    [ fn ]    [ mute ] [ 🔈 ] [=====volume=====] [ 🔊 ]
 
   A tap on a button changes the brightness (`Lepton.Brightness`) or the
   volume (`Lepton.Sound`) by 5; holding it repeats. A touch on a slider
   sets the level where the finger is, and follows it.
+
+  `fn` opens the function keys, which stay until `×` closes them:
+
+      [ × ] [ esc ] [ F1 ] [ F2 ] ... [ F12 ]
+
+  They type through a keyboard of their own (`Lepton.TouchBar.Keys`):
+  pressed while the finger is down, released when it lifts (so holding
+  one repeats, as a key does).
 
   The strip is an OLED panel, so it isn't left lit: after a minute
   untouched it dims, after five it goes dark, and a touch (which does
@@ -119,21 +127,41 @@ defmodule Lepton.TouchBar do
 
   @doc """
   The controls on a strip `w` pixels long (2008): `[%{id, kind, x, w}]`,
-  `kind` `:button` or `:slider`. Brightness on the left, volume on the
-  right, as on the Mac's own Control Strip.
+  `kind` `:button`, `:slider` or `:key` (`key` its name in
+  `Lepton.TouchBar.Keys.codes/0`). `mode` `:controls`: brightness on
+  the left, volume on the right, as on the Mac's own Control Strip, and
+  `fn` between them; `:keys`: `×` (back to the controls), Esc and F1 to
+  F12.
   """
-  def layout(w) do
+  def layout(w, mode \\ :controls)
+
+  def layout(w, :keys) do
     m = 16
     gap = 8
     b = 120
-    # (two sliders, five buttons and the gaps between them, at most 360 each)
-    s = min(360, max(div(w - 2 * m - 5 * b - 6 * gap - 64, 2), 120))
+    names = [:esc | for(n <- 1..12, do: :"f#{n}")]
+    k = div(w - 2 * m - b - 2 * gap - (length(names) - 1) * gap, length(names))
+
+    [%{id: :close, kind: :button, x: m, w: b}] ++
+      for {name, i} <- Enum.with_index(names) do
+        %{id: name, kind: :key, key: name, x: m + b + 2 * gap + i * (k + gap), w: k}
+      end
+  end
+
+  def layout(w, :controls) do
+    m = 16
+    gap = 8
+    b = 120
+    # (two sliders, six buttons and the gaps between them, at most 360 each)
+    s = min(360, max(div(w - 2 * m - 6 * b - 8 * gap - 64, 2), 120))
     right = w - m - (b + gap + b + gap + s + gap + b)
+    left_end = m + b + gap + s + gap + b
 
     [
       %{id: :brightness_down, kind: :button, x: m, w: b},
       %{id: :brightness, kind: :slider, x: m + b + gap, w: s},
       %{id: :brightness_up, kind: :button, x: m + b + gap + s + gap, w: b},
+      %{id: :fn, kind: :button, x: div(left_end + right - b, 2), w: b},
       %{id: :mute, kind: :button, x: right, w: b},
       %{id: :volume_down, kind: :button, x: right + b + gap, w: b},
       %{id: :volume, kind: :slider, x: right + 2 * (b + gap), w: s},
@@ -164,12 +192,12 @@ defmodule Lepton.TouchBar do
   def draw(w, h, st) do
     c = Canvas.new(w, h, Render.rgb(@bg))
 
-    Enum.reduce(layout(w), c, fn item, c ->
+    Enum.reduce(layout(w, st[:mode] || :controls), c, fn item, c ->
       face = if st[:pressed] == item.id, do: @pressed, else: @button
 
       c
       |> rounded(item.x, 2, item.w, h - 4, 10, Render.rgb(face))
-      |> control(item, h, st)
+      |> control(item, h, Map.put(st, :face, Render.rgb(face)))
     end)
   end
 
@@ -188,6 +216,14 @@ defmodule Lepton.TouchBar do
         c |> rounded(tx, cy - 4, max(fill, 8), 8, 4, Render.rgb(color)) |> disc(tx + fill, cy, @knob, Render.rgb(color))
     end
   end
+
+  defp control(c, %{kind: :key, key: key, x: x, w: w}, h, st) do
+    text = if key == :esc, do: "esc", else: key |> Atom.to_string() |> String.upcase()
+    label(c, x + div(w, 2), div(h, 2), text, Render.rgb(@icon), st.face)
+  end
+
+  defp control(c, %{id: :fn, x: x, w: w}, h, st), do: label(c, x + div(w, 2), div(h, 2), "fn", Render.rgb(@icon), st.face)
+  defp control(c, %{id: :close, x: x, w: w}, h, _st), do: cross(c, x + div(w, 2), div(h, 2), Render.rgb(@icon))
 
   defp control(c, %{id: id, x: x, w: w}, h, st) do
     cx = x + div(w, 2)
@@ -245,6 +281,14 @@ defmodule Lepton.TouchBar do
         a = deg * :math.pi() / 180
         Canvas.fill(c, x + 10 + round(r * :math.cos(a)), cy + round(r * :math.sin(a)) - 1, 3, 3, color)
     end
+  end
+
+  # Text twice the font's size (16 by 32 a character), centred on (cx, cy), on `face`.
+  defp label(c, cx, cy, text, color, face) do
+    tw = Canvas.text_width(text)
+    small = Canvas.new(tw, 16, face) |> Canvas.text(0, 0, text, color, face, bold: true)
+    rows = for row <- Canvas.rows(small), big = for(<<px::binary-size(4) <- row>>, into: <<>>, do: px <> px), r <- [big, big], do: r
+    Canvas.blit(c, cx - tw, cy - 16, rows)
   end
 
   defp cross(c, cx, cy, color) do
@@ -331,7 +375,7 @@ defmodule Lepton.TouchBar do
             spawn_link(fn -> read_touches(me, w) end)
             backlight = Lepton.Brightness.touch_bar()
             lit = backlight && lit_level(backlight)
-            st = %{drm: drm, w: w, h: h, items: layout(w), pressed: nil, repeat: nil, touched: now(), light: :on, backlight: backlight, lit: lit, shown: nil}
+            st = %{drm: drm, w: w, h: h, items: layout(w), mode: :controls, keys: keys(), pressed: nil, repeat: nil, touched: now(), light: :on, backlight: backlight, lit: lit, shown: nil}
             Process.send_after(self(), :tick, @refresh)
             # (the kernel starts the strip's backlight at 0: dark)
             loop(st |> light(100) |> levels() |> show())
@@ -396,6 +440,16 @@ defmodule Lepton.TouchBar do
         act(item, x)
         show(levels(%{st | pressed: item.id}))
 
+      %{kind: :key} = item ->
+        Lepton.TouchBar.Keys.key(st.keys, item.key, true)
+        show(%{st | pressed: item.id})
+
+      %{id: :fn} ->
+        mode(st, :keys)
+
+      %{id: :close} ->
+        mode(st, :controls)
+
       item ->
         act(item, x)
         timer = if item.id != :mute, do: Process.send_after(self(), :repeat, @repeat_delay)
@@ -417,6 +471,11 @@ defmodule Lepton.TouchBar do
 
   defp touch(st, :up) do
     cancel(st.repeat)
+
+    case Enum.find(st.items, &(&1.id == st.pressed)) do
+      %{kind: :key, key: key} -> Lepton.TouchBar.Keys.key(st.keys, key, false)
+      _ -> :ok
+    end
     show(%{st | pressed: nil, repeat: nil, touched: now()})
   end
 
@@ -426,6 +485,21 @@ defmodule Lepton.TouchBar do
   end
 
   defp repeat(st), do: st
+
+  # The controls or the function keys (the touch that switched isn't a press).
+  defp mode(st, mode), do: show(levels(%{st | mode: mode, items: layout(st.w, mode), pressed: nil}))
+
+  # The function keys' keyboard, made at start.
+  defp keys do
+    case Lepton.TouchBar.Keys.open() do
+      {:ok, dev} ->
+        dev
+
+      {:error, reason} ->
+        Logger.warning("touchbar: no function keys (uinput: #{inspect(reason)})")
+        nil
+    end
+  end
 
   defp cancel({_, timer, _}) when is_reference(timer), do: Process.cancel_timer(timer)
   defp cancel(_), do: :ok
@@ -486,7 +560,7 @@ defmodule Lepton.TouchBar do
   defp show(%{light: :off} = st), do: st
 
   defp show(st) do
-    view = Map.take(st, [:brightness, :volume, :muted, :pressed])
+    view = Map.take(st, [:brightness, :volume, :muted, :pressed, :mode])
 
     if view == st.shown do
       st

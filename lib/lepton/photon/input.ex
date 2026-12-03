@@ -91,7 +91,8 @@ defmodule Lepton.Photon.Input do
       abs? and (bit?(key, @btn_left) or bit?(key, @btn_touch)) -> :tablet
       bit?(ev, @ev_rel) and bit?(bits(caps, "rel"), 0) -> :mouse
       # (a keyboard, or the media keys a keyboard has as a device of their own)
-      bit?(ev, @ev_key) and (bit?(key, 30) or bit?(key, @key_volumeup) or bit?(key, @key_mute)) -> :keyboard
+      # (or the Touch Bar's Esc and F1 to F12: Lepton.TouchBar.Keys)
+      bit?(ev, @ev_key) and (bit?(key, 30) or bit?(key, @key_volumeup) or bit?(key, @key_mute) or (bit?(key, 1) and bit?(key, 59))) -> :keyboard
       true -> nil
     end
   end
