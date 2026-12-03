@@ -1043,6 +1043,31 @@ defmodule Lepton.Commands.System do
   end
 
   defp man(ctx, name) do
+    tty? = ctx.tty != nil and Lepton.TTY.tty?(ctx.stdout)
+
+    case native_man(name, man_width(ctx, tty?), tty? and Lepton.Style.color?(ctx)) do
+      {:ok, text} ->
+        if tty?, do: Lepton.Pager.run(ctx, text, "#{name}(1)"), else: IO.write(ctx, text)
+        0
+
+      :error ->
+        lepton_man(ctx, name)
+    end
+  end
+
+  # A package's command (app install) with no page of Lepton's: the
+  # package's own manual page, as its mandoc formats it. (Lepton's apps
+  # with pages of their own, firefox or widevine, keep those.)
+  defp native_man(name, width, color?) do
+    with {:ok, %{package: pkg, name: cmd}} when is_binary(pkg) <- Lepton.Commands.lookup(name),
+         nil <- Lepton.Man.source(cmd) do
+      Lepton.Apps.Packages.man_text(pkg, cmd, width, color?)
+    else
+      _ -> :error
+    end
+  end
+
+  defp lepton_man(ctx, name) do
     case Lepton.Man.page(name) do
       nil ->
         IO.err(ctx, "No manual entry for #{name}")

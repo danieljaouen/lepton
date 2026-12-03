@@ -335,6 +335,8 @@ defmodule Lepton.Apps do
          _ = say.("Reading the Alpine #{Alpine.branch()} package index..."),
          {:ok, index} <- if(opts[:index], do: {:ok, opts[:index]}, else: Alpine.index(Alpine.branch(), cache: Path.join(root(), ".index"))),
          {:ok, index} <- if(opts[:index], do: {:ok, index}, else: Alpine.pin(index, Map.get(app, :pins, %{}))),
+         # (a package installed before its manual pages came along: they come now)
+         app = if(app[:generic] && Lepton.Apps.Packages.add_docs(name, index), do: get(name), else: app),
          {:ok, pkgs} <- Alpine.resolve(index, app.packages, app.exclude) do
       File.mkdir_p!(root())
       File.write!(checked_file(name), Integer.to_string(System.os_time(:second)))

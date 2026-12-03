@@ -9,6 +9,11 @@ Every command that comes with Lepton has a page, and so does each of the
 shell's builtin commands, such as `cd` and `export`. The page `builtins`
 describes them all together.
 
+A command from a package installed with `app install` shows the
+package's own manual page (from its `-doc` package, laid out by
+mandoc, which comes along); one without gets a short page. Lepton's own
+apps keep Lepton's pages (`man firefox`).
+
 A section number (`man 1 ls`) is accepted and ignored: all pages are in
 section 1.
 

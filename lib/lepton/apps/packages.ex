@@ -50,7 +50,8 @@ defmodule Lepton.Apps.Packages do
       %{
         title: name,
         summary: d.description || name,
-        packages: [name],
+        # (and its manual pages, with mandoc to show them: man CMD)
+        packages: [name | with_docs(Map.get(d, :docs, []))],
         exclude: @exclude,
         main: name,
         exe: nil,
@@ -61,6 +62,116 @@ defmodule Lepton.Apps.Packages do
     else
       _ -> nil
     end
+  end
+
+  defp with_docs([]), do: []
+  defp with_docs(docs), do: docs ++ ["mandoc"]
+
+  # The definition, made from the index: the package's description and
+  # commands, and its manual pages' packages (`yt-dlp-doc`: the -doc of
+  # it and of the source it's built from, those the index has).
+  defp write_def(name, index, pkg) do
+    docs = Enum.uniq(for(base <- [name, pkg.origin], is_binary(base), doc = base <> "-doc", Map.has_key?(index.packages, doc), do: doc))
+    File.mkdir_p!(defs_dir())
+    File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: commands_of(index, pkg), url: pkg.url, docs: docs}))
+  end
+
+  @doc """
+  A package installed before its manual pages came along (its definition
+  has no `docs`): its definition made again from `index`, so `app update`
+  brings them. `true` if it was.
+  """
+  def add_docs(name, index) do
+    with {:ok, bin} <- File.read(def_file(name)),
+         %{} = d <- safe_term(bin),
+         false <- Map.has_key?(d, :docs),
+         %Alpine.Pkg{} = pkg <- index.packages[name] do
+      write_def(name, index, pkg)
+      true
+    else
+      _ -> false
+    end
+  end
+
+  # -- manual pages ------------------------------------------------------------------------------
+
+  @doc """
+  Package `pkg`'s own manual page for `cmd` (its -doc package's, in
+  `usr/share/man`), section 1 first, then 8, 6, any other: a path, or nil.
+  """
+  def man_page(pkg, cmd) do
+    dir = Path.join(Apps.dir(pkg), "usr/share/man")
+
+    Enum.find_value(["1", "8", "6", "*"], fn s ->
+      Path.wildcard(Path.join(dir, "man#{s}/#{cmd}.[0-9]*")) |> Enum.sort() |> List.first()
+    end)
+  end
+
+  @doc """
+  The package's manual page for `cmd`, formatted by its mandoc for
+  `width` columns: `{:ok, text}` (bold and underlined as ANSI when
+  `color?`), or `:error` (no page, or no mandoc).
+  """
+  def man_text(pkg, cmd, width, color?) do
+    prefix = Apps.dir(pkg)
+    mandoc = Path.join(prefix, "usr/bin/mandoc")
+
+    with page when page != nil <- man_page(pkg, cmd),
+         true <- File.exists?(mandoc),
+         {out, 0} <- run_mandoc(prefix, mandoc, page, width) do
+      {:ok, overstrike(out, color?)}
+    else
+      _ -> :error
+    end
+  end
+
+  defp run_mandoc(prefix, mandoc, page, width) do
+    if Lepton.Sys.native?(), do: Apps.musl_path(prefix)
+    env = [{~c"LD_LIBRARY_PATH", String.to_charlist(Enum.map_join(["usr/lib", "lib"], ":", &Path.join(prefix, &1)))}]
+    port = Port.open({:spawn_executable, mandoc}, [:binary, :exit_status, args: ["-T", "utf8", "-O", "width=#{width}", page], env: env])
+    collect(port, [])
+  rescue
+    _ -> :error
+  end
+
+  defp collect(port, acc) do
+    receive do
+      {^port, {:data, d}} -> collect(port, [acc, d])
+      {^port, {:exit_status, s}} -> {IO.iodata_to_binary(acc), s}
+    after
+      10_000 -> :error
+    end
+  end
+
+  @doc """
+  A terminal formatter's overstrikes (`X BS X` bold, `_ BS X` underlined,
+  as nroff and mandoc write them) as ANSI bold and underline, or plain.
+  """
+  def overstrike(text, color?) do
+    text
+    |> String.split("\n")
+    |> Enum.map_join("\n", fn line ->
+      runs = Regex.scan(~r/_\x08(.)|(.)\x08\2|(.)/us, line) |> Enum.map(&style/1)
+      if color?, do: ansi(runs), else: Enum.map_join(runs, fn {_, c} -> c end)
+    end)
+  end
+
+  defp style([_, u]), do: {:u, u}
+  defp style([_, "", b]), do: {:b, b}
+  defp style([_, "", "", c]), do: {nil, c}
+
+  defp ansi(runs) do
+    runs
+    |> Enum.chunk_by(&elem(&1, 0))
+    |> Enum.map_join(fn [{s, _} | _] = chunk ->
+      text = Enum.map_join(chunk, &elem(&1, 1))
+
+      case s do
+        :b -> "\e[1m" <> text <> "\e[22m"
+        :u -> "\e[4m" <> text <> "\e[24m"
+        nil -> text
+      end
+    end)
   end
 
   defp safe_term(bin) do
@@ -87,7 +198,7 @@ defmodule Lepton.Apps.Packages do
     with {:ok, index} <- if(opts[:index], do: {:ok, opts[:index]}, else: index()),
          %Alpine.Pkg{} = pkg <- index.packages[name] || {:error, not_found(index, name)} do
       File.mkdir_p!(defs_dir())
-      File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: commands_of(index, pkg), url: pkg.url}))
+      write_def(name, index, pkg)
       forget_commands()
       say.(caution())
 

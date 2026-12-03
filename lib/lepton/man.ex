@@ -87,7 +87,8 @@ defmodule Lepton.Man do
 
   # A native program from an Alpine package: its own help.
   defp package_note(%{package: pkg, name: name}) when is_binary(pkg) do
-    "\nA native Linux program, from Alpine's packages; `#{name} --help` (or `-h`) shows its own help.\n\n## SEE ALSO\n\napp(1)\n"
+    "\nA native Linux program, from Alpine's #{pkg} package; `#{name} --help` (or `-h`) shows its own help. " <>
+      "If the package has a manual page, `sudo app update #{pkg}` brings it, and `man #{name}` shows it.\n\n## SEE ALSO\n\napp(1)\n"
   end
 
   defp package_note(_), do: ""

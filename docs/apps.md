@@ -160,8 +160,11 @@ A package's commands include those of the packages built with it
 interpreter that came with them (`#!/usr/bin/python3` is the app's
 Python). Programs that go online trust the system's certificate
 authorities (`/etc/ssl/certs/ca-certificates.crt`, as `SSL_CERT_FILE`
-unless you set your own). `man COMMAND` gives a short page; `COMMAND
---help` is the program's own help.
+unless you set your own). A package's manual pages come with it (its
+`-doc` package, and mandoc to lay them out): `man yt-dlp` shows the
+program's own page, as on any Linux. One installed before they came
+along gets them with `sudo app update NAME`; a package without pages
+gets a short one, and `COMMAND --help` is the program's own help.
 
 ```sh
 sudo app install yt-dlp

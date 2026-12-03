@@ -356,6 +356,44 @@ defmodule Lepton.AppsTest do
       assert Lepton.Apps.Packages.caution() =~ "graphical (GUI) apps"
     end
 
+    test "a package's manual pages: its -doc packages and mandoc come along; overstrikes become bold and underline" do
+      index = """
+      P:jq
+      V:1.8.2-r0
+      o:jq
+      p:cmd:jq=1.8.2-r0
+
+      P:jq-doc
+      V:1.8.2-r0
+      o:jq
+
+      P:mandoc
+      V:1.14.6-r15
+      o:mandoc
+      """
+
+      state = tmp_dir("pkgdocs")
+      prev = System.get_env("LEPTON_STATE_DIR")
+      System.put_env("LEPTON_STATE_DIR", state)
+
+      try do
+        idx = %{packages: Map.new(Alpine.parse_index(index, "main"), &{&1.name, &1}), provides: %{}}
+        defs = Path.join(state, "apps/.packages")
+        File.mkdir_p!(defs)
+        # Installed before pages came along: no docs; app update adds them.
+        File.write!(Path.join(defs, "jq"), :erlang.term_to_binary(%{description: "JSON", commands: ["jq"], url: nil}))
+        assert Lepton.Apps.Packages.definition("jq").packages == ["jq"]
+        assert Lepton.Apps.Packages.add_docs("jq", idx)
+        assert Lepton.Apps.Packages.definition("jq").packages == ["jq", "jq-doc", "mandoc"]
+        refute Lepton.Apps.Packages.add_docs("jq", idx)
+      after
+        if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
+      end
+
+      assert Lepton.Apps.Packages.overstrike("N\bNA\bAM\bME\bE _\bf_\bi_\bl_\be ´x´", false) == "NAME file ´x´"
+      assert Lepton.Apps.Packages.overstrike("N\bNA\bAM\bME\bE _\bf_\bi_\bl_\be", true) == "\e[1mNAME\e[22m \e[4mfile\e[24m"
+    end
+
     test "an installed package's commands are Lepton commands (not over Lepton's own); app list, app run; removed with it" do
       state = tmp_dir("pkgstate")
       prev = System.get_env("LEPTON_STATE_DIR")
@@ -397,6 +435,17 @@ defmodule Lepton.AppsTest do
         # Its manual page: the package's summary, and its own help.
         assert {out, 0} = sh("man hello")
         assert out =~ "hello, from the hello package" and out =~ "hello --help"
+        # With the package's own page (its -doc package) and mandoc: that
+        # page, as mandoc formats it (a stand-in here: bold and underline
+        # as overstrikes, as mandoc writes them for a terminal).
+        File.mkdir_p!(Path.join(app, "usr/share/man/man1"))
+        File.write!(Path.join(app, "usr/share/man/man1/hello.1.gz"), :zlib.gzip(".TH HELLO 1\n"))
+        File.write!(Path.join(app, "usr/bin/mandoc"), "#!/bin/sh\nprintf 'H\\bHE\\bEL\\bLL\\bLO\\bO(1)\\n   says _\\bh_\\bi, width %s\\n' \"$4\"\n")
+        File.chmod!(Path.join(app, "usr/bin/mandoc"), 0o755)
+        assert Lepton.Apps.Packages.man_page("hello", "hello") == Path.join(app, "usr/share/man/man1/hello.1.gz")
+        assert {"HELLO(1)\n   says hi, width width=80\n", 0} = sh("man hello")
+        # (Lepton's own page wins: ls has one)
+        refute elem(sh("man ls"), 0) =~ "HELLO"
         # Installed before its commands were looked for in the packages
         # built with it (none recorded): the program named after it.
         File.write!(Path.join(state, "apps/.packages/hello"), :erlang.term_to_binary(%{description: "Says hello", commands: [], url: nil}))
