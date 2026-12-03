@@ -62,9 +62,11 @@ Connected headphones become where sound plays: Lepton's own sounds,
 `play`, `beep`, and Firefox. The `volume` command, the volume keys and
 the classic desktop's speaker set their volume. `sound` lists them;
 `sound use 0` sends sound back to the sound card while they stay
-connected, and `sound use bluetooth` brings it back to them. Firefox
-follows along without restarting: its next sound goes where sound plays
-now. They play in A2DP quality, at the rate they chose when they
+connected, and `sound use bluetooth` brings it back to them. What is
+playing moves with it, at that output's volume: the Radio, the Media
+Player or a game moves to headphones that connect, and back to the
+speakers when they go. Firefox follows along without restarting: its
+next sound goes where sound plays now. They play in A2DP quality, at the rate they chose when they
 connected (other rates are converted): there's no microphone (headset)
 mode.
 

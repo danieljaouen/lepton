@@ -97,97 +97,204 @@ defmodule Lepton.Sound do
   Play a stream of S16_LE frames (`chunks`, an enumerable of binaries) at
   `rate` with `channels`, converted for the card. Returns when it has been
   heard.
+
+  It follows where sound goes while it plays: headphones that connect
+  take the rest of it (the Radio moved to them), and when they go it
+  comes back to the speakers. The volume is read at each chunk too.
   """
   def play(chunks, rate, channels) do
+    with {:ok, out} <- output(), {:ok, sink} <- open_sink(out, rate, channels) do
+      result =
+        Enum.reduce_while(chunks, sink, fn data, sink ->
+          case sink |> follow(rate, channels) |> feed(data, rate, channels) do
+            {:ok, sink} -> {:cont, sink}
+            {:error, _why, _sink} = error -> {:halt, error}
+          end
+        end)
+
+      case result do
+        {:error, why, sink} ->
+          abort(sink)
+          {:error, why}
+
+        sink ->
+          finish(sink)
+      end
+    end
+  end
+
+  @doc false
+  # Where an output plays: what has to change for a stream to move.
+  def destination(%{type: :bluetooth, pcm: pcm}), do: {:bluetooth, pcm}
+  def destination(out), do: {:alsa, out.card, out.device, Map.get(out, :channels, 2)}
+
+  # A stream on its way to one output (`kind`): `:mixed`, aplay to the
+  # mixer (dmix) Firefox and the SNES play through, so everything plays
+  # at once (a card opened directly plays one stream: the Radio and
+  # Firefox's videos took turns); `:card`, the card itself, without
+  # aplay; `:bluetooth`, bluealsa-cli, which hands the samples (S16_LE at
+  # the headphones' rate and channels) to bluealsa, whose volume it is.
+  defp open_sink(%{type: :bluetooth} = out, _rate, _channels) do
+    env = Enum.map(Lepton.Bluetooth.env(), fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)
+
+    with {:ok, port} <- start_program(program(:bluealsa_cli), ["open", out.pcm], env),
+         do: {:ok, sink(:bluetooth, out, %{port: port, target: %{rate: out.rate, channels: out.channels}})}
+  end
+
+  defp open_sink(out, rate, channels) do
+    if File.exists?(program(:aplay)) do
+      env = [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{mix_config(out.card, out.device, Map.get(out, :channels, 2))}"}]
+
+      with {:ok, port} <- start_program(program(:aplay), ~w(-q -t raw -f S16_LE -r #{@mix_rate} -c 2 -D lepton_mix), env),
+           do: {:ok, sink(:mixed, out, %{port: port, target: %{rate: @mix_rate, channels: 2}})}
+    else
+      with {:ok, pcm} <- ALSA.open_pcm(out.card, out.device, rate, channels), do: {:ok, sink(:card, out, %{pcm: pcm, target: pcm})}
+    end
+  end
+
+  # (`config :lepton, sound_programs: %{aplay: PATH, bluealsa_cli: PATH}`: others, for the tests)
+  defp program(name) do
+    Map.get(Application.get_env(:lepton, :sound_programs, %{}), name) ||
+      if(name == :aplay, do: @aplay, else: Lepton.Bluetooth.program("usr/bin/bluealsa-cli"))
+  end
+
+  defp start_program(exe, args, env) do
+    {:ok, Port.open({:spawn_executable, exe}, [:binary, :exit_status, :stderr_to_stdout, args: args, env: env])}
+  rescue
+    e -> {:error, "#{Path.basename(exe)} didn't start (#{Exception.message(e)})"}
+  end
+
+  defp sink(kind, out, fields) do
+    Map.merge(%{kind: kind, dest: destination(out), gain: out.gain, start: System.monotonic_time(:millisecond), frames: 0}, fields)
+  end
+
+  # The volume now, and where sound goes now: elsewhere (headphones came
+  # or went), the stream moves there; the old output plays what it has
+  # and stops. (Before, it stayed on the speakers, at the headphones'
+  # gain: full volume.) Without an output now, or one that won't open,
+  # it stays where it is.
+  defp follow(sink, rate, channels) do
     case output() do
-      {:ok, %{type: :bluetooth} = out} -> play_bluetooth(chunks, rate, channels, out)
-      {:ok, out} -> play_alsa(chunks, rate, channels, out)
-      error -> error
+      {:ok, out} -> if destination(out) == sink.dest, do: %{sink | gain: out.gain}, else: move(sink, out, rate, channels)
+      _ -> sink
     end
   end
 
-  defp play_alsa(chunks, rate, channels, out) do
-    if File.exists?(@aplay), do: play_mixed(chunks, rate, channels, out), else: play_card(chunks, rate, channels, out)
-  end
+  defp move(sink, out, rate, channels) do
+    case open_sink(out, rate, channels) do
+      {:ok, new} ->
+        Logger.info("sound: moved to #{describe(out)}")
+        abort(sink)
+        new
 
-  # Through aplay to the mixer (dmix) Firefox and the SNES play through:
-  # everything plays at once. A card opened directly plays one stream, so
-  # the Radio and Firefox's videos took turns.
-  #
-  # Paced here, a little ahead of the clock: a pipe holds a third of a
-  # second, and the Media Player counts what it has handed over as played.
-  defp play_mixed(chunks, rate, channels, out) do
-    target = %{rate: @mix_rate, channels: 2}
-
-    port =
-      Port.open({:spawn_executable, @aplay}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        args: ~w(-q -t raw -f S16_LE -r #{@mix_rate} -c 2 -D lepton_mix),
-        env: [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{mix_config(out.card, out.device, Map.get(out, :channels, 2))}"}]
-      ])
-
-    try do
-      Enum.reduce(chunks, {System.monotonic_time(:millisecond), 0}, fn data, {start, frames} ->
-        gain = case output() do
-          {:ok, now} -> now.gain
-          _ -> out.gain
-        end
-
-        data = convert(data, rate, channels, target, gain)
-        true = Port.command(port, data)
-        frames = frames + div(byte_size(data), 4)
-        now = System.monotonic_time(:millisecond)
-        ahead = div(frames * 1000, @mix_rate) - (now - start)
-
-        cond do
-          # (a pause in what comes, a station's network: the clock starts again from here)
-          ahead < 0 ->
-            {now - div(frames * 1000, @mix_rate), frames}
-
-          ahead > @lead_ms ->
-            Process.sleep(ahead - @lead_ms)
-            {start, frames}
-
-          true ->
-            {start, frames}
-        end
-      end)
-      |> then(fn {start, frames} ->
-        receive do
-          {^port, {:exit_status, s}} when s != 0 -> {:error, aplay_error(port, s)}
-        after
-          0 ->
-            # (aplay plays the rest and stops; this returns once it has been heard)
-            Port.close(port)
-            Process.sleep(max(0, div(frames * 1000, @mix_rate) - (System.monotonic_time(:millisecond) - start)))
-            :ok
-        end
-      end)
-    rescue
-      # (aplay stopped: it couldn't open the mixer)
-      ArgumentError -> {:error, aplay_error(port, nil)}
+      _ ->
+        sink
     end
   end
 
-  # What aplay said before it stopped.
+  defp describe(%{type: :bluetooth} = out), do: "Bluetooth headphones (#{out.pcm})"
+  defp describe(out), do: "card #{out.card}"
+
+  # Paced, a little ahead of the clock (not the card itself: its writes
+  # wait for it): a pipe holds a third of a second, and the Media Player
+  # counts what it has handed over as played.
+  defp feed(sink, data, rate, channels) do
+    data = convert(data, rate, channels, sink.target, sink.gain)
+
+    case write(sink, data) do
+      :ok -> {:ok, if(sink.kind == :card, do: sink, else: pace(sink, div(byte_size(data), 2 * sink.target.channels)))}
+      {:error, why} -> {:error, why, sink}
+    end
+  end
+
+  defp write(%{kind: :card, pcm: pcm}, data) do
+    ALSA.write(pcm, data)
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  defp write(%{port: port} = sink, data) do
+    true = Port.command(port, data)
+    :ok
+  rescue
+    # (it stopped: aplay couldn't open the mixer, or the headphones went)
+    ArgumentError -> {:error, port_error(sink, nil)}
+  end
+
+  defp pace(sink, n) do
+    frames = sink.frames + n
+    now = System.monotonic_time(:millisecond)
+    ahead = div(frames * 1000, sink.target.rate) - (now - sink.start)
+
+    cond do
+      # (a pause in what comes, a station's network: the clock starts again from here)
+      ahead < 0 ->
+        %{sink | frames: frames, start: now - div(frames * 1000, sink.target.rate)}
+
+      ahead > @lead_ms ->
+        Process.sleep(ahead - @lead_ms)
+        %{sink | frames: frames}
+
+      true ->
+        %{sink | frames: frames}
+    end
+  end
+
+  # The end: the rest is played, and this returns once it has been heard.
+  defp finish(%{kind: :card, pcm: pcm} = sink) do
+    ALSA.drain_and_close(pcm)
+    :ok
+  rescue
+    e ->
+      abort(sink)
+      {:error, Exception.message(e)}
+  end
+
+  defp finish(%{port: port} = sink) do
+    receive do
+      {^port, {:exit_status, s}} when s != 0 -> {:error, port_error(sink, s)}
+    after
+      0 ->
+        Port.close(port)
+        Process.sleep(max(0, div(sink.frames * 1000, sink.target.rate) - (System.monotonic_time(:millisecond) - sink.start)))
+        :ok
+    end
+  end
+
+  # Stopped early (moved elsewhere, or failed).
+  defp abort(%{kind: :card, pcm: pcm}), do: :file.close(pcm.file)
+
+  defp abort(%{port: port}) do
+    Port.close(port)
+  rescue
+    ArgumentError -> true
+  end
+
+  defp port_error(%{kind: :bluetooth, port: port}, status) do
+    said = said(port, status)
+    "the headphones didn't play#{if said, do: " (#{said})"}"
+  end
+  defp port_error(%{port: port}, status), do: aplay_error(port, status)
+
   defp aplay_error(port, status) do
-    said =
-      Stream.repeatedly(fn ->
-        receive do
-          {^port, {:data, d}} -> d
-          {^port, {:exit_status, _}} when status == nil -> nil
-        after
-          if(status, do: 0, else: 500) -> nil
-        end
-      end)
-      |> Enum.take_while(& &1)
-      |> Enum.join()
-      |> String.split("\n", trim: true)
-      |> List.last()
-
+    said = said(port, status)
     "the sound card didn't open#{if said, do: " (#{said})"}"
+  end
+
+  # The last line a program said before it stopped.
+  defp said(port, status) do
+    Stream.repeatedly(fn ->
+      receive do
+        {^port, {:data, d}} -> d
+        {^port, {:exit_status, _}} when status == nil -> nil
+      after
+        if(status, do: 0, else: 500) -> nil
+      end
+    end)
+    |> Enum.take_while(& &1)
+    |> Enum.join()
+    |> String.split("\n", trim: true)
+    |> List.last()
   end
 
   @doc """
@@ -204,52 +311,6 @@ defmodule Lepton.Sound do
     end
 
     path
-  end
-
-  defp play_card(chunks, rate, channels, out) do
-    with {:ok, pcm} <- ALSA.open_pcm(out.card, out.device, rate, channels) do
-      try do
-        Enum.each(chunks, fn data ->
-          # (the volume can change while it plays)
-          gain = case output() do
-            {:ok, now} -> now.gain
-            _ -> out.gain
-          end
-
-          :ok = ALSA.write(pcm, convert(data, rate, channels, pcm, gain))
-        end)
-
-        ALSA.drain_and_close(pcm)
-        :ok
-      rescue
-        e ->
-          :file.close(pcm.file)
-          {:error, Exception.message(e)}
-      end
-    end
-  end
-
-  # Headphones: bluealsa takes the samples (S16_LE at the PCM's rate and
-  # channels) on bluealsa-cli's standard input; the volume is bluealsa's.
-  defp play_bluetooth(chunks, rate, channels, out) do
-    port =
-      Port.open({:spawn_executable, Lepton.Bluetooth.program("usr/bin/bluealsa-cli")}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        args: ["open", out.pcm],
-        env: Enum.map(Lepton.Bluetooth.env(), fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)
-      ])
-
-    Enum.each(chunks, &Port.command(port, convert(&1, rate, channels, out, 1.0)))
-    send(port, {self(), :close})
-
-    receive do
-      {^port, {:exit_status, s}} when s != 0 -> {:error, "bluealsa-cli failed (#{s})"}
-      {^port, :closed} -> :ok
-    after
-      30_000 -> :ok
-    end
   end
 
   @doc """

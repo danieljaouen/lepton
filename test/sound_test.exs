@@ -104,6 +104,62 @@ defmodule Lepton.SoundTest do
     assert Sound.alsa_config(%{card: nil}) == ""
   end
 
+  # Headphones connected while the Radio played: it stayed on the Mac's
+  # speakers, at the headphones' gain (1.0, their volume being
+  # bluealsa's), so at full volume. A stream now moves to where sound
+  # goes, at that output's volume, and back when they go.
+  test "a stream that is playing moves to headphones that connect, and back when they go" do
+    dir = tmp_dir("sound-move")
+
+    fake = fn name ->
+      path = Path.join(dir, name)
+      # (inside Lepton, cat is busybox's, not on the path)
+      cat = if File.exists?("/bin/busybox"), do: "/bin/busybox cat", else: "cat"
+      File.write!(path, "#!/bin/sh\nexec #{cat} >> #{Path.join(dir, name <> ".raw")}\n")
+      File.chmod!(path, 0o755)
+      path
+    end
+
+    before_env = Application.get_env(:lepton, :sound_programs)
+    before = :persistent_term.get({Sound, :status}, nil)
+    Application.put_env(:lepton, :sound_programs, %{aplay: fake.("aplay"), bluealsa_cli: fake.("bluealsa-cli")})
+
+    speakers = %{index: 9, id: "9", name: "Speakers", playback: [0], device: 0, channels: 2, master: nil, hardware: [], software: true}
+    headphones = %{type: :bluetooth, index: nil, id: "bt:E8:EE:CC:BB:D2:F8", name: "soundcore", pcm: "/org/bluealsa/hci0/dev_E8_EE_CC_BB_D2_F8/a2dpsrc/sink", rate: 48000, channels: 2}
+    on = fn card -> :persistent_term.put({Sound, :status}, %{volume: 50, muted: false, card: card, cards: [speakers, headphones]}) end
+
+    try do
+      on.(speakers)
+      gain = Sound.soft_gain(Sound.soft_value(50))
+      # 10 ms chunks of one value: 3 on the speakers, 3 on the headphones, 2 back.
+      chunk = String.duplicate(<<10000::little-signed-16>>, 480 * 2)
+
+      chunks =
+        Stream.map(1..8, fn i ->
+          if i == 4, do: on.(headphones)
+          if i == 7, do: on.(speakers)
+          chunk
+        end)
+
+      assert Sound.play(chunks, 48000, 2) == :ok
+
+      read = fn name, size ->
+        file = Path.join(dir, name <> ".raw")
+        Enum.find_value(1..50, fn _ -> (File.exists?(file) and File.stat!(file).size >= size and File.read!(file)) || (Process.sleep(20) && nil) end)
+      end
+
+      samples = fn data -> data |> then(&for(<<s::little-signed-16 <- &1>>, do: s)) |> Enum.uniq() end
+      # The speakers: their volume, never the headphones' full scale.
+      assert samples.(read.("aplay", 5 * byte_size(chunk))) == [round(10000 * gain)]
+      assert byte_size(read.("aplay", 5 * byte_size(chunk))) == 5 * byte_size(chunk)
+      # The headphones: as is (bluealsa's volume).
+      assert read.("bluealsa-cli", 3 * byte_size(chunk)) == String.duplicate(chunk, 3)
+    after
+      if before, do: :persistent_term.put({Sound, :status}, before), else: :persistent_term.erase({Sound, :status})
+      if before_env, do: Application.put_env(:lepton, :sound_programs, before_env), else: Application.delete_env(:lepton, :sound_programs)
+    end
+  end
+
   test "the software volume follows softvol: linear in dB from -51 dB, silent at 0" do
     assert Sound.soft_value(100) == 255
     assert Sound.soft_value(0) == 0

@@ -52,6 +52,8 @@ plug it in and hands back when you unplug it, and so do
 [Bluetooth headphones](bluetooth.html) when they connect (listed as
 `bt`). `sound use 0` keeps sound on card 0 instead, `sound use bluetooth`
 on the headphones; `sound use auto` goes back to the one added last.
+Sound that is playing (the Radio, the Media Player) moves along when
+this changes.
 
 Everything plays at once, mixed: the Radio, the Media Player, `play`,
 `beep`, games and Firefox's tabs all go through ALSA's mixer (dmix) on
