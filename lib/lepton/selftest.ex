@@ -174,6 +174,23 @@ defmodule Lepton.TestHelpers do
   end
 
   @doc """
+  The keyboard and mouse settings at their defaults (US, Caps Lock a
+  lock, natural scrolling, speed 5), whatever the machine's own are: the
+  keyboard service reads them as it starts, and tests of the keyboard,
+  the compositor and the pointer failed where they had been changed.
+  """
+  def default_keyboard do
+    prev = System.get_env("LEPTON_STATE_DIR")
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("kbdefaults"))
+
+    try do
+      Lepton.Keyboard.reload()
+    after
+      if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
+    end
+  end
+
+  @doc """
   Run a shell command line; returns {stdout, status}. Colour is off unless
   `color: true` (colour paths differ, so test them too). `user:` runs it as
   that account (default root).

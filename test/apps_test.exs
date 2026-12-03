@@ -91,6 +91,19 @@ defmodule Lepton.AppsTest do
     assert env["MOZ_ENABLE_WAYLAND"] == "1" and env["GDK_BACKEND"] == "wayland"
     assert env["WAYLAND_DISPLAY"] == "wayland-0" and env["HOME"] == "/home/alice"
     assert env["FONTCONFIG_FILE"] == "/apps/firefox/etc/fonts/lepton.conf"
+    # The system's certificate authorities (yt-dlp's Python trusted none
+    # without), unless the environment names others.
+    if File.exists?("/etc/ssl/certs/ca-certificates.crt") do
+      assert env["SSL_CERT_FILE"] == "/etc/ssl/certs/ca-certificates.crt"
+    end
+
+    assert Apps.env("/apps/x", %{"SSL_CERT_FILE" => "/mine.pem"})["SSL_CERT_FILE"] == "/mine.pem"
+  end
+
+  # Alpine's OpenSSL looks for its certificates in /etc/ssl/cert.pem.
+  @tag :native
+  test "the image: /etc/ssl/cert.pem is the system's certificate bundle" do
+    assert File.read!("/etc/ssl/cert.pem") == File.read!("/etc/ssl/certs/ca-certificates.crt")
   end
 
   test "Firefox's session bus: started with it, shared by later starts (new tabs), none without dbus-daemon" do

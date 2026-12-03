@@ -118,13 +118,15 @@ defmodule Lepton.PowerTest do
 
   test "what the lid does: a setting, display-off unless changed" do
     path = Path.join(tmp_dir("powerconf"), "power")
-    assert Power.lid_action(path) == "display-off"
+    # (the machine's default: suspend on a Mac that can sleep)
+    default = Power.default_lid_action()
+    assert Power.lid_action(path) == default
     assert Power.set_lid_action("poweroff", path) == :ok
     assert Power.lid_action(path) == "poweroff"
     assert {:error, "unknown action" <> _} = Power.set_lid_action("hibernate", path)
     assert Power.lid_action(path) == "poweroff"
     File.write!(path, "lid sideways\n")
-    assert Power.lid_action(path) == "display-off"
+    assert Power.lid_action(path) == default
   end
 
   test "battery and power, the commands" do
@@ -138,7 +140,7 @@ defmodule Lepton.PowerTest do
       {out, 0} = sh("power")
       assert out =~ "Battery:    83%, discharging, 2:00 left"
       assert out =~ "Power key:  powers off cleanly"
-      assert out =~ ~r/Lid closed: .+ \(power lid (display-off|poweroff|nothing)\)/
+      assert out =~ ~r/Lid closed: .+ \(power lid (display-off|suspend|poweroff|nothing)\)/
       assert {_, 2} = sh("power lid sideways", stderr: StringIO.open("") |> elem(1))
 
       Application.put_env(:lepton, :power_supply, Path.join(tmp_dir("nothing"), "none"))
@@ -182,7 +184,7 @@ defmodule Lepton.PowerTest do
     assert Power.lid_action(path, "suspend") == "suspend"
     assert Power.set_lid_action("suspend", path) == :ok
     assert Power.lid_action(path, "display-off") == "suspend"
-    assert Power.default_lid_action() == "display-off"
+    assert Power.default_lid_action() == if(Lepton.Asahi.mac?() and Power.can_suspend?(), do: "suspend", else: "display-off")
     assert "suspend" in Power.actions()
   end
 end

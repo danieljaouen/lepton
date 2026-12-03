@@ -767,7 +767,10 @@ defmodule LeptonBuild.Image do
       {:symlink, "/bin/sh", "busybox"},
       {:symlink, "/usr/bin/env", "../../bin/busybox"},
       {:file, "/etc/ssl/certs/ca-certificates.crt", 0o644,
-       {:path, Path.join(src["ca-certificates-bundle"].dir, "etc/ssl/certs/ca-certificates.crt")}}
+       {:path, Path.join(src["ca-certificates-bundle"].dir, "etc/ssl/certs/ca-certificates.crt")}},
+      # Where Alpine's OpenSSL looks for it (its OPENSSLDIR's cert.pem):
+      # without it, an app's Python (yt-dlp) trusted no certificate.
+      {:symlink, "/etc/ssl/cert.pem", "certs/ca-certificates.crt"}
     ] ++ zoneinfo(src)
   end
 

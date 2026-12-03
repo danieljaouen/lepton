@@ -745,6 +745,8 @@ defmodule Lepton.Apps do
 
   # -- running ----------------------------------------------------------------------------------------
 
+  @system_certs "/etc/ssl/certs/ca-certificates.crt"
+
   @doc """
   The environment an app runs in: its libraries, its data, and, for
   Firefox, Wayland and software rendering.
@@ -778,6 +780,11 @@ defmodule Lepton.Apps do
     # OpenSSL's providers (legacy.so), where the app has them: without,
     # Python (yt-dlp) warned that the legacy provider failed to load.
     |> then(&if(File.dir?(Path.join(prefix, "usr/lib/ossl-modules")), do: Map.put(&1, "OPENSSL_MODULES", Path.join(prefix, "usr/lib/ossl-modules")), else: &1))
+    # The certificate authorities programs trust (OpenSSL's SSL_CERT_FILE):
+    # the system's, unless one is set already. Alpine's OpenSSL looks for
+    # /etc/ssl/cert.pem, which a system installed before 1.79.1 lacks, so
+    # yt-dlp failed with "unable to get local issuer certificate".
+    |> then(&if(&1["SSL_CERT_FILE"] || !File.exists?(@system_certs), do: &1, else: Map.put(&1, "SSL_CERT_FILE", @system_certs)))
     |> gpu_env(prefix)
   end
 

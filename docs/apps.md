@@ -158,8 +158,10 @@ doesn't replace it: `app run PACKAGE COMMAND` runs the package's.
 A package's commands include those of the packages built with it
 (`yt-dlp`'s program is in `yt-dlp-core`), and scripts run with the
 interpreter that came with them (`#!/usr/bin/python3` is the app's
-Python). `man COMMAND` gives a short page; `COMMAND --help` is the
-program's own help.
+Python). Programs that go online trust the system's certificate
+authorities (`/etc/ssl/certs/ca-certificates.crt`, as `SSL_CERT_FILE`
+unless you set your own). `man COMMAND` gives a short page; `COMMAND
+--help` is the program's own help.
 
 ```sh
 sudo app install yt-dlp

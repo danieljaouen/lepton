@@ -267,7 +267,8 @@ defmodule Lepton.PhotonTest do
   end
 
   test "registry, shm buffers and xdg toplevels: a window appears with its pixels" do
-    {ph, out, env} = start_photon()
+    # (without a GPU: with one, as on a Mac, linux-dmabuf is offered too)
+    {ph, out, env} = start_photon(gpu: false)
     {:ok, c} = Client.connect(Lepton.Wayland.Conn.socket_path(env))
     {c, globals} = Client.registry(c)
     assert globals |> Map.new(fn {k, {_, v}} -> {k, v} end) == %{"wl_compositor" => 4, "wl_shm" => 1, "wl_seat" => 5, "wl_output" => 2, "xdg_wm_base" => 1, "lepton_shm" => 1, "wl_subcompositor" => 1, "wl_data_device_manager" => 3, "org_kde_kwin_server_decoration_manager" => 1, "zwp_text_input_manager_v3" => 1}
@@ -1382,7 +1383,9 @@ defmodule Lepton.PhotonTest do
     {fw, fh} = Render.frame_size(328, 168)
     Photon.input(ph, {:abs, (x + fw - 3) / 639, (y + fh - 3) / 399})
     Photon.input(ph, {:button, 0x110, true})
-    Photon.input(ph, {:motion, 85, 40})
+    # (85 by 40 pixels, to a place: a relative motion is scaled by the
+    # machine's mouse speed, and failed where it wasn't the default)
+    Photon.input(ph, {:abs, (x + fw - 3 + 85) / 639, (y + fh - 3 + 40) / 399})
     Photon.input(ph, {:button, 0x110, false})
     assert eventually(fn -> match?([%{width: 408, height: 200}], Photon.info(ph).windows) end)
     assert %{rows: 12, cols: 50} = :sys.get_state(term)

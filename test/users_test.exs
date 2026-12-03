@@ -18,7 +18,9 @@ defmodule Lepton.UsersTest do
 
   # A directory outside every user's home and the temp directories.
   defp outside do
-    base = if Lepton.Sys.native?(), do: "/srv", else: System.tmp_dir!()
+    # (on the host, not the temp directory: inside Lepton that is /tmp,
+    # where users may write)
+    base = if Lepton.Sys.native?(), do: "/srv", else: Path.expand("_build/test-outside")
     dir = Path.join(base, "lepton-outside-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     dir

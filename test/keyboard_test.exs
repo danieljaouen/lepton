@@ -7,11 +7,13 @@ defmodule Lepton.KeyboardTest do
 
   setup do
     System.put_env("LEPTON_STATE_DIR", tmp_dir("kbstate"))
+    # From the defaults (the machine's own `caps ctrl` or `swap-alt on`
+    # made the tests fail), and back to them after.
+    :ok = Keyboard.reload()
 
     on_exit(fn ->
-      Keyboard.set_sources(["us"])
-      Keyboard.set_caps(:lock)
       System.delete_env("LEPTON_STATE_DIR")
+      default_keyboard()
     end)
   end
 
