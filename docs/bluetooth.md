@@ -66,7 +66,12 @@ connected, and `sound use bluetooth` brings it back to them. What is
 playing moves with it, at that output's volume: the Radio, the Media
 Player or a game moves to headphones that connect, and back to the
 speakers when they go. Firefox follows along without restarting: its
-next sound goes where sound plays now. They play in A2DP quality, at the rate they chose when they
+next sound goes where sound plays now. Everything plays to them at once,
+mixed, as on a sound card: a video in Firefox and the Radio together
+(they go through a mixer in front of the headphones, on ALSA's loopback
+card). That mixer keeps the headphones' audio link open while they're
+connected, even when nothing plays, which uses their battery: disconnect
+them when you're done (`sudo bluetooth disconnect DEVICE`, or turn them off). They play in A2DP quality, at the rate they chose when they
 connected (other rates are converted): there's no microphone (headset)
 mode.
 

@@ -73,6 +73,8 @@ defmodule Lepton.Sound do
   def output do
     case status() do
       %{card: nil} -> {:error, "no sound card (add a sound device to the VM, or plug in USB audio or Bluetooth headphones)"}
+      # (headphones, through their mixer once it runs: Lepton.Sound.Bridge; the volume is bluez-alsa's)
+      %{card: %{type: :bluetooth, loop: n}} when is_integer(n) -> {:ok, %{type: :alsa, card: n, device: 0, channels: 2, gain: 1.0}}
       %{card: %{type: :bluetooth} = c} -> {:ok, %{type: :bluetooth, pcm: c.pcm, rate: c.rate, channels: c.channels, gain: 1.0}}
       %{card: card} = st -> {:ok, %{type: :alsa, card: card.index, device: device(card), channels: Map.get(card, :channels, 2), gain: gain(st, card)}}
     end
@@ -452,7 +454,7 @@ defmodule Lepton.Sound do
 
   @impl true
   def init(_opts) do
-    st = Map.merge(%{volume: 50, muted: false, chosen: nil, cards: []}, load())
+    st = Map.merge(%{volume: 50, muted: false, chosen: nil, cards: [], bridge: nil}, load())
     if Lepton.Sys.native?(), do: send(self(), :tick)
     {:ok, publish(st)}
   end
@@ -490,10 +492,12 @@ defmodule Lepton.Sound do
   def handle_info(:tick, st) do
     Process.send_after(self(), :tick, @tick)
     # Sound cards, then Bluetooth headphones (connected last, so they're preferred).
-    found = (ALSA.cards() |> Enum.filter(&(&1.playback != []))) ++ bluetooth_outputs()
+    # (not the loopback card: the headphones' mixer, Lepton.Sound.Bridge)
+    found = (ALSA.cards() |> Enum.filter(&(&1.playback != [] and not Lepton.Sound.Bridge.loopback?(&1)))) ++ bluetooth_outputs()
 
     if Enum.map(found, &{&1.index, &1.id}) == Enum.map(st.cards, &{&1.index, &1.id}) do
-      {:noreply, enforce(st)}
+      # (and the headphones' mixer, started again if it stopped)
+      {:noreply, st |> enforce() |> publish()}
     else
       bind_hda_codecs()
       # Programs running as the user (Firefox) open the devices too.
@@ -594,10 +598,40 @@ defmodule Lepton.Sound do
   end
 
   defp publish(st) do
-    status = %{volume: st.volume, muted: st.muted, card: current(st), cards: st.cards, chosen: st.chosen}
+    st = bridge(st)
+    card = with %{type: :bluetooth} = c <- current(st), %{pcm: pcm, loop: n} <- st.bridge, true <- pcm == c.pcm, do: Map.put(c, :loop, n), else: (c -> c)
+    status = %{volume: st.volume, muted: st.muted, card: card, cards: st.cards, chosen: st.chosen}
     if status != :persistent_term.get({__MODULE__, :status}, nil), do: :persistent_term.put({__MODULE__, :status}, status)
     refresh_alsa_config(status)
     st
+  end
+
+  # Headphones are where sound goes: their mixer runs (Lepton.Sound.Bridge),
+  # started again if it stopped (bluealsa-cli found them busy: Firefox had
+  # them open before its configuration moved to the mixer). Elsewhere: it
+  # stops. Only inside Lepton (it loads a module).
+  defp bridge(st) do
+    want = with %{type: :bluetooth} = c <- current(st), true <- Lepton.Sys.native?(), do: c, else: (_ -> nil)
+    running = st.bridge && Process.alive?(st.bridge.pid)
+
+    cond do
+      want && running && st.bridge.pcm == want.pcm ->
+        st
+
+      true ->
+        if running, do: Lepton.Sound.Bridge.stop(st.bridge.pid)
+        %{st | bridge: want && start_bridge(want)}
+    end
+  end
+
+  defp start_bridge(card) do
+    with n when is_integer(n) <- Lepton.Sound.Bridge.setup(),
+         {:ok, pid} <-
+           Lepton.Sound.Bridge.start(card: n, pcm: card.pcm, rate: card.rate, channels: card.channels, program: Lepton.Bluetooth.program("usr/bin/bluealsa-cli"), env: Lepton.Bluetooth.env()) do
+      %{pid: pid, pcm: card.pcm, loop: n}
+    else
+      _ -> nil
+    end
   end
 
   # -- saved settings -------------------------------------------------------------------------------------
@@ -638,6 +672,14 @@ defmodule Lepton.Sound do
   """
   def alsa_config(status \\ status()) do
     case status do
+      # (headphones behind their mixer: as a card, so everything plays at once)
+      %{card: %{type: :bluetooth, loop: n}} when is_integer(n) ->
+        """
+        pcm.!default { type plug; slave.pcm "lepton_mix" }
+        #{mix(n, 0, 2)}
+        ctl.!default { type hw; card #{n} }
+        """
+
       %{card: %{type: :bluetooth, id: "bt:" <> address} = card} ->
         # bluez-alsa's plugin, from the Bluetooth app. `plug` converts to
         # the rate, channels and format the headphones play now: asked

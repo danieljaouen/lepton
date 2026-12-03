@@ -5,6 +5,10 @@ speakers. A paired keyboard or mouse works like a USB one; connected
 headphones become where sound plays. Paired devices reconnect by
 themselves when turned on.
 
+Connected headphones keep their audio link open, even when nothing
+plays, which uses their battery: disconnect them (or turn them off) when
+you're done.
+
 Looking and scanning are for everyone; the commands that change things
 take `sudo`. Bluetooth is an app: the first change installs it.
 

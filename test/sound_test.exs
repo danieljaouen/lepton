@@ -160,6 +160,68 @@ defmodule Lepton.SoundTest do
     end
   end
 
+  # Firefox kept the headphones open (bluez-alsa lets one program play to
+  # them), and the Radio found them busy. Behind their mixer (the loopback
+  # card, Lepton.Sound.Bridge) they're played to as a card: by everything.
+  test "headphones behind their mixer: Firefox and Lepton's sounds play to the loopback card's dmix" do
+    card = %{type: :bluetooth, id: "bt:E8:EE:CC:BB:D2:F8", pcm: "/org/bluealsa/hci0/dev_E8_EE_CC_BB_D2_F8/a2dpsrc/sink", rate: 48000, channels: 2, loop: 3}
+    conf = Sound.alsa_config(%{card: card})
+    assert conf =~ ~s(pcm.!default { type plug; slave.pcm "lepton_mix" })
+    assert conf =~ ~s(pcm.lepton_mix { type dmix; ipc_key 5381003;) and conf =~ ~s(pcm "hw:3")
+    refute conf =~ "bluealsa"
+    # (no mixer yet: the headphones' own plugin, as before)
+    assert Sound.alsa_config(%{card: Map.delete(card, :loop)}) =~ "type bluealsa"
+    assert Lepton.Sound.Bridge.capture_config(3) =~ ~s(pcm "hw:3,1,0"; rate 48000; channels 2)
+    assert Lepton.Sound.Bridge.loop_card([%{index: 0, id: "J293"}, %{index: 3, id: "Loopback"}]) == 3
+    assert Lepton.Sound.destination(%{type: :alsa, card: 3, device: 0, channels: 2}) == {:alsa, 3, 0, 2}
+  end
+
+  # Inside Lepton: the loopback card, its mixer, and the bridge to a
+  # stand-in for bluealsa-cli, busy at first (Firefox had the headphones).
+  @tag :native
+  test "headphones' mixer: two streams at once reach the headphones, at their rate, once they're free" do
+    n = Lepton.Sound.Bridge.setup()
+    assert is_integer(n)
+    dir = tmp_dir("bt-bridge")
+    out = Path.join(dir, "out.raw")
+    free = Path.join(dir, "free")
+    fake = Path.join(dir, "bluealsa-cli")
+    File.write!(fake, "#!/bin/sh\n[ -e #{free} ] || { echo \"Couldn't open PCM: Resource busy\"; exit 1; }\nexec /bin/busybox cat >> #{out}\n")
+    File.chmod!(fake, 0o755)
+    {:ok, pid} = Lepton.Sound.Bridge.start(card: n, pcm: "/org/bluealsa/test", rate: 44100, channels: 2, program: fake, env: [])
+
+    try do
+      Process.sleep(500)
+      assert Process.alive?(pid)
+      refute File.exists?(out)
+      File.write!(free, "")
+      Process.sleep(1_500)
+
+      # Two players at once (the Radio and Firefox), through the mixer.
+      env = [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{Sound.mix_config(n, 0, 2)}"}]
+
+      players =
+        for hz <- [440, 660] do
+          tone = Sound.convert(Sound.tone(hz, 700), 48000, 1, %{rate: 48000, channels: 2}, 1.0)
+          port = Port.open({:spawn_executable, "/usr/libexec/lepton/aplay"}, [:binary, :exit_status, :stderr_to_stdout, args: ~w(-q -t raw -f S16_LE -r 48000 -c 2 -D lepton_mix), env: env])
+          Port.command(port, tone)
+          port
+        end
+
+      Process.sleep(1_200)
+      for p <- players, do: Port.close(p)
+      Process.sleep(300)
+      data = File.read!(out)
+      samples = for <<s::little-signed-16 <- data>>, do: s
+      # (sound, not only the silence it passes when nothing plays)
+      assert Enum.count(samples, &(abs(&1) > 1000)) > 10_000
+      # (about 44,100 frames a second, stereo: the headphones' rate)
+      assert_in_delta byte_size(data) / 4 / 44100, 2.5, 1.0
+    after
+      Lepton.Sound.Bridge.stop(pid)
+    end
+  end
+
   test "the software volume follows softvol: linear in dB from -51 dB, silent at 0" do
     assert Sound.soft_value(100) == 255
     assert Sound.soft_value(0) == 0

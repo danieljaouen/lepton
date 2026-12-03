@@ -76,7 +76,9 @@ defmodule LeptonBuild.Image do
   # Sound (Lepton.Sound): Intel HD Audio (QEMU's and UTM's sound device)
   # with the generic codec driver, virtio-sound, and USB audio. Loaded by
   # hardware ID.
-  @sound_modules ~w(snd-hda-intel snd-hda-codec-generic virtio_snd snd-usb-audio)
+  # (snd-aloop: the loopback card in front of Bluetooth headphones, which
+  # everything plays to at once: Lepton.Sound.Bridge)
+  @sound_modules ~w(snd-hda-intel snd-hda-codec-generic virtio_snd snd-usb-audio snd-aloop)
 
   # Wi-Fi: the 802.11 stack, the crypto WPA uses (the kernel would request
   # these on demand), the simulated radios the self-tests use, and drivers
