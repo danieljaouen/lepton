@@ -92,10 +92,23 @@ defmodule Lepton.Shell.Expand do
 
   # -- $(( arithmetic )) -------------------------------------------------------------
   # Integer arithmetic with C precedence. Bare names and $NAME are variables
-  # (unset or non-numeric = 0).
+  # (unset or non-numeric = 0). Command substitutions, nested $((...)) and
+  # special parameters ($#, $1, ${#x}) are expanded first, as in sh:
+  # $(( $(echo 1) + 2 )) is 3.
 
   @doc false
   def arith(src, shell) do
+    src =
+      src
+      |> Lepton.Shell.Parser.arith_parts()
+      |> Enum.map_join(fn
+        {:lit, t} -> t
+        # (a plain name stays a name: unset or non-numeric counts as 0)
+        {:var, name} -> if Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_]*$/, name), do: name, else: var(name, shell, :joined)
+        {:cmd, cmd} -> command_sub(cmd, shell)
+        {:arith, inner} -> arith(inner, shell)
+      end)
+
     tokens = arith_tokens(String.to_charlist(src), [])
 
     case arith_expr(tokens, 0, shell) do

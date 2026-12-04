@@ -202,6 +202,13 @@ defmodule Lepton.ShellTest do
       assert {"0 1 2\n", 0} = sh("i=0; s=; while [ $i -lt 3 ]; do s=\"$s $i\"; i=$((i+1)); done; echo $s")
     end
 
+    test "$((...)) expands command substitutions and nested arithmetic first" do
+      assert {"3\n", 0} = sh("echo $(( $(echo 1) + $(echo 2) ))")
+      assert {"3 10 -4\n", 0} = sh(~s|echo "$(( `echo 1` + 2 ))" $(( $(( 2 + 3 )) * 2 )) $(( $(echo 2) * $(echo -2) ))|)
+      assert {"2 7\n", 0} = sh(~s|set -- a b; x=5; echo $(( $# )) $(( ${x} + $(echo 2) ))|)
+      assert {"6\n", 0} = sh("n=3; echo $(( $(echo $n) * 2 ))")
+    end
+
     test "break and continue, including nested levels" do
       assert {"once\nafter\n", 0} = sh("while true; do echo once; break; done; echo after")
       assert {"1\n3\n", 0} = sh("for i in 1 2 3; do if [ $i = 2 ]; then continue; fi; echo $i; done")

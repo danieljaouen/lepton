@@ -40,7 +40,9 @@ notify-send "Backup done" "$# folders"
   `$?`, `$$`, `$!`, `$#`, `$@`, `$1`…, `$-` and `~`
 - `$(command)` and backquotes
 - `$((expression))`: integer arithmetic with C precedence, including
-  comparisons, `&&`, `||` and `!`; names inside are variables
+  comparisons, `&&`, `||` and `!`; names inside are variables, and
+  command substitutions and nested `$((...))` are expanded first
+  (`$(( $(wc -l < f) + 1 ))`)
 - `test` / `[ … ]` for files, strings and numbers
 - globbing and braces (`*.txt`, `file{1..3}`): see
   [The shell](shell.html#globbing-and-braces)

@@ -202,6 +202,33 @@ defmodule Lepton.Shell.Parser do
   defp balanced([c | rest], n, acc), do: balanced(rest, n, [c | acc])
   defp balanced([], _, _), do: throw({:lex_error, :incomplete})
 
+  @doc """
+  The parts of an arithmetic expression's source (`$((src))`): literal
+  text and the expansions in it (`$(cmd)`, `` `cmd` ``, `$((...))`,
+  `$NAME`, `${NAME}`), which are expanded before it is evaluated.
+  """
+  def arith_parts(src) do
+    try do
+      arith_parts(String.to_charlist(src), [], [])
+    catch
+      {:lex_error, _} -> [{:lit, src}]
+    end
+  end
+
+  defp arith_parts([], buf, parts), do: finish_dq(buf, parts)
+
+  defp arith_parts([?$, c | _] = chars, buf, parts) when c in [?(, ?{] or c in ?a..?z or c in ?A..?Z or c == ?_ or c in [??, ?$, ?#, ?!, ?-] or c in ?0..?9 do
+    {part, rest} = dollar(chars)
+    arith_parts(rest, [], [part | flush_buf(buf, parts)])
+  end
+
+  defp arith_parts([?` | rest], buf, parts) do
+    {part, rest} = backquote(rest, [])
+    arith_parts(rest, [], [part | flush_buf(buf, parts)])
+  end
+
+  defp arith_parts([c | rest], buf, parts), do: arith_parts(rest, [c | buf], parts)
+
   # -- parser ------------------------------------------------------------------------
 
   @doc """

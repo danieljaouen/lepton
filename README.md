@@ -240,9 +240,13 @@ virtual machine of its own. With nested virtualization (`mix lepton.qemu
 --nested` on an M3 or later Mac) the guest has KVM and the suite takes
 about as long as on the Mac; see docs/virtual-machines.md.
 
-Current results: 737 tests, 0 failures inside the VM (run from the live
+`mix lepton.qemu --kernel asahi --test` runs the suite on the Asahi kernel
+(emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
+and sound recording in `_build/lepton`, so it can run alongside an lts run.
+
+Current results: 738 tests, 0 failures inside the VM (run from the live
 ISO; the 27 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 716 tests plus 48 excluded (native/network) on the host.
+host-only), and 717 tests plus 48 excluded (native/network) on the host.
 
 ## Version updates
 

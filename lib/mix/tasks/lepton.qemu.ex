@@ -20,7 +20,9 @@ defmodule Mix.Tasks.Lepton.Qemu do
   keyboard and tablet. The keyboard is plugged into a USB hub, as on a
   desk, so hubs are always exercised; `--test` plugs a USB stick into the
   hub too, and records the sound card to `_build/lepton/sound-test.wav`
-  (`--run` to `_build/lepton/sound-run.wav`).
+  (`--run` to `_build/lepton/sound-run.wav`). With `--kernel asahi` those
+  files are `usbstick-asahi.img`, `sound-test-asahi.wav` and so on, so an
+  lts and an Asahi test run can go at the same time.
   """
   use Mix.Task
 
@@ -45,7 +47,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       opts[:test] ->
         # (--test-args "-v": each test named as it passes, to find one that hangs)
         commands = [String.trim("lepton-test " <> (opts[:test_args] || ""))]
-        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick() ++ test_gpu() ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-test.wav"])}"), commands, opts[:timeout] || 600_000, login)
+        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick(opts) ++ test_gpu() ++ sound("wav,path=#{scratch("sound-test.wav", opts)}"), commands, opts[:timeout] || 600_000, login)
         IO.write(output)
         unless output =~ ~r/\d+ tests?, 0 failures/, do: Mix.raise("in-OS test suite failed")
 
@@ -208,15 +210,23 @@ defmodule Mix.Tasks.Lepton.Qemu do
   # speakers, or (for the self-tests) a WAV file.
   defp sound(backend), do: ["-audiodev", "#{backend},id=snd0", "-device", "intel-hda", "-device", "hda-output,audiodev=snd0"]
 
+  # A test run's file in _build/lepton, one per kernel (usbstick.img,
+  # usbstick-asahi.img) so an lts and an Asahi run don't share a disk.
+  defp scratch(name, opts) do
+    name = if opts[:kernel] in [nil, "lts"], do: name, else: Path.rootname(name) <> "-" <> opts[:kernel] <> Path.extname(name)
+    path = Path.join([File.cwd!(), "_build", "lepton", name])
+    File.mkdir_p!(Path.dirname(path))
+    path
+  end
+
   # The self-tests' USB stick, behind the hub: a fresh FAT image labelled
   # LEPTONSTICK with one file (test/media_test.exs mounts and ejects it).
-  defp usb_stick do
-    path = Path.join([File.cwd!(), "_build", "lepton", "usbstick.img"])
-    File.mkdir_p!(Path.dirname(path))
+  defp usb_stick(opts) do
+    path = scratch("usbstick.img", opts)
     File.write!(path, LeptonBuild.FAT.image([{"HELLO.TXT", "hello from a USB stick\n"}], nil, "LEPTONSTICK"))
     # A second one left dirty (pulled out without ejecting: FAT12's dirty
     # bit, byte 37), which Lepton repairs before mounting it.
-    dirty = Path.join(Path.dirname(path), "dirtystick.img")
+    dirty = scratch("dirtystick.img", opts)
     image = LeptonBuild.FAT.image([{"DIRTY.TXT", "repaired\n"}], nil, "DIRTYSTICK")
     File.write!(dirty, binary_part(image, 0, 37) <> <<1>> <> binary_part(image, 38, byte_size(image) - 38))
 
