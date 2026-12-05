@@ -63,6 +63,10 @@ commas, and `favorite=true` lists an item first.
   With `-` as FILE, it reads standard input.
 - `export [--csv]`: write every item to standard output, as JSON or CSV.
   The export isn't encrypted.
+- `passkeys [clear]`: whether Firefox's virtual security key (which
+  holds your passkeys) is running, and the end of its log: what each
+  site asked it and how it answered. Nothing secret is logged. `clear`
+  empties the log.
 - `gui`: open the Passwords window (on the desktop).
 
 ## OPTIONS
@@ -95,6 +99,8 @@ commas, and `favorite=true` lists an item first.
 
 - `~/.vault/vault`: the vault (only you can read it).
 - `~/.vault/vault.old`: the version from before the last change.
+- `~/.vault/passkeys.log`: what sites asked the virtual security key,
+  and its answers (`vault passkeys`).
 
 ## SEE ALSO
 

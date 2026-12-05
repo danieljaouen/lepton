@@ -23,6 +23,8 @@ defmodule Lepton.Passkeys.Device do
 
   require Logger
 
+  alias Lepton.Passkeys.Log
+
   @event 4376
   @report 64
   @broadcast 0xFFFFFFFF
@@ -115,6 +117,7 @@ defmodule Lepton.Passkeys.Device do
       rx: nil,
       busy: nil,
       grants: %{},
+      asked: nil,
       confirm: opts[:confirm]
     }
 
@@ -142,6 +145,7 @@ defmodule Lepton.Passkeys.Device do
 
   def handle_info({port, {:exit_status, s}}, %{port: port} = st) do
     Logger.warning("passkeys: the uhid helper ended (#{s})")
+    log(st, "the virtual key stopped (its helper ended: #{s})")
     {:stop, :normal, st}
   end
 
@@ -160,6 +164,7 @@ defmodule Lepton.Passkeys.Device do
         File.chown(dev, st.user.uid)
         File.chgrp(dev, st.user.gid)
         File.chmod(dev, 0o600)
+        log(st, "the virtual key is ready: #{dev}")
         {:noreply, %{st | hidraw: dev}}
     end
   end
@@ -174,13 +179,13 @@ defmodule Lepton.Passkeys.Device do
 
   def handle_info({:done, ref, answer}, %{busy: {cid, _, ref}} = st) do
     send_msg(st, cid, @cbor, answer)
-    {:noreply, %{st | busy: nil}}
+    {:noreply, answered(st, Log.answer(answer))}
   end
 
   def handle_info({:EXIT, pid, reason}, %{busy: {cid, pid, _}} = st) when reason != :normal do
     Logger.warning("passkeys: a request failed: #{inspect(reason)}")
     send_msg(st, cid, @cbor, <<0x7F>>)
-    {:noreply, %{st | busy: nil}}
+    {:noreply, answered(st, "failed: " <> String.slice(inspect(reason), 0, 300))}
   end
 
   def handle_info(_msg, st), do: {:noreply, st}
@@ -291,7 +296,9 @@ defmodule Lepton.Passkeys.Device do
     ctx = %{user: st.user.name, path: Lepton.Vault.path(st.user.home, st.env), confirm: confirm_fun(st), granted?: &GenServer.call(me, {:granted?, &1}), grant: &GenServer.call(me, {:grant, &1})}
     pid = spawn_link(fn -> send(me, {:done, ref, Lepton.Passkeys.handle(cmd, params, ctx)}) end)
     Process.send_after(self(), :keepalive, 100)
-    %{st | busy: {cid, pid, ref}}
+    asked = Log.request(cmd, params)
+    log(st, asked)
+    %{st | busy: {cid, pid, ref}, asked: {asked |> String.split(" ") |> hd(), System.monotonic_time(:millisecond)}}
   end
 
   defp message(st, cid, @cbor, _), do: (send_error(st, cid, @err_invalid_len); st)
@@ -301,7 +308,7 @@ defmodule Lepton.Passkeys.Device do
     Process.unlink(pid)
     Process.exit(pid, :kill)
     send_msg(st, cid, @cbor, <<0x2D>>)
-    %{st | busy: nil}
+    answered(st, "cancelled by Firefox")
   end
 
   defp cancel(st, _cid), do: st
@@ -309,7 +316,7 @@ defmodule Lepton.Passkeys.Device do
   defp abort(%{busy: {cid, pid, _}} = st, cid) do
     Process.unlink(pid)
     Process.exit(pid, :kill)
-    %{st | busy: nil}
+    answered(st, "abandoned (Firefox started over)")
   end
 
   defp abort(st, _cid), do: st
@@ -317,7 +324,26 @@ defmodule Lepton.Passkeys.Device do
   defp confirm_fun(%{confirm: f}) when is_function(f, 1), do: f
   defp confirm_fun(st), do: fn req -> prompt(st.user.name, st.env, req) end
 
-  defp send_error(st, cid, code), do: send_msg(st, cid, @error, <<code>>)
+  defp send_error(st, cid, code) do
+    log(st, "CTAPHID error #{code}: " <> Map.get(%{1 => "invalid command", 3 => "invalid length", 4 => "invalid sequence", 6 => "busy", 11 => "invalid channel"}, code, "?"))
+    send_msg(st, cid, @error, <<code>>)
+  end
+
+  # The request in progress, answered: the log says how, and how long it took.
+  defp answered(st, how) do
+    case st.asked do
+      {name, t0} -> log(st, "  #{name}: #{how} after #{System.monotonic_time(:millisecond) - t0} ms")
+      nil -> log(st, "  #{how}")
+    end
+
+    %{st | busy: nil, asked: nil}
+  end
+
+  defp log(st, line) do
+    Log.add(Lepton.Vault.path(st.user.home, st.env), line, {st.user.uid, st.user.gid})
+  catch
+    _, _ -> :ok
+  end
 
   @doc "A CTAPHID message as 64-byte reports: an initialization packet, then continuations."
   def frames(cid, cmd, data) do

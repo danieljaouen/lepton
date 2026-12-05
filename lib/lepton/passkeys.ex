@@ -31,7 +31,11 @@ defmodule Lepton.Passkeys do
       unlocked for it, and the request that follows (the same client
       data) doesn't ask again.
 
+  Firefox's dummy makeCredential (for the site `make.me.blink`), sent only
+  to see the key answer, is answered at once: nothing asked, nothing kept.
+
   The signature counter stays 0, as passkeys' do (they may be copied).
+  What the key is asked, and answers, is logged (`Lepton.Passkeys.Log`).
   """
 
   alias Lepton.{CBOR, Vault}
@@ -60,6 +64,9 @@ defmodule Lepton.Passkeys do
   @at 0x40
 
   @es256 -7
+
+  # The site of Firefox's dummy request (authenticator-rs's `MakeCredentials::dummy`).
+  @blink "make.me.blink"
 
   def aaguid, do: @aaguid
 
@@ -107,6 +114,27 @@ defmodule Lepton.Passkeys do
   defp reply(map), do: <<@ok>> <> CBOR.encode(map)
 
   # -- makeCredential ------------------------------------------------------------------------
+
+  # Firefox's "blink" request: no site's, only to see the key answer (it
+  # sends it when none of the key's passkeys is the site's, and when it
+  # chooses among keys). Answered at once, with a key made and forgotten:
+  # nothing asked, nothing kept.
+  defp make_credential(%{1 => {:bytes, cdh}, 2 => %{"id" => @blink}}, ctx) do
+    # (Lepton 1.90.0 asked, and kept one if allowed: gone now, with the vault open)
+    if Vault.unlocked?(ctx.user, ctx.path) do
+      Vault.update(ctx.user, ctx.path, fn items ->
+        case Enum.split_with(items, &(&1["kind"] == "passkey" and &1["site"] == @blink)) do
+          {[], _} -> {:error, :unchanged}
+          {_, kept} -> {:ok, kept, nil}
+        end
+      end)
+    end
+
+    {pub, priv} = :crypto.generate_key(:ecdh, :secp256r1)
+    auth = auth_data(@blink, @up ||| @at, attested(:crypto.strong_rand_bytes(32), pub))
+    sig = :crypto.sign(:ecdsa, :sha256, auth <> cdh, [priv, :secp256r1])
+    reply(%{1 => "packed", 2 => {:bytes, auth}, 3 => %{"alg" => @es256, "sig" => {:bytes, sig}}})
+  end
 
   defp make_credential(args, ctx) do
     with {:bytes, cdh} <- args[1] || :missing,
