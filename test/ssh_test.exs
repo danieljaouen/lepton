@@ -434,6 +434,21 @@ defmodule Lepton.SSHTest do
     assert err =~ "unknown option `prune'"
     {_, _, 0} = run("git checkout MINE.md", home, c1)
 
+    # The server's newer commit fetched but not pulled: a push would throw
+    # it away, so it's refused without -f.
+    :ok = Git.reset(repo, "HEAD", :hard)
+    File.write!(Path.join(origin, "SERVER4.md"), "fourth\n")
+    Git.add(repo, [origin])
+    {:ok, server4} = Git.commit(repo, "server fourth")
+    File.write!(Path.join(c1, "MINE2.md"), "mine\n")
+    {_, _, 0} = run("git add MINE2.md && git commit -m 'local again' && git fetch -q", home, c1)
+    assert {_, err, 1} = run("git push", home, c1)
+    assert err =~ "behind its remote counterpart"
+    assert Git.resolve_ref(repo, "refs/heads/main") == server4
+    assert {_, _, 0} = run("git pull -q --rebase", home, c1)
+    assert {_, _, 0} = run("git push", home, c1)
+    assert [%{subject: "local again", parents: [^server4]}] = Git.log(repo, 1)
+
     # le's magit (P p, F p) pushes and pulls with the user's key, in the
     # user's home, not the system's (/root on Lepton).
     File.write!(Path.join(c1, "LE.md"), "from le\n")

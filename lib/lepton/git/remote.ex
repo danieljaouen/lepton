@@ -493,6 +493,11 @@ defmodule Lepton.Git.Remote do
       remote_sha != String.duplicate("0", 40) && not Object.exists?(repo, remote_sha) && !opts[:force] ->
         {:error, "Updates were rejected because the remote contains work that you do not have locally. Pull first."}
 
+      # The remote's commit fetched, but not in this branch (a fetch, or a
+      # pull that stopped): pushing would throw its commits away.
+      remote_sha != String.duplicate("0", 40) && !opts[:force] && elem(Git.commits_apart(repo, [local], [remote_sha]), 1) != [] ->
+        {:error, "Updates were rejected because the tip of your current branch is behind its remote counterpart. Pull first (git pull --rebase), or push with -f to replace the remote's commits."}
+
       true ->
         # (what the server has: this branch, and its other refs we have too)
         objects = objects_to_send(repo, local, [remote_sha | Enum.map(refs, &elem(&1, 1))])

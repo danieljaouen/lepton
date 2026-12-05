@@ -92,7 +92,8 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   UPSTREAM (`origin/main`), their messages and authors kept, when they
   don't change files UPSTREAM changed; otherwise nothing changes.
 - `push [-u] [-f] [REMOTE [BRANCH]]`: send commits; `-u` sets the
-  upstream, `-f` forces.
+  upstream, `-f` forces. Without `-f`, a push is refused when the
+  remote has commits your branch lacks (pull first: `git pull --rebase`).
 - `remote -v`, `remote add NAME URL`, `remote set-url NAME URL`: manage
   remotes.
 - `config [--global] KEY [VALUE]`, `config -l`: read or set
