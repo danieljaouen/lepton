@@ -584,9 +584,10 @@ defmodule Lepton.Commands.Core do
 
     with [spec | files] when files != [] <- operands,
          [name | group] = String.split(spec, ":", parts: 2),
-         %Lepton.Users{} = u <- Lepton.Users.get(name) do
+         # (system accounts too: chown -R www-data /srv/myapp, for a service's User=)
+         %Lepton.Users{} = u <- Lepton.Users.lookup(name) do
       gid = case group do
-        [g] when g != "" -> (Lepton.Users.groups()[g] || {u.gid, []}) |> elem(0)
+        [g] when g != "" -> Lepton.Users.group_id(g) || u.gid
         _ -> u.gid
       end
 

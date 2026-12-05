@@ -11,6 +11,13 @@ Let's Encrypt certificates within 30 days of expiry, twice a day.
 It runs until interrupted (Ctrl-C), or as a service: `sudo svc start
 httpd` serves `~/public` (root's) on port 8080.
 
+Files are served with the rights of the account that started it (the
+password hashes never, but to root), and only from inside DIR: a
+symbolic link leading out of it is refused (403). Ports below 1024 (80,
+443) need root: `sudo httpd -p 80`. The app behind `-x` runs as itself;
+as a service it can run as the `www-data` account (`User=www-data`, see
+svc(1)).
+
 ## OPTIONS
 
 - `-p PORT`: HTTP on PORT (8080).

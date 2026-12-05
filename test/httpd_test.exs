@@ -106,6 +106,38 @@ defmodule Lepton.HTTPDTest do
 
   defp site(fields), do: Map.merge(%{host: "*", root: nil, proxy: nil, cert: nil, key: nil}, Map.new(fields))
 
+  # httpd runs in Lepton's VM, as root: files are served with the rights
+  # of who started it, and links don't lead out of the folder.
+  test "files: no links out of the folder; the starter's rights (never the password hashes); low ports need root" do
+    root = tmp_dir("wwwlinks")
+    outside = tmp_dir("wwwoutside")
+    File.write!(Path.join(outside, "secret"), "no")
+    File.write!(Path.join(root, "page.html"), "yes")
+    File.ln_s!(Path.join(outside, "secret"), Path.join(root, "leak"))
+    File.ln_s!(outside, Path.join(root, "dir"))
+    File.ln_s!("page.html", Path.join(root, "alias.html"))
+    %{http: port} = start(%HTTPD{sites: [site(root: root)]})
+    assert {200, _, "yes"} = get(port, "/alias.html")
+    assert {403, _, "forbidden\n"} = get(port, "/leak")
+    assert {403, _, _} = get(port, "/dir/secret")
+
+    # The state folder served: its shadow file only to root.
+    state = System.get_env("LEPTON_STATE_DIR")
+    File.write!(Path.join(state, "shadow"), "alice:$hash")
+    File.write!(Path.join(state, "other"), "ok")
+    %{http: as_alice} = start(%HTTPD{sites: [site(root: state)], reader: %Lepton.Ctx{user: "alice"}})
+    assert {403, _, _} = get(as_alice, "/shadow")
+    assert {200, _, "ok"} = get(as_alice, "/other")
+    %{http: as_root} = start(%HTTPD{sites: [site(root: state)]})
+    assert {200, _, "alice:$hash"} = get(as_root, "/shadow")
+
+    assert HTTPD.real_path(Path.join(root, "dir/secret")) == HTTPD.real_path(Path.join(outside, "secret"))
+    assert {out, 1} = sh("httpd -p 80 #{root} 2>&1", user: "alice")
+    assert out =~ "port 80: ports below 1024 need root"
+    assert {out, 1} = sh("httpd -p 8080 -s 443 #{root} 2>&1", user: "alice")
+    assert out =~ "port 443:"
+  end
+
   test "files: pages, types, directories, keep-alive, HEAD, and nothing outside the root" do
     root = tmp_dir("www")
     File.mkdir_p!(Path.join(root, "docs"))

@@ -20,7 +20,8 @@ defmodule Lepton.Services do
       ExecStart=httpd -p 8080 ~/public
       Restart=on-failure        # no (default) | on-failure | always
       RestartSec=2              # seconds before a restart (default 1)
-      WorkingDirectory=~        # default: home
+      WorkingDirectory=~        # default: home (User='s, with User=)
+      User=www-data             # run as this account (default root)
       Environment=GREETING=hi "NAME=a b"
       TimeoutStopSec=5          # wait before killing on stop (default 5)
 
@@ -34,6 +35,14 @@ defmodule Lepton.Services do
   start at boot; every service is stopped at power-off. Output lines go to
   `/var/lib/lepton/log/NAME.log` (rotated at 1 MiB) and to followers of
   `svc logs -f`.
+
+  A service runs as root unless its unit says `User=`: an account
+  (`Lepton.Users.lookup/1`), such as the system account `www-data`, made
+  for web apps behind `httpd` (as nginx's workers and the apps behind
+  them run on other systems). Its command then runs as that account in
+  Lepton's shell (its rights, `HOME` and `USER`), and the native
+  programs it starts (Mix, and so Phoenix; an app's commands) run with
+  the account's user ID. Its home is made, owned by it, if it's missing.
   """
 
   use GenServer
@@ -304,10 +313,13 @@ defmodule Lepton.Services do
   defp run(name, svc, st) do
     unit = svc.unit
     dev = if svc.dev && Process.alive?(svc.dev), do: svc.dev, else: LogDevice.start(self(), name)
-    home = home()
+    user = unit.user || "root"
+    account = Lepton.Users.lookup(user)
+    home = if account && user != "root", do: account.home, else: home()
+    if account && user != "root", do: make_home(account)
 
     env =
-      %{"HOME" => home, "USER" => "root", "PATH" => "/bin", "TERM" => "dumb", "NO_COLOR" => "1", "LEPTON_SERVICE" => name}
+      %{"HOME" => home, "USER" => user, "LOGNAME" => user, "PATH" => "/bin", "TERM" => "dumb", "NO_COLOR" => "1", "LEPTON_SERVICE" => name}
       |> Map.merge(unit.environment)
 
     cwd =
@@ -323,13 +335,29 @@ defmodule Lepton.Services do
     {pid, _beam, ref} =
       Lepton.Proc.spawn("svc " <> name, [ppid: 1, monitor: true], fn pid ->
         send(dev, {:owner, pid})
-        status = Lepton.Shell.run_string(cmd, cwd: cwd, env: env, stdin: nil, stdout: dev, stderr: dev, rc: false)
+
+        status =
+          if account,
+            do: Lepton.Shell.run_string(cmd, cwd: cwd, env: env, stdin: nil, stdout: dev, stderr: dev, rc: false, user: user),
+            else: (Lepton.IO.write(dev, "svc: #{name}: User=#{user}: no such account\n"); 1)
+
         exit({:shutdown, {:status, status}})
       end)
 
     now = System.monotonic_time(:millisecond)
     starts = Enum.filter([now | svc.starts], &(now - &1 < @start_interval))
     note(%{svc | state: :active, pid: pid, ref: ref, since: {now, Lepton.Time.erl()}, starts: starts, dev: dev, stopping: nil}, "Started #{name}: #{cmd}", st)
+  end
+
+  # A service account's home, for what its programs keep there (Mix's
+  # and Hex's caches): made, and given to it, the first time.
+  defp make_home(account) do
+    unless File.dir?(account.home) do
+      File.mkdir_p(account.home)
+      File.chown(account.home, account.uid)
+      File.chgrp(account.home, account.gid)
+      File.chmod(account.home, 0o755)
+    end
   end
 
   defp exited(name, svc, reason, st) do
@@ -490,7 +518,7 @@ end
 defmodule Lepton.Services.Unit do
   @moduledoc "A parsed `NAME.service` unit file (systemd syntax, the keys in `Lepton.Services`)."
 
-  defstruct [:name, :path, :description, :exec_start, :wanted_by, restart: "no", restart_sec: 1.0, working_directory: nil, environment: %{}, timeout_stop_sec: 5.0, ignored: []]
+  defstruct [:name, :path, :description, :exec_start, :wanted_by, restart: "no", restart_sec: 1.0, user: nil, working_directory: nil, environment: %{}, timeout_stop_sec: 5.0, ignored: []]
 
   @known %{
     {"Unit", "Description"} => :description,
@@ -498,6 +526,7 @@ defmodule Lepton.Services.Unit do
     {"Service", "Restart"} => :restart,
     {"Service", "RestartSec"} => :restart_sec,
     {"Service", "WorkingDirectory"} => :working_directory,
+    {"Service", "User"} => :user,
     {"Service", "Environment"} => :environment,
     {"Service", "TimeoutStopSec"} => :timeout_stop_sec,
     {"Install", "WantedBy"} => :wanted_by
@@ -559,6 +588,7 @@ defmodule Lepton.Services.Unit do
         end)
       :environment -> environment(unit, value)
       :exec_start when value == "" -> {:error, "ExecStart= is empty"}
+      :user when value == "" -> {:error, "User= is empty"}
       field -> {:ok, Map.put(unit, field, value)}
     end
   end

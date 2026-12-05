@@ -202,6 +202,7 @@ defmodule Lepton.Commands.Services do
         IO.puts(ctx, "    Loaded: #{loaded}")
         IO.puts(ctx, "    Active: #{paint(ctx, state_word(s), state_style(s.state))}#{since(s)}")
         if s.pid, do: IO.puts(ctx, "       PID: #{s.pid}  (#{s.unit.exec_start})")
+        if is_map(s.unit) and s.unit.user, do: IO.puts(ctx, "      User: #{s.unit.user}")
         if is_map(s.unit) and s.unit.restart != "no", do: IO.puts(ctx, "   Restart: #{s.unit.restart} after #{s.unit.restart_sec}s (#{s.restarts} so far)")
         if is_map(s.unit) and s.unit.ignored != [], do: IO.puts(ctx, "   Ignored: #{Enum.join(s.unit.ignored, ", ")} (not supported)")
         print_tail(ctx, s.tail, 10)
@@ -354,9 +355,14 @@ defmodule Lepton.Commands.Services do
         path -> Lepton.HTTPD.config(Ctx.path(ctx, path))
       end
 
+    root? = Lepton.Users.root?(ctx)
+
     with {:ok, cfg} <- base,
-         {:ok, cfg} <- httpd_flags(ctx, cfg, opts, rest) do
-      Lepton.HTTPD.run(%{cfg | log: log})
+         {:ok, cfg} <- httpd_flags(ctx, cfg, opts, rest),
+         low = Enum.filter([cfg.port, cfg.tls_port], &(&1 && &1 < 1024)),
+         :ok <- if(low == [] or root?, do: :ok, else: {:error, "port #{Enum.join(low, " and ")}: ports below 1024 need root (sudo httpd ...), or use one above (-p 8080)"}) do
+      # (files served with the rights of who started it)
+      Lepton.HTTPD.run(%{cfg | log: log, reader: if(root?, do: nil, else: ctx)})
     else
       {:error, msg} when is_binary(msg) -> IO.err(ctx, "httpd: #{msg}"); 1
       {:error, r} -> IO.err(ctx, "httpd: #{opts["f"]}: #{:file.format_error(r)}"); 1

@@ -375,7 +375,7 @@ defmodule Lepton.Apps.Packages do
 
       exe ->
         if Lepton.Sys.native?(), do: Apps.musl_path(prefix)
-        user = Lepton.Users.get(ctx.user) || Lepton.Users.get("root")
+        user = Lepton.Users.lookup(ctx.user) || Lepton.Users.get("root")
         bins = Enum.map_join(@bin_dirs, ":", &Path.join(prefix, &1))
         env = ctx.env |> Map.put("HOME", ctx.env["HOME"] || user.home) |> then(&Apps.env(prefix, &1)) |> Map.update("PATH", bins, &(bins <> ":" <> &1))
         Lepton.Apps.Terminal.run(Lepton.Chroot.script() || Path.join(prefix, "usr/bin/script"), interpreted(prefix, exe) ++ args, ctx, user, env)

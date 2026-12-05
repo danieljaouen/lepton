@@ -872,7 +872,7 @@ defmodule Lepton.Commands.Network do
     case operands do
       [remote, mountpoint] ->
         dir = Ctx.path(ctx, mountpoint)
-        account = Lepton.Users.get(ctx.user) || %Lepton.Users{uid: 0, gid: 0}
+        account = Lepton.Users.lookup(ctx.user) || %Lepton.Users{uid: 0, gid: 0}
 
         cond do
           not String.contains?(remote, ":") ->

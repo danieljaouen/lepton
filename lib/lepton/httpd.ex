@@ -20,7 +20,9 @@ defmodule Lepton.HTTPD do
 
   alias Lepton.Certs
 
-  defstruct port: 8080, tls_port: nil, redirect_https: false, sites: [], log: nil, cert: nil, key: nil
+  # reader: whose rights files are served with (the context of who started
+  # it; nil: the system's, as root's)
+  defstruct port: 8080, tls_port: nil, redirect_https: false, sites: [], log: nil, cert: nil, key: nil, reader: nil
 
   @types %{
     ".html" => "text/html; charset=utf-8", ".htm" => "text/html; charset=utf-8", ".css" => "text/css", ".js" => "text/javascript",
@@ -301,21 +303,60 @@ defmodule Lepton.HTTPD do
       true ->
         full = Path.join([root | parts])
 
+        file =
+          cond do
+            File.dir?(full) and not String.ends_with?(path, "/") -> :redirect
+            File.regular?(Path.join(full, "index.html")) -> Path.join(full, "index.html")
+            File.regular?(full) -> full
+            true -> nil
+          end
+
         cond do
-          File.dir?(full) and not String.ends_with?(path, "/") ->
+          file == :redirect ->
             respond(conn, req, cfg, 301, [{"Location", path <> "/"}], "")
             keep(req)
 
-          File.regular?(Path.join(full, "index.html")) ->
-            send_file(conn, req, Path.join(full, "index.html"), cfg)
-
-          File.regular?(full) ->
-            send_file(conn, req, full, cfg)
-
-          true ->
+          file == nil ->
             respond(conn, req, cfg, 404, [{"Content-Type", "text/plain"}], "not found\n")
             keep(req)
+
+          servable?(file, root, cfg) ->
+            send_file(conn, req, file, cfg)
+
+          true ->
+            respond(conn, req, cfg, 403, [{"Content-Type", "text/plain"}], "forbidden\n")
+            keep(req)
         end
+    end
+  end
+
+  @doc """
+  May `file` be served from the site whose folder is `root`? Only if,
+  its links followed, it is inside that folder (a link out of it, to
+  `/etc` say, isn't followed), and the account that started the server
+  may read it (`cfg.reader`; `Lepton.Users.check_read/2`: never the
+  password hashes but for root).
+  """
+  def servable?(file, root, cfg) do
+    real = real_path(file)
+    top = real_path(root)
+    inside = real != nil and top != nil and (real == top or String.starts_with?(real, String.trim_trailing(top, "/") <> "/"))
+    inside and Lepton.Users.check_read(cfg.reader, real) == :ok
+  end
+
+  @doc "`path` with every symbolic link in it followed (nil for a loop)."
+  def real_path(path), do: real(Path.split(Path.expand(path)), "/", 0)
+
+  defp real(_parts, _acc, 40), do: nil
+  defp real([], acc, _n), do: acc
+  defp real(["/" | rest], _acc, n), do: real(rest, "/", n)
+
+  defp real([part | rest], acc, n) do
+    p = Path.join(acc, part)
+
+    case File.read_link(p) do
+      {:ok, target} -> real(Path.split(Path.expand(target, acc)) ++ rest, "/", n + 1)
+      _ -> real(rest, p, n)
     end
   end
 

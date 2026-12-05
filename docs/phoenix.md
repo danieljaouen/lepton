@@ -119,8 +119,9 @@ only: in `config/runtime.exs`, change the endpoint's
 
 ## 5. Build and run it as a service
 
-Services run as root, so build the production copy as root, in a
-directory of its own, for example `/srv/myapp`:
+Build the production copy as root, in a directory of its own, for
+example `/srv/myapp`; the service then runs it as `www-data`, an
+account made for web apps, which you give the directory to:
 
 ```sh
 sudo -i
@@ -151,6 +152,7 @@ Description=myapp (Phoenix)
 [Service]
 ExecStart=mix phx.server
 WorkingDirectory=/srv/myapp
+User=www-data
 Restart=on-failure
 Environment=MIX_ENV=prod PORT=4000 PHX_HOST=myapp.example.com
 Environment=DATABASE_URL=ecto://myapp:SECRET@localhost/myapp_prod
@@ -158,13 +160,16 @@ Environment=SECRET_KEY_BASE=PASTE_IT_HERE
 ```
 
 ```sh
+chown -R www-data /srv/myapp   # the app's files: it builds and writes there
 svc enable --now myapp      # start it, and at every boot
 svc status myapp
 svc logs -f myapp           # the app's log (C-c to stop following)
 ```
 
-The unit file holds the app's secrets, and it is root's: keep it that
-way. Stopping the service (and powering off) stops the app's VM
+The app runs as `www-data`, an account with no rights but over its own
+files, as apps behind nginx do elsewhere (see [Running as another
+account](services.html#running-as-another-account-user)). The unit file
+holds the app's secrets, and it is root's: keep it that way. Stopping the service (and powering off) stops the app's VM
 gracefully. If it is still running 10 seconds later, it is killed.
 At boot the app may start before PostgreSQL is ready. That's fine: Ecto
 keeps trying to connect until it is.
@@ -193,6 +198,7 @@ cd /srv/myapp && git pull
 export MIX_ENV=prod
 mix deps.get --only prod && mix compile && mix assets.deploy
 DATABASE_URL=ecto://myapp:SECRET@localhost/myapp_prod mix ecto.migrate
+chown -R www-data /srv/myapp      # what the build just made is root's
 svc restart myapp
 ```
 
@@ -220,3 +226,4 @@ To make one every night, add a line to root's [crontab](cron.html):
 | a dependency fails with `make` or `cc` | it compiles C code: use a pure-Elixir alternative |
 | `could not find static manifest` (500 errors in production) | run `mix compile` and then `mix assets.deploy` with `MIX_ENV=prod` |
 | the service restarts over and over | `svc logs myapp`: often a missing variable in `Environment=` |
+| `permission denied` (`eacces`) in `svc logs myapp`, under `_build` or `priv` | the app runs as `www-data`: `sudo chown -R www-data /srv/myapp` after building as root |

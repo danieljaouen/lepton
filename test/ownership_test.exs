@@ -96,5 +96,12 @@ defmodule Lepton.OwnershipTest do
 
     # Something it can't change: says which, and does the rest.
     assert {_, 1} = sh("chown -R #{name} #{dir} /no/such/place")
+
+    # A system account and its group (a service's User=www-data).
+    assert {_, 0} = sh("chown -R www-data:www-data #{dir}")
+    assert %{uid: 82, gid: 82} = File.lstat!(Path.join(dir, "sub/file"))
+    assert {_, 0} = sh("chown #{name}:tor #{dir}")
+    assert %{gid: 75} = File.lstat!(dir)
+    assert {"chown: invalid user\n", 1} = sh("chown no-such-account #{dir} 2>&1")
   end
 end

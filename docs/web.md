@@ -24,10 +24,19 @@ sudo httpd -p 80 -s 443 -r -x http://127.0.0.1:4000   # the app on HTTPS
 
 `httpd [-p PORT] [DIR]` serves DIR (the current directory) on PORT
 (8080). A directory's `index.html` is its page; nothing outside DIR is
-served. As a [service](services.html#httpd), `sudo svc start httpd`
+served, and a symbolic link that leads out of it is refused. Files are
+served with the rights of whoever started `httpd` (never the password
+hashes, unless that's root), and ports below 1024 (80 and 443) take
+`sudo`, as on other systems. As a [service](services.html#httpd), `sudo svc start httpd`
 serves `~/public` (root's) on port 8080.
 
 ## In front of an app
+
+`httpd` runs in Lepton itself, as root, as nginx's main process does
+elsewhere; the app behind it is a program of its own, running as whoever
+started it. As a [service](services.html#running-as-another-account-user),
+give it `User=www-data`: an account with no rights but over the app's
+files, as the apps behind nginx have.
 
 With `-x URL` (or `proxy =` in the config file) every request goes to
 the app at URL, an `http://` address: usually the app on this machine

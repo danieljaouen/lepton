@@ -35,14 +35,16 @@ defmodule Lepton.Users do
   # Tor runs as its own account so a flaw in it reaches nothing else.
   @system_accounts [
     %{__struct__: __MODULE__, name: "postgres", uid: 70, gid: 70, gecos: "PostgreSQL", home: "/var/lib/lepton/postgresql", shell: "/bin/false"},
-    %{__struct__: __MODULE__, name: "tor", uid: 75, gid: 75, gecos: "Tor", home: "/var/lib/lepton/tor", shell: "/bin/false"}
+    %{__struct__: __MODULE__, name: "tor", uid: 75, gid: 75, gecos: "Tor", home: "/var/lib/lepton/tor", shell: "/bin/false"},
+    # (web apps run as services: User=www-data; uid and gid 82, as on Alpine)
+    %{__struct__: __MODULE__, name: "www-data", uid: 82, gid: 82, gecos: "Web apps", home: "/var/www", shell: "/bin/false"}
   ]
 
   @first_uid 1000
   @sudo_gid 27
   @iterations 100_000
   @sudo_timeout_ms 5 * 60 * 1000
-  @reserved ~w(root daemon bin sys adm nobody sudo wheel admin users lepton postgres)
+  @reserved ~w(root daemon bin sys adm nobody sudo wheel admin users lepton postgres tor www-data)
 
   # -- storage ------------------------------------------------------------------------------
 
@@ -77,6 +79,23 @@ defmodule Lepton.Users do
 
   def get("root"), do: %__MODULE__{name: "root", uid: 0, gid: 0, gecos: "root", home: "/root", shell: "/bin/lsh"}
   def get(name), do: Enum.find(list(), &(&1.name == name))
+
+  @doc """
+  An account to run as: one of `get/1`'s, or a system account
+  (`postgres`, `tor`, `www-data`), which no one logs in as but services
+  run as (`User=` in a unit). nil if there's none.
+  """
+  def lookup(name), do: get(name) || Enum.find(@system_accounts, &(&1.name == name))
+
+  @doc "A group's ID by name: Lepton's groups (`groups/1`), the system accounts' (`www-data`...), root's; or nil."
+  def group_id("root"), do: 0
+
+  def group_id(name) do
+    case groups()[name] do
+      {gid, _} -> gid
+      nil -> Enum.find_value(@system_accounts, &(&1.name == name && &1.gid))
+    end
+  end
 
   @doc "Groups as `%{name => {gid, [member]}}`."
   def groups(opts \\ []) do

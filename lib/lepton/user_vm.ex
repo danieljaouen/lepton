@@ -57,7 +57,7 @@ defmodule Lepton.UserVM do
         1
 
       {exe, argv, extra} ->
-        user = Lepton.Users.get(ctx.user) || Lepton.Users.get("root")
+        user = Lepton.Users.lookup(ctx.user) || Lepton.Users.get("root")
 
         env =
           ctx.env

@@ -32,8 +32,9 @@ A service is a file `NAME.service` in systemd syntax, in
 `~/.config/lepton/services/` (yours, which win) or
 `/etc/lepton/services/` (shipped). The `[Service]` keys read are
 `ExecStart` (a shell command line), `Restart` (`no`, `on-failure`,
-`always`), `RestartSec`, `Environment`, `WorkingDirectory` and
-`TimeoutStopSec`; `[Unit]` has `Description`. A shipped unit with
+`always`), `RestartSec`, `Environment`, `WorkingDirectory`,
+`TimeoutStopSec` and `User` (the account it runs as, such as the system
+account `www-data`; root by default); `[Unit]` has `Description`. A shipped unit with
 `WantedBy=` in `[Install]` is enabled by default (`cron`, `ntpd` and
 `cups` are), until disabled.
 

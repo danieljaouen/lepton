@@ -56,7 +56,8 @@ ExecStart=mkdir -p ~/public && httpd -p 8080 ~/public
 Restart=on-failure      # no (default) | on-failure | always
 RestartSec=2            # seconds before a restart (default 1)
 Environment=GREETING=hi "NAME=a b"
-WorkingDirectory=~      # default: your home
+WorkingDirectory=~      # default: your home (with User=, the account's)
+User=www-data           # run as this account (default: root)
 TimeoutStopSec=5        # wait this long before killing on stop
 
 [Install]
@@ -64,6 +65,24 @@ WantedBy=multi-user.target   # in a shipped unit: on by default
 ```
 
 Other keys are ignored, and `svc status` lists them.
+
+### Running as another account (`User=`)
+
+A service runs as root unless its unit names an account with `User=`.
+For a web app behind `httpd`, use `www-data`, a system account made
+for that (user and group 82, home `/var/www`; no one logs in as it).
+This is how nginx and the apps behind it run on other systems: the
+server that takes the connections on ports 80 and 443 (`httpd`, as a
+root service) passes each request on to the app, which runs with
+nobody's rights but its own.
+
+With `User=`, the command runs in Lepton's shell as that account (its
+rights, `HOME`, `USER`; `WorkingDirectory` defaults to its home, made
+for it if missing), and the native programs it starts run with the
+account's user ID: Mix, and so Phoenix, or an app's commands. Give it
+the files it writes: `sudo chown -R www-data /srv/myapp`. `httpd`
+itself needs root for ports below 1024, so leave `User=` out of its
+unit (or use a port above, `-p 8080`).
 
 ## How services behave
 

@@ -59,6 +59,32 @@ defmodule Lepton.ServicesTest do
     assert {:error, "invalid service name" <> _} = Unit.load("../etc/passwd")
   end
 
+  # A web app as www-data, as behind nginx elsewhere: Lepton's shell runs
+  # the command as the account (its rights, HOME, USER).
+  test "User=: the service runs as that account; an unknown one fails, saying so", %{units: units} do
+    assert {:ok, %{user: "www-data"}} = Unit.parse("w", "/x/w.service", "[Service]\nExecStart=true\nUser=www-data\n")
+    assert {:error, "w.service:2: User= is empty"} = Unit.parse("w", "/x/w.service", "[Service]\nUser=\nExecStart=true\n")
+    assert %{uid: 82, gid: 82, home: "/var/www"} = Lepton.Users.lookup("www-data")
+    assert Lepton.Users.get("www-data") == nil
+
+    unit(units, "webapp", "[Service]\nExecStart=echo as $USER in $HOME at $(pwd); whoami; echo x > /etc/lepton-svc-test || echo refused\nUser=www-data\n")
+    {:ok, _} = Services.start("webapp")
+    assert eventually(fn -> Services.status("webapp").state == :inactive end)
+    logs = Enum.join(Services.logs("webapp", 20), "\n")
+    assert logs =~ "as www-data in /var/www at /var/www"
+    assert logs =~ ~r/webapp\[\d+\]: www-data$/m
+    assert logs =~ "refused"
+    refute File.exists?("/etc/lepton-svc-test")
+    assert {out, _} = sh("svc status webapp")
+    assert out =~ "User: www-data"
+
+    unit(units, "nobody", "[Service]\nExecStart=echo never\nUser=no-such-account\n")
+    {:ok, _} = Services.start("nobody")
+    assert eventually(fn -> Services.status("nobody").state == :failed end)
+    assert Enum.any?(Services.logs("nobody", 10), &(&1 =~ "User=no-such-account: no such account"))
+    refute Enum.any?(Services.logs("nobody", 10), &(&1 =~ ~r/nobody\[\d+\]: never/))
+  end
+
   test "start, status, logs, stop - the whole process tree goes", %{units: units} do
     unit(units, "ticker", "[Unit]\nDescription=Ticks\n[Service]\nExecStart=i=0; while true; do echo tick $i; i=$((i+1)); sleep 0.05; done | cat\nEnvironment=X=1\n")
 

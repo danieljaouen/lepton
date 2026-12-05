@@ -42,7 +42,7 @@ defmodule Lepton.Commands.System do
   defp caller_uid(ctx) do
     cond do
       Lepton.Users.root?(ctx) -> 0
-      u = Lepton.Users.get(ctx.user) -> u.uid
+      u = Lepton.Users.lookup(ctx.user) -> u.uid
       true -> -1
     end
   end
@@ -218,7 +218,7 @@ defmodule Lepton.Commands.System do
   defcmd "id", "print user and group information", usage: "id [USER]" do
     name = List.first(args) || ctx.user
 
-    case Lepton.Users.get(name) do
+    case Lepton.Users.lookup(name) do
       nil ->
         IO.err(ctx, "id: '#{name}': no such user")
         1

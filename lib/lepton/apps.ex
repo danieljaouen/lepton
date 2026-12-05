@@ -857,7 +857,7 @@ defmodule Lepton.Apps do
     prefix = dir(name)
     app = get(name)
     home = ctx.env["HOME"] || "/root"
-    user = Lepton.Users.get(ctx.user) || Lepton.Users.get("root")
+    user = Lepton.Users.lookup(ctx.user) || Lepton.Users.get("root")
     log = Path.join([home, ".cache", "lepton", name <> ".log"])
     File.mkdir_p!(Path.dirname(log))
     prepare_home(home, user, app)
