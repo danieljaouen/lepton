@@ -195,6 +195,20 @@ defmodule Lepton.ClaudeCode do
       end
     end
 
+    write_editor(dir)
+  end
+
+  @doc """
+  `le`, the `$EDITOR` Claude Code gets (C-g edits the prompt in it): a
+  script that opens Lepton's editor on Claude Code's own terminal, through
+  `lepton -t` (Lepton.Bridge). Without it, Claude Code said "le" could
+  not be found.
+  """
+  def write_editor(dir) do
+    File.mkdir_p!(dir)
+    file = Path.join(dir, "le")
+    File.write!(file, "#!/bin/sh\n# Lepton: Lepton's editor, on this terminal.\nexec /usr/bin/lepton -t le \"$@\"\n")
+    File.chmod!(file, 0o755)
     :ok
   end
 

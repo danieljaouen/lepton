@@ -88,6 +88,54 @@ defmodule Lepton.BridgeTest do
   test "at Lepton's prompt, lepton runs the command itself" do
     assert {"hi\n", 0} = sh("lepton echo hi")
     assert {"x\n", 0} = sh("lepton -c 'echo x'")
+    assert {"t\n", 0} = sh("lepton -t echo t")
+  end
+
+  # The protocol itself: a request, then the frames until the status.
+  defp request(path, req) do
+    {:ok, s} = :gen_tcp.connect({:local, String.to_charlist(path)}, 0, [:binary, packet: 4, active: false])
+    :ok = :gen_tcp.send(s, :erlang.term_to_binary(req))
+    collect(s, "")
+  end
+
+  defp collect(s, out) do
+    {:ok, frame} = :gen_tcp.recv(s, 0, 10_000)
+
+    case :erlang.binary_to_term(frame) do
+      {:out, _, data} -> collect(s, out <> data)
+      {:exit, status} -> {out, status}
+    end
+  end
+
+  test "-t: off a terminal, or on one that isn't Lepton's, it says so", %{path: path} do
+    {out, 1} = lepton(path, ["-t", "echo", "x"])
+    assert out =~ "-t: not on a terminal"
+    {out, 1} = request(path, {:run, "echo x", "/", false, %{}, %{tty: "/dev/pts/999"}})
+    assert out =~ "/dev/pts/999 isn't a terminal of Lepton's"
+  end
+
+  # The whole way: a native program on a Lepton terminal (through script,
+  # as Claude Code runs) runs `lepton -t`; the command writes on Lepton's
+  # terminal; given back, the keys go to the program again, and a
+  # terminal's answer (OSC 11) reaches it as it came.
+  @tag :native
+  test "-t from a program under script: the terminal is lent, then given back", %{path: path, dir: dir} do
+    script = Lepton.Chroot.script()
+    escript = System.find_executable("escript") || "/usr/bin/escript"
+    client = if File.exists?(@client), do: @client, else: "/usr/bin/lepton"
+    typed = Path.join(dir, "typed")
+    osc = "\e]11;rgb:2727/2828/2222\a"
+    {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+    ctx = %Lepton.Ctx{cwd: dir, env: %{}, tty: tty, stdin: tty, stdout: tty, stderr: tty, user: "root"}
+    env = %{"PATH" => "/usr/bin:/bin", "HOME" => "/root", "LEPTON_BRIDGE" => path, "SHELL" => "/bin/sh"}
+    cmd = "/bin/busybox stty raw -echo; #{escript} #{client} -t echo lent-ok; /bin/busybox head -c #{byte_size(osc) + 1} > #{typed}"
+    run = Task.async(fn -> Lepton.Apps.Terminal.interactive(script, ["/bin/sh", "-c", cmd], ctx, Lepton.Users.get("root"), env) end)
+    {_, agent} = :sys.get_state(tty).backend
+    assert Enum.any?(1..100, fn _ -> Process.sleep(100); Lepton.TTY.Capture.output(agent) =~ "lent-ok" end), "the command didn't write on the terminal"
+    Process.sleep(500)
+    Lepton.TTY.input(tty, "x" <> osc)
+    assert Task.await(run, 10_000) == 0
+    assert File.read!(typed) == "x" <> osc
   end
 
   @tag :native

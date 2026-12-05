@@ -139,15 +139,16 @@ defmodule Lepton.Apps.Terminal do
     size = TTY.size(tty)
     env = env |> Map.merge(%{"TERM" => TTY.term(tty) || "xterm-256color", "COLORTERM" => "truecolor"}) |> script_shell()
     TTY.set_mode(tty, :raw)
-    me = self()
-    reader = spawn_link(fn -> read_keys(tty, me) end)
+    start_reader(tty)
 
     try do
       port = open(user, script, script_argv(argv, size), ctx, env)
       os_pid = with {:os_pid, p} <- Port.info(port, :os_pid), do: p, else: (_ -> nil)
+      # (a program it starts may borrow the terminal for Lepton's own: lend/2)
+      if os_pid && Process.whereis(__MODULE__.Registry), do: Registry.register(__MODULE__.Registry, :lenders, {os_pid, user.name})
       relay(port, tty, os_pid)
     after
-      send(reader, :stop)
+      send(Process.get(:native_reader), :stop)
       # Whatever state it left the terminal in: cursor shown, no bracketed paste, no mouse.
       TTY.write(tty, "\e[?25h\e[?2004l\e[?1000l\e[?1006l\e[0m")
       TTY.set_mode(tty, :cooked)
@@ -170,12 +171,54 @@ defmodule Lepton.Apps.Terminal do
     ["--quiet", "--return", "--flush", "--command", cmd, "/dev/null"]
   end
 
+  defp start_reader(tty) do
+    me = self()
+    Process.put(:native_reader, spawn_link(fn -> read_keys(tty, me) end))
+  end
+
+  @doc """
+  The terminal a program of `user`'s on the pseudo-terminal `pty` (its
+  `/dev/pts/N`) runs on, lent to the caller: `{:ok, tty, lender}`, or
+  `:error` when it isn't one of Lepton's. `le` in Claude Code (`lepton
+  -t le FILE`, through Lepton.Bridge) opens Lepton's editor on it: the
+  relay stops reading keys until `give_back/2`, so the editor gets them.
+  """
+  def lend(pty, user) do
+    lenders = if Process.whereis(__MODULE__.Registry), do: Registry.lookup(__MODULE__.Registry, :lenders), else: []
+
+    lender =
+      Enum.find_value(lenders, fn {pid, {script_pid, owner}} ->
+        owner == user && pty in ptys(script_pid) && pid
+      end)
+
+    with pid when is_pid(pid) <- lender do
+      ref = make_ref()
+      send(pid, {:lend, self(), ref})
+
+      receive do
+        {:lent, ^ref, tty} -> {:ok, tty, {pid, ref}}
+      after
+        5000 -> :error
+      end
+    else
+      _ -> :error
+    end
+  end
+
+  @doc "Give back a terminal `lend/2` lent."
+  def give_back({pid, ref}), do: send(pid, {:give_back, ref})
+
+  # The terminals of the program under `script` (its children's input).
+  defp ptys(script_pid) do
+    for child <- children(script_pid), {:ok, link} <- [File.read_link("/proc/#{child}/fd/0")], do: link
+  end
+
   defp read_keys(tty, owner) do
     receive do
       :stop -> :ok
     after
       0 ->
-        case TTY.read_key(tty, 200) do
+        case TTY.read_input(tty, 200) do
           :timeout -> :ok
           key -> send(owner, {:native_key, key})
         end
@@ -197,12 +240,55 @@ defmodule Lepton.Apps.Terminal do
         resize(os_pid, rows, cols)
         relay(port, tty, os_pid)
 
-      {:native_key, key} when is_binary(key) ->
+      # Keys, and what the terminal sends the program that asked for it
+      # (pastes, mouse reports, answers such as OSC 11's colour): as bytes.
+      {:native_key, key} when is_binary(key) or elem(key, 0) in [:paste, :mouse, :report, :cpr] ->
         Port.command(port, Keys.encode(key))
         relay(port, tty, os_pid)
 
       {:native_key, _} ->
         relay(port, tty, os_pid)
+
+      {:lend, borrower, ref} ->
+        lent(port, tty, os_pid, borrower, ref)
+    end
+  end
+
+  # Lent: no keys read (the borrower reads them), output still shown;
+  # given back, keys again, and the program told to draw itself again
+  # (SIGWINCH), as it would after an editor on any terminal.
+  defp lent(port, tty, os_pid, borrower, ref) do
+    reader = Process.get(:native_reader)
+    mon = Process.monitor(reader)
+    send(reader, :stop)
+    receive(do: ({:DOWN, ^mon, :process, ^reader, _} -> :ok))
+    watch = Process.monitor(borrower)
+    send(borrower, {:lent, ref, tty})
+    result = lent_loop(port, tty, ref, watch)
+    Process.demonitor(watch, [:flush])
+    TTY.set_mode(tty, :raw)
+    start_reader(tty)
+
+    case result do
+      {:exit, s} ->
+        s
+
+      :back ->
+        {rows, cols} = TTY.size(tty)
+        resize(os_pid, rows, cols)
+        relay(port, tty, os_pid)
+    end
+  end
+
+  defp lent_loop(port, tty, ref, watch) do
+    receive do
+      {^port, {:data, d}} ->
+        TTY.write(tty, d)
+        lent_loop(port, tty, ref, watch)
+
+      {^port, {:exit_status, s}} -> {:exit, s}
+      {:give_back, ^ref} -> :back
+      {:DOWN, ^watch, :process, _, _} -> :back
     end
   end
 

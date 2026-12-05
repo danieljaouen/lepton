@@ -76,6 +76,23 @@ defmodule Lepton.Keys do
     end
   end
 
+  # A terminal's answer to a program's question, not a key: OSC (ESC ] 11
+  # ; rgb:... : the background colour Claude Code asks for), DCS (ESC P >|
+  # name: the terminal's version) or APC (ESC _ G: kitty graphics), up to
+  # BEL or ST (ESC \). One {:report, bytes} key, which a native program
+  # gets as it came and Lepton's own ignore. (Only as answers begin, so
+  # M-] typed alone stays M-].)
+  defp decode(<<27, intro, first, rest::binary>> = all, acc)
+       when (intro == ?] and first in ?0..?9) or (intro == ?P and (first in ?0..?9 or first in [?>, ?+, ?!])) or (intro == ?_ and first == ?G) do
+    case string_end(rest, 0) do
+      {:ok, len} -> decode(binary_part(rest, len, byte_size(rest) - len), [{:report, binary_part(all, 0, 3 + len)} | acc])
+      :incomplete when byte_size(rest) > 4096 -> decode(<<>>, [{:report, all} | acc])
+      :incomplete -> {Enum.reverse(acc), all}
+    end
+  end
+
+  defp decode(<<27, intro>> = all, acc) when intro in [?], ?P, ?_], do: {Enum.reverse(acc), all}
+
   defp decode(<<27, ?[, rest::binary>> = all, acc) do
     case csi(rest) do
       {:ok, key, rest} -> decode(rest, [key | acc])
@@ -111,8 +128,18 @@ defmodule Lepton.Keys do
   def flush(<<27>>), do: ["ESC"]
   # (a paste whose end never came: what there is of it)
   def flush(<<27, ?[, "200~", text::binary>>), do: [{:paste, text}]
+  # (an answer whose end never came, ESC ] 11 ; ...: dropped, not typed)
+  def flush(<<27, ?], first, rest::binary>> = all) when first in ?0..?9 do
+    if String.contains?(rest, ";"), do: [], else: ["ESC" | flush(binary_part(all, 1, byte_size(all) - 1))]
+  end
   def flush(<<27, rest::binary>>), do: ["ESC" | flush(rest)]
   def flush(bytes), do: bytes |> :binary.bin_to_list() |> Enum.map(&ctrl_or_char(&1))
+
+  # Where a terminal's answer ends: the length up to and with its BEL or ST.
+  defp string_end(<<7, _::binary>>, n), do: {:ok, n + 1}
+  defp string_end(<<27, ?\\, _::binary>>, n), do: {:ok, n + 2}
+  defp string_end(<<_, rest::binary>>, n), do: string_end(rest, n + 1)
+  defp string_end(<<>>, _n), do: :incomplete
 
   defp decode_one(<<c, rest::binary>>) when c < 32 or c == 127, do: {:ok, ctrl_or_char(c), rest}
 
@@ -243,6 +270,9 @@ defmodule Lepton.Keys do
   }
 
   def encode({:cpr, r, c}), do: "\e[#{r};#{c}R"
+
+  # A terminal's answer (OSC, DCS, APC): as it came.
+  def encode({:report, bytes}), do: bytes
 
   # A paste, as a program in bracketed paste mode gets it (the end marker
   # can't appear inside it).

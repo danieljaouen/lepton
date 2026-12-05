@@ -21,11 +21,18 @@ defmodule Lepton.Bridge do
   4-byte length. The client sends `{:run, command_line, cwd, stdin?, env}`,
   then `{:stdin, data}`... and `:eof` when it sends input; Lepton answers
   with `{:out, 1 | 2, data}`... and `{:exit, status}`.
+
+  On a terminal: `lepton -t COMMAND` (`le` in Claude Code, its `$EDITOR`)
+  sends `{:run, line, cwd, false, env, %{tty: "/dev/pts/N"}}`, its
+  terminal. When that's the pseudo-terminal of a native program running
+  on one of Lepton's terminals (Lepton.Apps.Terminal, as Claude Code
+  does), for the same user, the command runs on Lepton's terminal itself,
+  borrowed until it ends: keys, screen and size are Lepton's own.
   """
 
   use GenServer
 
-  alias Lepton.{Ctx, Pipe, Proc, Shell, Users}
+  alias Lepton.{Ctx, Pipe, Proc, Shell, TTY, Users}
 
   @root "/run/lepton/bridge"
 
@@ -127,39 +134,76 @@ defmodule Lepton.Bridge do
   @doc false
   def serve(sock, name) do
     with {:ok, frame} <- :gen_tcp.recv(sock, 0, 10_000),
-         {line, cwd, stdin?, given} when is_binary(line) and is_binary(cwd) <- request(decode(frame)),
+         {line, cwd, stdin?, given, opts} when is_binary(line) and is_binary(cwd) <- request(decode(frame)),
          %{} = user <- Users.get(name) do
-      {:ok, stdin} = Pipe.open()
-      outs = [out(sock, 1), out(sock, 2)]
-      cwd = if File.dir?(cwd), do: cwd, else: user.home
-      ctx = Users.as(%Ctx{cwd: cwd, env: Map.merge(passed_env(given), env(user))}, user)
-      parent = self()
-
-      {_pid, beam, ref} =
-        Proc.spawn(line, [monitor: true], fn _ ->
-          Pipe.set_reader(stdin, self())
-          send(parent, :started)
-          status = Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: stdin, stdout: hd(outs), stderr: List.last(outs), rc: true, user: user.name)
-          exit({:shutdown, {:status, status}})
-        end)
-
-      receive(do: (:started -> :ok))
-      if stdin?, do: :inet.setopts(sock, active: :once), else: Pipe.close_write(stdin)
-      status = relay(sock, stdin, beam, ref)
-      :gen_tcp.send(sock, :erlang.term_to_binary({:exit, status}))
-      Enum.each(outs, &send(&1, :stop))
-      :gen_tcp.close(sock)
+      if is_binary(opts[:tty]), do: serve_tty(sock, user, line, cwd, given, opts[:tty]), else: serve_pipes(sock, user, line, cwd, stdin?, given)
     else
       _ -> :gen_tcp.close(sock)
     end
+  end
+
+  defp serve_pipes(sock, user, line, cwd, stdin?, given) do
+    {:ok, stdin} = Pipe.open()
+    outs = [out(sock, 1), out(sock, 2)]
+    cwd = if File.dir?(cwd), do: cwd, else: user.home
+    ctx = Users.as(%Ctx{cwd: cwd, env: Map.merge(passed_env(given), env(user))}, user)
+    parent = self()
+
+    {_pid, beam, ref} =
+      Proc.spawn(line, [monitor: true], fn _ ->
+        Pipe.set_reader(stdin, self())
+        send(parent, :started)
+        status = Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: stdin, stdout: hd(outs), stderr: List.last(outs), rc: true, user: user.name)
+        exit({:shutdown, {:status, status}})
+      end)
+
+    receive(do: (:started -> :ok))
+    if stdin?, do: :inet.setopts(sock, active: :once), else: Pipe.close_write(stdin)
+    status = relay(sock, stdin, beam, ref)
+    :gen_tcp.send(sock, :erlang.term_to_binary({:exit, status}))
+    Enum.each(outs, &send(&1, :stop))
+    :gen_tcp.close(sock)
+  end
+
+  # On the terminal the client's program runs on, borrowed (or, when it
+  # isn't one of Lepton's, an error).
+  defp serve_tty(sock, user, line, cwd, given, pty) do
+    status =
+      case Lepton.Apps.Terminal.lend(pty, user.name) do
+        {:ok, tty, loan} ->
+          try do
+            cwd = if File.dir?(cwd), do: cwd, else: user.home
+            env = Map.merge(passed_env(given), env(user)) |> Map.merge(%{"TERM" => TTY.term(tty) || "xterm-256color", "COLORTERM" => "truecolor"})
+            ctx = Users.as(%Ctx{cwd: cwd, env: env}, user)
+
+            {_pid, beam, ref} =
+              Proc.spawn(line, [tty: tty, monitor: true], fn _ ->
+                status = Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: tty, stdout: tty, stderr: tty, tty: tty, rc: true, user: user.name)
+                exit({:shutdown, {:status, status}})
+              end)
+
+            :inet.setopts(sock, active: :once)
+            relay(sock, nil, beam, ref)
+          after
+            TTY.set_mode(tty, :cooked)
+            Lepton.Apps.Terminal.give_back(loan)
+          end
+
+        :error ->
+          :gen_tcp.send(sock, :erlang.term_to_binary({:out, 2, "lepton: -t: #{pty} isn't a terminal of Lepton's (run it from Claude Code, or a program, started on Lepton)\n"}))
+          1
+      end
+
+    :gen_tcp.send(sock, :erlang.term_to_binary({:exit, status}))
+    :gen_tcp.close(sock)
   end
 
   defp relay(sock, stdin, beam, ref) do
     receive do
       {:tcp, ^sock, frame} ->
         case decode(frame) do
-          {:stdin, data} when is_binary(data) -> IO.binwrite(stdin, data)
-          :eof -> Pipe.close_write(stdin)
+          {:stdin, data} when is_binary(data) and stdin != nil -> IO.binwrite(stdin, data)
+          :eof when stdin != nil -> Pipe.close_write(stdin)
           _ -> :ok
         end
 
@@ -178,8 +222,9 @@ defmodule Lepton.Bridge do
 
   # {:run, line, cwd, stdin?, env} (env: the client's variables); the
   # older {:run, line, cwd, stdin?} has none.
-  defp request({:run, line, cwd, stdin?, env}) when is_map(env), do: {line, cwd, stdin?, env}
-  defp request({:run, line, cwd, stdin?}), do: {line, cwd, stdin?, %{}}
+  defp request({:run, line, cwd, stdin?, env, opts}) when is_map(env) and is_map(opts), do: {line, cwd, stdin?, env, opts}
+  defp request({:run, line, cwd, stdin?, env}) when is_map(env), do: {line, cwd, stdin?, env, %{}}
+  defp request({:run, line, cwd, stdin?}), do: {line, cwd, stdin?, %{}, %{}}
   defp request(_), do: nil
 
   # What describes the native side stays Lepton's: the user's own HOME,

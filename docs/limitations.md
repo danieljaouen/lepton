@@ -73,8 +73,9 @@ summary: What Lepton doesn't do yet.
   (Mix's rebar3, PostgreSQL's `initdb`), `/bin/sh` is busybox's; at
   Lepton's prompt the shell is always `lsh`.
 - [Claude Code](claude-code.html) runs its commands in Alpine's bash, and
-  Lepton's own commands through `lepton COMMAND`, without a terminal; it
-  gets a terminal of its own through `script`.
+  Lepton's own commands through `lepton COMMAND`, without a terminal (but
+  `lepton -t`, which lends them Claude Code's); it gets a terminal of its
+  own through `script`.
 - [Virtual machines](virtual-machines.html) are arm64 only, headless (no
   display), and need nested virtualization (an M3 or later Mac) for full
   speed.

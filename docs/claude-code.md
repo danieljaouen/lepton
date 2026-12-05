@@ -98,12 +98,19 @@ lepton -c 'vm log test | tail -5'
 
 `lepton` sends the command line to Lepton, which runs it as you, and
 prints what it prints. Commands that need a terminal (`le`,
-`vm console`) don't work this way. The command gets `lepton`'s standard
+`vm console`) don't work this way, unless run with `lepton -t`, which
+lends them the Lepton terminal Claude Code runs on until they end. The
+command gets `lepton`'s standard
 input (unless that's a terminal), so it works in pipelines
 (`git log | lepton grep fix`), and its environment variables
 (`GH_TOKEN=... lepton git push`), but for `PATH`, `HOME`, `USER` and
 the others that describe the native side. Claude Code finds `lepton`
 on its path and can use it like any other command.
+
+Its editor (`$EDITOR`, which Ctrl-G opens to write a long prompt) is
+Lepton's own, `le`: Claude Code has a `le` on its path that opens it on
+Claude Code's terminal (`lepton -t le FILE`). Save and quit, and the
+text is Claude Code's prompt.
 
 It runs as you, with your files and your permissions. It can change the
 files you can change, so review what it proposes, as anywhere.
@@ -114,7 +121,9 @@ Claude Code's interface needs a real terminal, which a native program on
 Lepton doesn't get, because Lepton's terminals are Lepton's own. So
 `claude` runs it under util-linux's `script`, which gives it a
 pseudo-terminal and passes it your keys and its output. When the window
-changes size, Lepton tells Claude Code. When its output isn't a terminal
+changes size, Lepton tells Claude Code. The terminal's answers to what
+Claude Code asks it (its background colour, at start) reach Claude Code
+as they came, not as typed keys. When its output isn't a terminal
 (`claude -p ... | less`, or in a script), it runs on plain pipes instead.
 
 <!-- commands: claude claude-code -->

@@ -80,4 +80,13 @@ defmodule Lepton.ClaudeCodeTest do
     assert mix =~ "erlexec" and mix =~ "Mix.CLI.main()" and mix =~ ~s("$@")
     assert File.read!(Path.join(dir, "elixir")) =~ "-extra \"$@\""
   end
+
+  # Its $EDITOR is Lepton's le: it said "le" could not be found on $PATH.
+  test "le, its editor: Lepton's, on Claude Code's own terminal" do
+    dir = tmp_dir("ccle")
+    :ok = Lepton.ClaudeCode.write_editor(dir)
+    file = Path.join(dir, "le")
+    assert File.read!(file) =~ ~s(exec /usr/bin/lepton -t le "$@")
+    assert Bitwise.band(File.stat!(file).mode, 0o111) != 0
+  end
 end

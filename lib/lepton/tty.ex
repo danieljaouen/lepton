@@ -58,8 +58,22 @@ defmodule Lepton.TTY do
   def set_mode(tty, mode) when mode in [:raw, :cooked], do: GenServer.call(tty, {:set_mode, mode, self()})
   def mode(tty), do: GenServer.call(tty, :mode)
 
-  @doc "Blocks until a key is available. Returns a key, or :timeout."
+  @doc """
+  Blocks until a key is available. Returns a key, or :timeout.
+
+  A terminal's answer to a question a native program asked (`{:report,
+  bytes}`: OSC 11's colour, ...) is no key for Lepton's own programs:
+  skipped. `read_input/2` returns those too.
+  """
   def read_key(tty, timeout \\ :infinity) do
+    case read_input(tty, timeout) do
+      {:report, _} -> read_key(tty, timeout)
+      key -> key
+    end
+  end
+
+  @doc "As `read_key/2`, with the terminal's answers (`{:report, bytes}`), for a native program."
+  def read_input(tty, timeout \\ :infinity) do
     ref = make_ref()
     GenServer.cast(tty, {:want_key, self(), ref})
 

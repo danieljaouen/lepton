@@ -8,6 +8,8 @@
 %%   lepton -c 'LINE'             run a command line (pipes, ;, && ...)
 %%   lepton -i ...                send standard input even from a terminal
 %%   lepton -n ...                don't send standard input
+%%   lepton -t ...                run it on the terminal we're on (Claude
+%%                                Code's `le`: Lepton's editor)
 %%
 %% The command gets this program's standard input (unless it's a
 %% terminal: then none, as with -n) and its environment variables, but
@@ -19,10 +21,11 @@
 main(Args0) ->
     %% (the VM may read arguments as Latin-1 bytes: no UTF-8 locale)
     Args = [text(A) || A <- Args0],
-    {Stdin, Rest} = case Args of
-        ["-i" | R] -> {true, R};
-        ["-n" | R] -> {false, R};
-        R -> {not terminal(), R}
+    {Stdin, Tty, Rest} = case Args of
+        ["-i" | R] -> {true, none, R};
+        ["-n" | R] -> {false, none, R};
+        ["-t" | R] -> {false, tty(), R};
+        R -> {not terminal(), none, R}
     end,
     Line = case Rest of
         ["-c", L] -> L;
@@ -39,7 +42,11 @@ main(Args0) ->
         {ok, S} ->
             {ok, Cwd0} = file:get_cwd(),
             Cwd = text(Cwd0),
-            ok = gen_tcp:send(S, term_to_binary({run, unicode:characters_to_binary(Line), unicode:characters_to_binary(Cwd), Stdin, env()})),
+            Run = {run, unicode:characters_to_binary(Line), unicode:characters_to_binary(Cwd), Stdin, env()},
+            ok = gen_tcp:send(S, term_to_binary(case Tty of
+                none -> Run;
+                _ -> erlang:append_element(Run, #{tty => unicode:characters_to_binary(Tty)})
+            end)),
             Stdin andalso spawn_link(fun() -> send_stdin(S) end),
             process_flag(trap_exit, true),
             Out = open_port({fd, 0, 1}, [out, binary]),
@@ -51,7 +58,7 @@ main(Args0) ->
     end.
 
 usage() ->
-    io:format(standard_error, "usage: lepton [-i | -n] COMMAND [ARGS...] | lepton [-i | -n] -c 'LINE'~n", []),
+    io:format(standard_error, "usage: lepton [-i | -n | -t] COMMAND [ARGS...] | lepton [-i | -n | -t] -c 'LINE'~n", []),
     halt(2).
 
 %% Is standard input a terminal? (Then it's the user's typing: not sent.)
@@ -61,6 +68,16 @@ terminal() ->
         {ok, "/dev/tty" ++ _} -> true;
         {ok, "/dev/console"} -> true;
         _ -> false
+    end.
+
+%% The terminal we're on (-t): standard input's, else output's.
+tty() ->
+    Ttys = [L || Fd <- ["0", "1", "2"], {ok, L} <- [file:read_link("/proc/self/fd/" ++ Fd)], lists:prefix("/dev/pts/", L)],
+    case Ttys of
+        [T | _] -> T;
+        [] ->
+            io:format(standard_error, "lepton: -t: not on a terminal~n", []),
+            halt(1)
     end.
 
 %% The environment, as #{Name => Value} binaries; Lepton drops (again)

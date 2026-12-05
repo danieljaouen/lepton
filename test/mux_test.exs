@@ -213,6 +213,32 @@ defmodule Lepton.MuxTest do
       assert Keys.flush(<<27>>) == ["ESC"]
     end
 
+    # Claude Code asks the terminal's background colour (OSC 11) at start:
+    # its answer was typed into its prompt, "11;rgb:2727/2828/2222C-S-<unknown>".
+    test "a terminal's answer (OSC, DCS, APC) is one {:report, bytes} key, waited for across reads; Lepton's own programs skip it" do
+      bel = "\e]11;rgb:2727/2828/2222\a"
+      st = "\e]11;rgb:2727/2828/2222\e\\"
+      assert {["a", {:report, ^bel}, "b"], ""} = Keys.decode("a" <> bel <> "b")
+      assert {[{:report, ^st}, "<up>"], ""} = Keys.decode(st <> "\e[A")
+      assert {[{:report, "\eP>|xterm(390)\e\\"}], ""} = Keys.decode("\eP>|xterm(390)\e\\")
+      assert {[{:report, "\e_Gi=1;OK\e\\"}], ""} = Keys.decode("\e_Gi=1;OK\e\\")
+      assert {[], "\e]11;rgb:27"} = Keys.decode("\e]11;rgb:27")
+      assert {[{:report, ^bel}], ""} = Keys.decode("\e]11;rgb:27" <> "27/2828/2222\a")
+      assert Keys.encode({:report, bel}) == bel
+      # Never ended: dropped, not typed. M-] typed alone is still M-].
+      assert Keys.flush("\e]11;rgb:27") == []
+      assert {["M-]", "x"], ""} = Keys.decode("\e]x")
+      assert Keys.flush("\e]") == ["ESC", "]"]
+
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+      Lepton.TTY.set_mode(tty, :raw)
+      Lepton.TTY.input(tty, bel <> "q")
+      assert Lepton.TTY.read_key(tty, 1000) == "q"
+      Lepton.TTY.input(tty, bel <> "q")
+      assert Lepton.TTY.read_input(tty, 1000) == {:report, bel}
+      assert Lepton.TTY.read_input(tty, 1000) == "q"
+    end
+
     test "bracketed paste: one key, newlines and all, waited for across reads; a paste that never ends is what came" do
       assert {["a", {:paste, "ls\necho hi\n"}, "b"], ""} = Keys.decode("a\e[200~ls\necho hi\n\e[201~b")
       assert {[], "\e[200~ls\nec"} = Keys.decode("\e[200~ls\nec")
