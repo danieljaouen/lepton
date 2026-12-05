@@ -43,9 +43,15 @@ shows them as `***`.
 ## What goes through it
 
 Everything Lepton connects to: `curl`, `www`, `git` and `gh`, `lpm`,
-`app install`, the time zone lookup, [Firefox](apps.html) and
-[SSH](ssh.html) (so also git and rsync over SSH). The NTP time servers
-are not reached through it (NTP uses UDP, which proxies don't carry).
+`app install`, the time zone lookup, [Firefox](apps.html),
+[SSH](ssh.html) (so also git and rsync over SSH),
+[Radio](media.html) (its station search and the stations' streams) and
+[Torrents](torrents.html) (peers, and HTTP and HTTPS trackers).
+
+What speaks UDP can't go through a proxy. The NTP time servers are
+reached directly; Torrents' UDP trackers and the DHT aren't used at all
+while a proxy is set, since reaching them directly would give your
+address away (see [Torrents through a proxy](torrents.html#through-a-proxy)).
 
 Some hosts are always reached directly: by default `localhost`,
 `127.0.0.1`, `::1` and names ending in `.local`. Change the list with

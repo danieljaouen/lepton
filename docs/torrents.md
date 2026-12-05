@@ -67,6 +67,22 @@ first peer that has the list sends it (and its hash must match). Every
 piece is checked against its SHA-1 before it's kept; a bad one is
 fetched again from someone else.
 
+## Through a proxy
+
+With a [proxy](proxy.html) set (`sudo proxy set ...`), Torrents uses it
+for what it can carry, so peers and trackers see the proxy's address
+rather than yours:
+
+- connections to peers, and HTTP and HTTPS trackers, go through it;
+- UDP trackers and the DHT are **not used**: they speak UDP, which
+  proxies don't carry, and reaching them directly would give your
+  address away. `torrent add` says so, and the list shows "peers
+  (through the proxy)".
+
+So with a proxy, peers come only from HTTP(S) trackers, from `--peer`,
+and from peers that connect to Lepton. A magnet link with only UDP
+trackers, or none, finds no peers this way.
+
 ## Sharing your own files
 
 ```

@@ -225,7 +225,8 @@ defmodule Lepton.Torrent.Session do
 
   @impl true
   def terminate(_reason, st) do
-    if st.meta, do: spawn(fn -> for url <- st.trackers, do: Tracker.announce(url, announce_args(st, :stopped)) end)
+    udp_ok = !Lepton.Proxy.proxied?()
+    if st.meta, do: spawn(fn -> for url <- st.trackers, udp_ok || !udp?(url), do: Tracker.announce(url, announce_args(st, :stopped)) end)
     :ok
   end
 
@@ -311,7 +312,20 @@ defmodule Lepton.Torrent.Session do
     Enum.reduce(st.trackers, st, fn url, st -> if Map.get(st.announces, url, 0) <= now, do: announce(st, url, nil, now), else: st end)
   end
 
+  @proxied_udp "not used: UDP can't go through the proxy"
+
   defp announce(st, url, event, now) do
+    if udp?(url) and Lepton.Proxy.proxied?() do
+      # (not around the proxy: the tracker would see our address)
+      %{st | announces: Map.put(st.announces, url, now + 600_000), announced: Map.put(st.announced, url, {:error, @proxied_udp})}
+    else
+      announce_now(st, url, event, now)
+    end
+  end
+
+  defp udp?(url), do: String.starts_with?(url, "udp:")
+
+  defp announce_now(st, url, event, now) do
     me = self()
     args = announce_args(st, event)
     spawn(fn -> send(me, {:announced, url, Tracker.announce(url, args)}) end)
@@ -325,7 +339,8 @@ defmodule Lepton.Torrent.Session do
     few = map_size(st.peers) + length(st.queue) < 10
     due = t - st.dht_at > @dht_every
 
-    if st.use_dht && st.state != :seeding && (now? || (few && due)) && !(st.meta && st.meta.private) do
+    # (the DHT is UDP: not with a proxy, which can't carry it)
+    if st.use_dht && st.state != :seeding && (now? || (few && due)) && !(st.meta && st.meta.private) && !Lepton.Proxy.proxied?() do
       me = self()
       hash = st.info_hash
       spawn(fn -> send(me, {:dht_peers, DHT.get_peers(hash)}) end)
@@ -377,6 +392,7 @@ defmodule Lepton.Torrent.Session do
       dir: st.dir,
       trackers: st.announced,
       dht: st.dht,
+      proxied: Lepton.Proxy.proxied?(),
       bad: st.bad,
       error: st.error,
       eta: if(down > 1 and size, do: round((size - done) / down))

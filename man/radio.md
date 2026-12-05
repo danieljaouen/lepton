@@ -17,6 +17,9 @@ Streams are read the way radio players read them (Icecast and SHOUTcast,
 with their song titles; playlists; HLS) and decoded by FFmpeg, an app:
 `sudo app install ffmpeg`. A stream that drops is opened again.
 
+With a proxy set (proxy(1)), the directory search and the streams both
+go through it.
+
 ## COMMANDS
 
 - `radio`: the full-screen radio.
@@ -59,4 +62,4 @@ removed or found) gives way to them after a few seconds.
 
 ## SEE ALSO
 
-play(1), volume(1), https://trylepton.app/docs/media.html
+play(1), volume(1), proxy(1), https://trylepton.app/docs/media.html

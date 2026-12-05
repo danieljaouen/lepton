@@ -15,6 +15,12 @@ from peers that connect to Lepton (on port 6881, or the next free one up
 to 6889). A magnet link's list of files comes from the first peer that
 has it. Every piece is checked (SHA-1) before it's kept.
 
+With a proxy set (proxy(1)), peers and HTTP(S) trackers are reached
+through it, and UDP trackers and the DHT aren't used: they speak UDP,
+which a proxy can't carry, and going around it would give your address
+away. `torrent add` says so, and the list shows "peers (through the
+proxy)".
+
 ## COMMANDS
 
 - `torrent`: the list, updated live (in a terminal); else as `list`.
@@ -69,4 +75,4 @@ line for a few seconds, then the keys come back.
 
 ## SEE ALSO
 
-play(1), fzf(1), https://trylepton.app/docs/torrents.html
+play(1), fzf(1), proxy(1), https://trylepton.app/docs/torrents.html

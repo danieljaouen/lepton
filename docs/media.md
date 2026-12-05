@@ -113,6 +113,9 @@ the titles that come with it (SHOUTcast and Icecast send each song's as
 it starts). Playlists (`.pls`, `.m3u`) and HLS streams work too. If a
 stream drops, `radio` opens it again.
 
+With a [proxy](proxy.html) set, Radio goes through it: the directory
+search and the stations' streams alike.
+
 ## When something doesn't play
 
 - "FFmpeg isn't installed": `sudo app install ffmpeg`.

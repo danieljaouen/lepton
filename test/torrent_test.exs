@@ -148,6 +148,69 @@ defmodule Lepton.TorrentTest do
     assert Session.status(seeder).uploaded == 820_001
   end
 
+  # A SOCKS5 proxy (no password, addresses), telling the test where it connects.
+  defp socks5(test) do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(l)
+
+    accept = fn accept ->
+      # (the test over, its socket closed: so are we)
+      {:ok, c} = with({:error, _} <- :gen_tcp.accept(l), do: exit(:normal))
+
+      pid =
+        spawn(fn ->
+          receive(do: (:go -> :ok))
+
+          # (a connection closed at once: nothing to do)
+          with {:ok, <<5, n>>} <- :gen_tcp.recv(c, 2),
+               {:ok, _} <- :gen_tcp.recv(c, n),
+               :ok <- :gen_tcp.send(c, <<5, 0>>),
+               {:ok, <<5, 1, 0, 1, a, b, cc, d, p::16>>} <- :gen_tcp.recv(c, 10),
+               send(test, {:socks5, {a, b, cc, d}, p}),
+               {:ok, up} <- :gen_tcp.connect({a, b, cc, d}, p, [:binary, active: false, exit_on_close: false]) do
+            :gen_tcp.send(c, <<5, 0, 0, 1, 0, 0, 0, 0, 0, 0>>)
+            Lepton.Proxy.splice(c, up)
+          end
+        end)
+
+      :gen_tcp.controlling_process(c, pid)
+      send(pid, :go)
+      accept.(accept)
+    end
+
+    spawn(fn -> accept.(accept) end)
+    port
+  end
+
+  test "with a proxy: peers through it; UDP trackers and the DHT (UDP, which it can't carry) not used, and it says so" do
+    state = tmp_dir("torrentproxy")
+    System.put_env("LEPTON_STATE_DIR", state)
+    on_exit(fn -> System.delete_env("LEPTON_STATE_DIR") end)
+    # (only localhost direct: the peer at 127.0.0.1 is reached through the proxy)
+    File.write!(Path.join(state, "proxy"), "proxy socks5://127.0.0.1:#{socks5(self())}\nno_proxy localhost\n")
+    assert Lepton.Proxy.proxied?()
+
+    {base, src} = album()
+    {:ok, bin} = Metainfo.create(src, piece_length: 32_768)
+    {:ok, m} = Metainfo.parse(bin)
+    Torrent.Listener.ensure_started()
+    {:ok, seeder} = DynamicSupervisor.start_child(Torrent.Supervisor, {Session, info_hash: m.info_hash, meta: m, dir: Path.join(base, "seed"), dht: false})
+    udp = "udp://127.0.0.1:1/announce"
+
+    {:ok, leech} =
+      DynamicSupervisor.start_child(Torrent.Supervisor, {Session, key: {:test, m.info_hash}, info_hash: m.info_hash, meta: m, name: "album", dir: Path.join(base, "dl"), dht: false, trackers: [udp], peers: [{"127.0.0.1", Torrent.Listener.port()}]})
+
+    on_exit(fn -> for p <- [seeder, leech], Process.alive?(p), do: DynamicSupervisor.terminate_child(Torrent.Supervisor, p) end)
+    port = Torrent.Listener.port()
+    assert_receive {:socks5, {127, 0, 0, 1}, ^port}, 5000
+    assert eventually(fn -> Session.status(leech).state == :seeding end, 200)
+    assert same_files(src, Path.join(base, "dl")) == [true, true, true]
+    s = Session.status(leech)
+    assert s.trackers[udp] == {:error, "not used: UDP can't go through the proxy"}
+    assert s.proxied
+    assert elem(Torrent.CLI.describe(%{s | state: :downloading}), 1) =~ "peers (through the proxy)"
+  end
+
   test "a magnet link: the file list comes from the peer (BEP 9), then the files" do
     {src, dl, _seeder, leech} = swarm(false)
     assert Session.status(leech).state in [:metadata, :checking, :downloading, :seeding]

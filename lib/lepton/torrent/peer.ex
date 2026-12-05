@@ -76,6 +76,15 @@ defmodule Lepton.Torrent.Peer do
     end
   end
 
+  # Through the proxy when one is set (the system's: Lepton.Proxy), so
+  # peers see its address, not ours; else directly.
+  defp dial(host, port) do
+    case Lepton.Proxy.chain(host, :tcp) do
+      [] -> :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw], 10_000)
+      hops -> Lepton.Proxy.connect(host, port, hops, 15_000)
+    end
+  end
+
   # (the listener gives the socket over, then says so)
   defp connect({:socket, sock, their_id, ext?}, _info) do
     receive do
@@ -86,7 +95,7 @@ defmodule Lepton.Torrent.Peer do
   end
 
   defp connect({host, port}, info) do
-    with {:ok, sock} <- :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw], 10_000),
+    with {:ok, sock} <- dial(host, port),
          :ok <- :gen_tcp.send(sock, handshake(info.info_hash, info.peer_id)),
          {:ok, <<19, "BitTorrent protocol", reserved::binary-8, hash::binary-20, their_id::binary-20>>} <- :gen_tcp.recv(sock, 68, 15_000),
          true <- hash == info.info_hash || {:error, :wrong_torrent},

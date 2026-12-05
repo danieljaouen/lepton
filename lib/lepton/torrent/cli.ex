@@ -202,7 +202,7 @@ defmodule Lepton.Torrent.CLI do
             t.size && "#{Torrent.human(t.done)} of #{Torrent.human(t.size)}",
             "↓ #{Torrent.human(t.down_rate)}/s",
             "↑ #{Torrent.human(t.up_rate)}/s",
-            "#{t.peers} peers",
+            "#{t.peers} peers" <> if(Map.get(t, :proxied), do: " (through the proxy)", else: ""),
             t.state == :downloading && t.eta && "#{Torrent.eta(t.eta)} left"
           ]
       end

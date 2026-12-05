@@ -132,6 +132,13 @@ defmodule Lepton.Proxy do
     end
   end
 
+  @doc """
+  Does a connection to the internet go through a proxy (the system's, or
+  `all_proxy` in `env`)? What can't go through one (UDP: torrents' UDP
+  trackers and DHT) then stays off, rather than going around it.
+  """
+  def proxied?(env \\ %{}), do: chain("internet.invalid", :tcp, env) != []
+
   defp env_proxy(env, :http), do: var(env, "http_proxy") || var(env, "all_proxy")
   defp env_proxy(env, :https), do: var(env, "https_proxy") || var(env, "all_proxy")
   defp env_proxy(env, :tcp), do: var(env, "all_proxy")
