@@ -99,16 +99,35 @@ defmodule Lepton.HTTPD do
     end
 
     # Without a default certificate a client that sends no name (an IP
-    # address) is refused; the first certificate kept serves it.
+    # address), or one no certificate has, gets the first certificate
+    # kept. With none kept at all, TLS couldn't start (the client sees
+    # only "illegal parameter"): one is made from the local CA, for this
+    # machine (localhost, its name, 127.0.0.1, ::1).
     fallback =
       default ||
         case Certs.list() do
-          [c | _] -> [certfile: String.to_charlist(Path.join(Certs.dir(), c.name <> ".crt")), keyfile: String.to_charlist(Path.join(Certs.dir(), c.name <> ".key"))]
-          [] -> []
+          [c | _] -> cert_opts(c.name)
+          [] -> local_cert(cfg)
         end
 
     :ssl.listen(cfg.tls_port, [:binary, active: false, packet: :raw, reuseaddr: true, versions: [:"tlsv1.3", :"tlsv1.2"],
       alpn_preferred_protocols: ["http/1.1"], sni_fun: sni] ++ fallback)
+  end
+
+  defp cert_opts(name), do: [certfile: String.to_charlist(Path.join(Certs.dir(), name <> ".crt")), keyfile: String.to_charlist(Path.join(Certs.dir(), name <> ".key"))]
+
+  @doc false
+  def local_cert(cfg) do
+    hosts = Enum.uniq(["localhost", Lepton.Sys.hostname(), "127.0.0.1", "::1"])
+
+    {:ok, name} = Certs.local(hosts, "localhost")
+    cfg.log.("httpd: no certificate kept: made one from Lepton's local CA for #{Enum.join(hosts, ", ")} " <>
+      "(cert list; for a domain: cert letsencrypt DOMAIN, or cert local DOMAIN)")
+    cert_opts(name)
+  rescue
+    e ->
+      cfg.log.("httpd: no certificate kept, and none could be made: #{Exception.message(e)}")
+      []
   end
 
   defp cert_for(cfg, host) do

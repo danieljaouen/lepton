@@ -183,6 +183,7 @@ defmodule Lepton.Certs do
   end
 
   defp ip_text(<<a, b, c, d>>), do: "#{a}.#{b}.#{c}.#{d}"
+  defp ip_text(<<_::128>> = v6), do: v6 |> then(&for(<<w::16 <- &1>>, do: w)) |> List.to_tuple() |> :inet.ntoa() |> to_string()
   defp ip_text(bin), do: inspect(bin)
 
   defp rdn_cn({:rdnSequence, rdns}) do

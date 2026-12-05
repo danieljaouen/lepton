@@ -28,7 +28,8 @@ summary: What Lepton doesn't do yet.
   Asahi kernel's 16 KB pages.
 - Sound: no recording, and Lepton's own sounds (`beep`, `play`) don't
   mix with Firefox's (see [Sound](sound.html)).
-- Touchpads: tap-to-click and two-finger scrolling work; no tap-and-drag,
+- Touchpads: tap-to-click, two-finger scrolling and dragging with the pad
+  pressed (one finger or two) work; no tap-and-drag,
   pinch or swipe gestures, and no palm rejection beyond ignoring taps while
   you type.
 - USB display adapters: DisplayLink's USB 2.0 chips and Generic USB

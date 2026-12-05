@@ -155,6 +155,82 @@ defmodule Lepton.MuxTest do
       vi = Config.defaults().tables["copy-mode-vi"]
       assert vi["}"].cmd == "send-keys -X next-paragraph" and vi["{"].cmd == "send-keys -X previous-paragraph"
     end
+
+    defp pos(c), do: {c.cy, c.cx}
+    defp at(lines, cy, cx), do: %{copy_at(lines, cy) | cx: cx}
+    defp xs(c, action, n), do: Enum.reduce(1..n, c, fn _, c -> x(c, action) end)
+
+    test "w, e, b by vi's words (letters/digits/_ or other runs), across lines; W, E, B by blank-separated WORDS" do
+      lines = ["foo.bar(baz) qux", "", "  last_one end"]
+      c = at(lines, 0, 0)
+      # e: foo . bar ( baz ) qux, then over the empty line, last_one, end.
+      assert Enum.map(1..8, &pos(xs(c, "next-word-end", &1))) == [{0, 2}, {0, 3}, {0, 6}, {0, 7}, {0, 10}, {0, 11}, {0, 15}, {2, 9}]
+      assert pos(xs(c, "next-word-end", 9)) == {2, 13}
+      # w: each word's start; the empty line is one.
+      assert Enum.map(1..7, &pos(xs(c, "next-word", &1))) == [{0, 3}, {0, 4}, {0, 7}, {0, 8}, {0, 11}, {0, 13}, {1, 0}]
+      assert pos(xs(c, "next-word", 8)) == {2, 2}
+      # b: back again.
+      assert pos(x(at(lines, 2, 2), "previous-word")) == {1, 0}
+      assert pos(x(at(lines, 1, 0), "previous-word")) == {0, 13}
+      assert pos(x(at(lines, 0, 10), "previous-word")) == {0, 8}
+      assert pos(x(at(lines, 0, 8), "previous-word")) == {0, 7}
+      # E, W, B: blank-separated.
+      assert pos(x(c, "next-space-end")) == {0, 11}
+      assert pos(x(c, "next-space")) == {0, 13}
+      assert pos(x(at(lines, 0, 15), "previous-space")) == {0, 13}
+      assert pos(x(at(lines, 0, 13), "previous-space")) == {0, 0}
+    end
+
+    test "f, F, t, T jump on the line, ; and , again; % to the matching bracket; o the other end; C-e and C-y scroll" do
+      jump = fn c, action, ch -> (%{mode: nil} |> Lepton.Mux.CopyMode.x(c, [action, ch])).mode |> elem(1) end
+      c = at(["a(b, c(d), e) f, g"], 0, 0)
+      assert pos(jump.(c, "jump-forward", ",")) == {0, 3}
+      assert pos(jump.(c, "jump-to-forward", ",")) == {0, 2}
+      c2 = jump.(c, "jump-forward", ",")
+      assert pos(x(c2, "jump-again")) == {0, 9}
+      assert pos(x(x(c2, "jump-again"), "jump-reverse")) == {0, 3}
+      assert pos(jump.(at(["a(b, c(d), e) f, g"], 0, 17), "jump-backward", "(")) == {0, 6}
+      assert pos(jump.(at(["a(b, c(d), e) f, g"], 0, 17), "jump-to-backward", "(")) == {0, 7}
+      # (no such character: the cursor stays)
+      assert pos(jump.(c, "jump-forward", "z")) == {0, 0}
+
+      assert pos(x(c, "next-matching-bracket")) == {0, 12}
+      assert pos(x(at(["a(b, c(d), e) f, g"], 0, 12), "next-matching-bracket")) == {0, 1}
+      assert pos(x(at(["x {", "  y", "}"], 0, 0), "next-matching-bracket")) == {2, 0}
+
+      sel = %{at(["one two three"], 0, 8) | sel: {:char, {0, 4}}}
+      assert %{sel: {:char, {0, 8}}, cx: 4} = x(sel, "other-end")
+
+      lines = Enum.map(1..30, &"line #{&1}")
+      c = %{at(lines, 5, 0) | height: 10}
+      assert %{top: 1, cy: 5} = x(c, "scroll-down")
+      assert %{top: 1, cy: 1} = x(%{c | cy: 0}, "scroll-down")
+      assert %{top: 0} = x(c, "scroll-up")
+    end
+
+    test "copy mode keys: a count repeats a motion (3w); f takes the next key; D copies to the line's end" do
+      alias Lepton.Mux.CopyMode
+      cfg = Config.defaults()
+      lines = ["one two three four five"]
+      st = %{cfg: cfg, mode: {:copy, at(lines, 0, 0)}, message: nil, result: nil}
+      press = fn st, key -> CopyMode.key(st, elem(st.mode, 1), key) end
+      st = st |> press.("3") |> press.("w")
+      assert pos(elem(st.mode, 1)) == {0, 14}
+      st = st |> press.("1") |> press.("0") |> press.("b")
+      assert pos(elem(st.mode, 1)) == {0, 0}
+      # 0 alone: the line's start.
+      assert pos(elem(press.(%{st | mode: {:copy, at(lines, 0, 9)}}, "0").mode, 1)) == {0, 0}
+      assert vi = cfg.tables["copy-mode-vi"]
+      assert vi["e"].cmd == "send-keys -X next-word-end" and vi["E"].cmd == "send-keys -X next-space-end"
+      assert vi["f"].cmd =~ "command-prompt -1"
+
+      # Selecting: begin, e twice (to the end of "two"), copy: as vi's visual mode, the
+      # character under the cursor is in.
+      st = %{st | mode: {:copy, at(lines, 0, 0)}}
+      st = Enum.reduce(["SPC", "e", "e", "RET"], st, &press.(&2, &1))
+      assert st.mode == :normal
+      assert Lepton.Clipboard.get() == "one two"
+    end
   end
 
   describe "status line formats" do
@@ -498,6 +574,48 @@ defmodule Lepton.MuxTest do
       Lepton.TTY.input(tty, "\e[<0;79;24M\e[<0;79;24m")
       Process.sleep(200)
       assert active.().index == 0
+
+      Process.exit(client, :kill)
+      Lepton.Mux.Server.stop(pid)
+    end
+
+    test "mouse on: the wheel over a shell scrolls back through its history in copy mode, which ends at the bottom" do
+      ctx = %Lepton.Ctx{cwd: tmp_dir("muxwheel"), env: %{"HOME" => tmp_dir("wheelhome"), "NO_COLOR" => "1"}}
+      {:ok, pid} = DynamicSupervisor.start_child(Lepton.SessionSupervisor, {Lepton.Mux.Server, name: "w#{System.unique_integer([:positive])}", ctx: ctx, size: {24, 80}, command: "for i in $(seq 1 60); do echo line $i; done; read"})
+      {:ok, tty} = Lepton.TTY.start(backend: {TestTerm, {self(), {24, 80}}}, name: "mux wheel test")
+      cfg = %{Config.defaults() | options: Map.put(Config.defaults().options, "mouse", "on")}
+      client = spawn(fn -> Lepton.Mux.Client.run(%{ctx | tty: tty, stdout: tty}, pid, cfg) end)
+      assert_receive {:client_out, "\e[?1002h\e[?1006h"}, 5000
+      assert eventually(fn -> Enum.any?(Lepton.Mux.Server.snapshot(pid).panes, fn {_, p} -> Lepton.Screen.row_text(p.screen, 21) =~ "line 60" end) end)
+      Process.sleep(300)
+      client_screen("")
+
+      # Wheel up over the pane: copy mode, 5 lines back (its position shown top right).
+      Lepton.TTY.input(tty, "\e[<64;10;5M")
+      Process.sleep(300)
+      scr = client_screen("")
+      assert Lepton.Screen.row_text(scr, 0) =~ ~r/\[5\/\d+\]/
+      assert Lepton.Screen.row_text(scr, 0) =~ "line 34"
+      # Up once more, then down twice: back at the bottom, copy mode ends.
+      Lepton.TTY.input(tty, "\e[<64;10;5M")
+      Process.sleep(200)
+      assert Lepton.Screen.row_text(client_screen(""), 0) =~ "[10/"
+      Lepton.TTY.input(tty, "\e[<65;10;5M\e[<65;10;5M")
+      Process.sleep(300)
+      scr = client_screen("")
+      refute Lepton.Screen.row_text(scr, 0) =~ ~r/\[\d+\/\d+\]/
+      assert Lepton.Screen.row_text(scr, 0) =~ "line 39"
+
+      # A click: copy mode, the cursor where it was; a drag selects, letting go copies and leaves.
+      row = Lepton.Screen.row_text(scr, 2)
+      assert row =~ ~r/^line \d+/
+      Lepton.TTY.input(tty, "\e[<0;1;3M")
+      Process.sleep(200)
+      assert Lepton.Screen.row_text(client_screen(""), 0) =~ ~r/\[0\/\d+\]/
+      Lepton.TTY.input(tty, "\e[<32;3;3M\e[<32;4;3M\e[<0;4;3m")
+      assert eventually(fn -> Lepton.Clipboard.get() == "line" end)
+      Process.sleep(200)
+      refute Lepton.Screen.row_text(client_screen(""), 0) =~ ~r/\[\d+\/\d+\]/
 
       Process.exit(client, :kill)
       Lepton.Mux.Server.stop(pid)

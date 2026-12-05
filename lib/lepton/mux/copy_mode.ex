@@ -3,30 +3,112 @@ defmodule Lepton.Mux.CopyMode do
   tmux copy mode over a pane's scrollback + screen, driven by the
   `copy-mode-vi` key table (the user sets `mode-keys vi` and binds `v`
   begin-selection, `y` copy-selection, `Y` copy-pipe-and-cancel).
+
+  Motions are vi's: `w`, `b`, `e` by words (letters, digits and `_`, or
+  runs of other characters), `W`, `B`, `E` by blank-separated WORDS,
+  across lines; `f`, `F`, `t`, `T` to a character on the line (`;` and
+  `,` again); `%` to the matching bracket; a count first repeats a
+  motion (`3w`).
   """
 
   alias Lepton.{Clipboard, Screen}
   alias Lepton.Mux.Client
 
-  def enter(st, page_up?) do
+  def enter(st, page_up?, opts \\ []) do
     snap = st.snapshot
     %{rect: {_x, _y, w, h}, screen: scr} = snap.panes[snap.active_pane]
     sb = st.server |> Lepton.Mux.Server.scrollback(snap.active_pane) |> Enum.reverse()
     rows = for y <- 0..(scr.rows - 1), do: Screen.row_text(scr, y)
     lines = sb ++ rows
     top = length(sb)
-    c = %{lines: lines, top: top, cy: top + scr.y, cx: scr.x, height: h, width: w, sel: nil, search: nil}
+    c = %{lines: lines, top: top, cy: top + scr.y, cx: scr.x, height: h, width: w, sel: nil, search: nil, count: nil, jump: nil, exit_at_bottom: opts[:exit_at_bottom] == true}
     c = if page_up?, do: move(c, :page_up), else: c
     %{st | mode: {:copy, c}}
   end
 
   def key(st, c, key) do
     table = st.cfg.tables["copy-mode-vi"] || %{}
+    c = Map.merge(%{count: nil, jump: nil}, c)
 
-    case table[key] do
-      nil -> st
-      %{cmd: cmd} -> Client.exec_string(%{st | mode: {:copy, c}}, cmd)
+    cond do
+      # A count: 1-9, then digits (0 alone is start-of-line).
+      key in ~w(1 2 3 4 5 6 7 8 9) or (key == "0" and c.count != nil) ->
+        %{st | mode: {:copy, %{c | count: (c.count || 0) * 10 + String.to_integer(key)}}}
+
+      true ->
+        n = min(c.count || 1, 10_000)
+        c = %{c | count: nil}
+
+        case table[key] do
+          nil ->
+            %{st | mode: {:copy, c}}
+
+          %{cmd: cmd} ->
+            # (a motion is repeated; anything else runs once)
+            times = if Regex.match?(~r/^send(-keys)? -X /, cmd), do: n, else: 1
+
+            Enum.reduce_while(1..times, %{st | mode: {:copy, c}}, fn _, st ->
+              st = Client.exec_string(st, cmd)
+              if match?({:copy, _}, st.mode), do: {:cont, st}, else: {:halt, st}
+            end)
+        end
     end
+  end
+
+  # Lines the wheel scrolls per step, as tmux.
+  @wheel_lines 5
+
+  @doc """
+  The wheel in copy mode: the view up (`dir` -1) or down. Entered by the
+  wheel (`copy-mode -e`), copy mode ends when scrolled back to the bottom.
+  """
+  def wheel(st, c, dir) do
+    c = Enum.reduce(1..@wheel_lines, c, fn _, c -> scroll(c, dir) end)
+    bottom? = c.top >= max(length(c.lines) - c.height, 0)
+
+    if dir > 0 and bottom? and Map.get(c, :exit_at_bottom) == true and c.sel == nil,
+      do: %{st | mode: :normal},
+      else: %{st | mode: {:copy, c}}
+  end
+
+  @doc """
+  The left button in copy mode, at (col, row) of the pane: a press puts
+  the cursor there; a drag selects from where it was pressed; letting go
+  after a drag copies the selection and leaves copy mode.
+  """
+  def mouse(st, c, :press, col, row) do
+    c = at_cell(c, col, row)
+    %{st | mode: {:copy, c |> Map.put(:sel, nil) |> Map.put(:drag_from, {c.cy, c.cx})}}
+  end
+
+  def mouse(st, c, :drag, col, row) do
+    case Map.get(c, :drag_from) do
+      nil ->
+        %{st | mode: {:copy, c}}
+
+      from ->
+        c = at_cell(c, col, row)
+        %{st | mode: {:copy, %{c | sel: c.sel || {:char, from}}}}
+    end
+  end
+
+  def mouse(st, c, :release, _col, _row) do
+    c = Map.put(c, :drag_from, nil)
+
+    if c.sel do
+      copy(c)
+      %{st | mode: :normal}
+    else
+      %{st | mode: {:copy, c}}
+    end
+  end
+
+  def mouse(st, c, _action, _col, _row), do: %{st | mode: {:copy, c}}
+
+  defp at_cell(c, col, row) do
+    cy = (c.top + row) |> max(0) |> min(length(c.lines) - 1)
+    len = String.length(Enum.at(c.lines, cy) || "")
+    %{c | cy: cy, cx: col |> min(max(len - 1, 0)) |> max(0)}
   end
 
   @doc "Handle `send-keys -X ACTION [ARG]` while in copy mode."
@@ -45,6 +127,23 @@ defmodule Lepton.Mux.CopyMode do
       "search-backward" -> search(st, %{c | search: {List.first(args) || "", -1}}, -1)
       "search-again" -> search(st, c, 1)
       "search-reverse" -> search(st, c, -1)
+      j when j in ["jump-forward", "jump-backward", "jump-to-forward", "jump-to-backward"] ->
+        case args do
+          [<<_::utf8, _::binary>> = ch | _] ->
+            jump = {String.to_atom(String.replace(j, "-", "_")), String.first(ch)}
+            %{st | mode: {:copy, jump(Map.put(c, :jump, jump), jump)}}
+
+          _ ->
+            st
+        end
+
+      "jump-again" -> %{st | mode: {:copy, if(c[:jump], do: jump(c, c.jump), else: c)}}
+      "jump-reverse" -> %{st | mode: {:copy, if(c[:jump], do: jump(c, reverse(c.jump)), else: c)}}
+      "other-end" -> %{st | mode: {:copy, other_end(c)}}
+      "copy-end-of-line" -> copy_end_of_line(st, c)
+      "copy-end-of-line-and-cancel" -> copy_end_of_line(st, c)
+      "scroll-down" -> %{st | mode: {:copy, scroll(c, 1)}}
+      "scroll-up" -> %{st | mode: {:copy, scroll(c, -1)}}
       other -> %{st | mode: {:copy, move(c, String.to_atom(String.replace(other, "-", "_")))}}
     end
   end
@@ -74,9 +173,13 @@ defmodule Lepton.Mux.CopyMode do
         :halfpage_down -> %{c | cy: min(c.cy + div(c.height, 2), last), top: c.top + div(c.height, 2)}
         :page_up -> %{c | cy: max(c.cy - c.height, 0), top: max(c.top - c.height, 0)}
         :page_down -> %{c | cy: min(c.cy + c.height, last), top: c.top + c.height}
-        :next_word -> word(c, line, 1)
-        :previous_word -> word(c, line, -1)
-        :next_word_end -> word(c, line, 2)
+        :next_word -> next_word(c, &word_class/1)
+        :previous_word -> previous_word(c, &word_class/1)
+        :next_word_end -> word_end(c, &word_class/1)
+        :next_space -> next_word(c, &space_class/1)
+        :previous_space -> previous_word(c, &space_class/1)
+        :next_space_end -> word_end(c, &space_class/1)
+        :next_matching_bracket -> matching_bracket(c)
         :next_paragraph -> paragraph(c, 1)
         :previous_paragraph -> paragraph(c, -1)
         _ -> c
@@ -85,25 +188,173 @@ defmodule Lepton.Mux.CopyMode do
     clamp(c)
   end
 
-  defp word(c, line, dir) do
-    positions = Regex.scan(~r/\S+/u, line, return: :index) |> Enum.map(fn [{s, l}] -> {String.length(binary_part(line, 0, s)), String.length(binary_part(line, s, l))} end)
+  # -- vi's motions --------------------------------------------------------------------------
 
-    case dir do
-      1 -> case Enum.find(positions, fn {s, _} -> s > c.cx end) do
-          {s, _} -> %{c | cx: s}
-          nil -> if c.cy + 1 < length(c.lines), do: %{c | cy: c.cy + 1, cx: 0}, else: c
-        end
-
-      -1 -> case positions |> Enum.reverse() |> Enum.find(fn {s, _} -> s < c.cx end) do
-          {s, _} -> %{c | cx: s}
-          nil -> if c.cy > 0, do: %{c | cy: c.cy - 1, cx: 0}, else: c
-        end
-
-      2 -> case Enum.find(positions, fn {s, l} -> s + l - 1 > c.cx end) do
-          {s, l} -> %{c | cx: s + l - 1}
-          nil -> c
-        end
+  # What a character is, for w/b/e: 0 blank, 1 a word's (letters, digits,
+  # _), 2 other; for W/B/E: blank or not. A line's end is a blank.
+  defp word_class(g) do
+    cond do
+      g in [nil, "\n"] or String.trim(g) == "" -> 0
+      String.match?(g, ~r/^[\p{L}\p{N}_]+$/u) -> 1
+      true -> 2
     end
+  end
+
+  defp space_class(g), do: if(word_class(g) == 0, do: 0, else: 1)
+
+  # The character at a position: a line's own, "\n" at its end.
+  defp char_at(c, {l, i}) do
+    gs = graphemes(c, l)
+    if i < length(gs), do: Enum.at(gs, i), else: "\n"
+  end
+
+  defp graphemes(c, l), do: String.graphemes(Enum.at(c.lines, l) || "")
+
+  defp next_pos(c, {l, i}) do
+    cond do
+      i < length(graphemes(c, l)) -> {l, i + 1}
+      l + 1 < length(c.lines) -> {l + 1, 0}
+      true -> nil
+    end
+  end
+
+  defp prev_pos(c, {l, i}) do
+    cond do
+      i > 0 -> {l, i - 1}
+      l > 0 -> {l - 1, length(graphemes(c, l - 1))}
+      true -> nil
+    end
+  end
+
+  defp empty_line?(c, {l, 0}), do: graphemes(c, l) == []
+  defp empty_line?(_c, _), do: false
+
+  defp at(c, nil), do: c
+  defp at(c, {l, i}), do: %{c | cy: l, cx: min(i, max(length(graphemes(c, l)) - 1, 0))}
+
+  # w: past this word (its class), then past blanks, to the next word's
+  # start (an empty line is a word, as in vi).
+  defp next_word(c, class) do
+    start = {c.cy, c.cx}
+    k = class.(char_at(c, start))
+    p = if k == 0, do: start, else: skip(c, start, &next_pos/2, &(class.(char_at(c, &1)) == k))
+    p = p && skip(c, p, &next_pos/2, &(class.(char_at(c, &1)) == 0 and not (&1 != start and empty_line?(c, &1))))
+    at(c, p || last_pos(c))
+  end
+
+  # e: one on, past blanks, then to the last character of that word.
+  defp word_end(c, class) do
+    with p when p != nil <- next_pos(c, {c.cy, c.cx}),
+         p when p != nil <- skip(c, p, &next_pos/2, &(class.(char_at(c, &1)) == 0)) do
+      k = class.(char_at(c, p))
+      at(c, last_of(c, p, &next_pos/2, k, class))
+    else
+      _ -> c
+    end
+  end
+
+  # b: one back, past blanks, then to the first character of that word.
+  defp previous_word(c, class) do
+    with p when p != nil <- prev_pos(c, {c.cy, c.cx}),
+         p when p != nil <- skip(c, p, &prev_pos/2, &(class.(char_at(c, &1)) == 0 and not empty_line?(c, &1))) do
+      k = class.(char_at(c, p))
+      at(c, last_of(c, p, &prev_pos/2, k, class))
+    else
+      _ -> c
+    end
+  end
+
+  # From p, the first position (stepping) where `while?` stops holding; nil past the end.
+  defp skip(c, p, step, while?) do
+    cond do
+      p == nil -> nil
+      while?.(p) -> skip(c, step.(c, p), step, while?)
+      true -> p
+    end
+  end
+
+  # From p (of class k), the last position stepping that is still of class k.
+  defp last_of(c, p, step, k, class) do
+    case step.(c, p) do
+      nil -> p
+      q -> if class.(char_at(c, q)) == k and k != 0, do: last_of(c, q, step, k, class), else: p
+    end
+  end
+
+  defp last_pos(c) do
+    l = length(c.lines) - 1
+    {l, max(length(graphemes(c, l)) - 1, 0)}
+  end
+
+  # f, F, t, T: to the character on this line (t and T: next to it).
+  defp jump(c, {kind, ch}) do
+    gs = graphemes(c, c.cy)
+    idx = Enum.with_index(gs)
+
+    found =
+      case kind do
+        k when k in [:jump_forward, :jump_to_forward] ->
+          from = if k == :jump_to_forward, do: c.cx + 2, else: c.cx + 1
+          Enum.find_value(idx, fn {g, i} -> if i >= from and g == ch, do: if(k == :jump_to_forward, do: i - 1, else: i) end)
+
+        k ->
+          from = if k == :jump_to_backward, do: c.cx - 2, else: c.cx - 1
+          idx |> Enum.reverse() |> Enum.find_value(fn {g, i} -> if i <= from and g == ch, do: if(k == :jump_to_backward, do: i + 1, else: i) end)
+      end
+
+    if found, do: %{c | cx: found}, else: c
+  end
+
+  defp reverse({:jump_forward, ch}), do: {:jump_backward, ch}
+  defp reverse({:jump_backward, ch}), do: {:jump_forward, ch}
+  defp reverse({:jump_to_forward, ch}), do: {:jump_to_backward, ch}
+  defp reverse({:jump_to_backward, ch}), do: {:jump_to_forward, ch}
+
+  @brackets %{"(" => {")", 1}, "[" => {"]", 1}, "{" => {"}", 1}, ")" => {"(", -1}, "]" => {"[", -1}, "}" => {"{", -1}}
+
+  # %: the bracket under the cursor or the next on the line, to its match.
+  defp matching_bracket(c) do
+    gs = graphemes(c, c.cy)
+
+    case gs |> Enum.with_index() |> Enum.find(fn {g, i} -> i >= c.cx and Map.has_key?(@brackets, g) end) do
+      nil ->
+        c
+
+      {open, i} ->
+        {close, dir} = @brackets[open]
+        step = if dir > 0, do: &next_pos/2, else: &prev_pos/2
+        at(c, match(c, step.(c, {c.cy, i}), step, open, close, 0) || {c.cy, c.cx})
+    end
+  end
+
+  defp match(_c, nil, _step, _open, _close, _depth), do: nil
+
+  defp match(c, p, step, open, close, depth) do
+    case char_at(c, p) do
+      ^close when depth == 0 -> p
+      ^close -> match(c, step.(c, p), step, open, close, depth - 1)
+      ^open -> match(c, step.(c, p), step, open, close, depth + 1)
+      _ -> match(c, step.(c, p), step, open, close, depth)
+    end
+  end
+
+  # o: the cursor to the selection's other end.
+  defp other_end(%{sel: {:char, {l, i}}} = c), do: %{c | sel: {:char, {c.cy, c.cx}}, cy: l, cx: i} |> clamp()
+  defp other_end(%{sel: {:line, l}} = c), do: %{c | sel: {:line, c.cy}, cy: l} |> clamp()
+  defp other_end(c), do: c
+
+  # D: from the cursor to the line's end, copied; copy mode ends.
+  defp copy_end_of_line(st, c) do
+    text = (Enum.at(c.lines, c.cy) || "") |> String.slice(c.cx..-1//1) |> String.trim_trailing()
+    Clipboard.put(text)
+    %{st | mode: :normal}
+  end
+
+  # C-e, C-y: the view a line down or up; the cursor stays, kept in view.
+  defp scroll(c, dir) do
+    max_top = max(length(c.lines) - c.height, 0)
+    top = (c.top + dir) |> max(0) |> min(max_top)
+    %{c | top: top, cy: c.cy |> max(top) |> min(top + c.height - 1) |> min(length(c.lines) - 1)}
   end
 
   # } and {, as vi: to the next blank line in that direction (or the first

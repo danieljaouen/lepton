@@ -17,6 +17,11 @@ defmodule Lepton.Photon.Term do
   SGR reports with 1006), as `le` and the multiplexer do: presses,
   releases, drags, motion and the wheel, at the cell under the pointer.
 
+  Dragging with the left button selects text, and letting go copies it
+  to Lepton's clipboard (and so the host's, `Lepton.VDAgent`); a
+  double-click selects a word. Ctrl+Shift+C copies the selection again.
+  When the program has the mouse, Shift+drag selects, as in xterm.
+
   Ctrl+= (or Ctrl++) and Ctrl+- make the text bigger and smaller, through
   Terminus's sizes (`Font.sizes/0`), and Ctrl+0 goes back to 16 pixels,
   as in Firefox. The window keeps its size and holds more or fewer
@@ -123,6 +128,9 @@ defmodule Lepton.Photon.Term do
       pointer: {0, 0},
       held: [],
       mouse_cell: nil,
+      # the selection: %{from: {col, row}, to: {col, row}, active: dragging?}; the last press, for a double-click
+      sel: nil,
+      last_press: nil,
       pending_size: nil,
       buffer: nil,
       busy: false,
@@ -210,6 +218,11 @@ defmodule Lepton.Photon.Term do
   defp event({_, "wl_pointer", :enter, [_serial, _surface, x, y]}, st), do: %{st | pointer: {x, y}}
   defp event({_, "wl_pointer", :leave, _}, st), do: %{st | held: []}
 
+  defp event({_, "wl_pointer", :motion, [_time, x, y]}, %{sel: %{active: true} = sel} = st) do
+    st = %{st | pointer: {x, y}}
+    %{st | sel: %{sel | to: pointer_cell(st)}}
+  end
+
   defp event({_, "wl_pointer", :motion, [_time, x, y]}, st) do
     st = %{st | pointer: {x, y}}
 
@@ -217,6 +230,32 @@ defmodule Lepton.Photon.Term do
       {mode, [button | _]} when mode in [:drag, :any] -> report(st, :drag, button, true)
       {:any, []} -> report(st, :move, :none, true)
       _ -> st
+    end
+  end
+
+  # The left button selects, unless the program has the mouse (then Shift+drag does).
+  defp event({_, "wl_pointer", :button, [_serial, _time, 0x110, 1]}, st) when st.screen.mouse == nil or band(st.mods, 1) == 1 do
+    cell = pointer_cell(st)
+    now = System.monotonic_time(:millisecond)
+
+    case st.last_press do
+      {t, ^cell} when now - t < 400 ->
+        st = %{st | last_press: nil, sel: word_at(st, cell)}
+        copy_selection(st)
+        st
+
+      _ ->
+        %{st | last_press: {now, cell}, sel: %{from: cell, to: cell, active: true}}
+    end
+  end
+
+  defp event({_, "wl_pointer", :button, [_serial, _time, 0x110, 0]}, %{sel: %{active: true} = sel} = st) do
+    if sel.from == sel.to do
+      %{st | sel: nil}
+    else
+      st = %{st | sel: %{sel | active: false}}
+      copy_selection(st)
+      st
     end
   end
 
@@ -254,6 +293,7 @@ defmodule Lepton.Photon.Term do
   defp cancel_repeat(st), do: st
 
   @key_v 47
+  @key_c 46
   @key_enter 28
   @key_kp_enter 96
   @key_0 11
@@ -278,6 +318,12 @@ defmodule Lepton.Photon.Term do
     zoom(st, size)
   end
 
+  # Ctrl+Shift+C copies the selection (again).
+  defp type_key(st, @key_c) when band(st.mods, 5) == 5 do
+    copy_selection(st)
+    st
+  end
+
   # Ctrl+Shift+V pastes the clipboard (what Firefox copied too). A program
   # that asked for bracketed paste (2004: the shell does) gets it marked, its
   # newlines as text; others get them as Return, as a terminal types them.
@@ -300,7 +346,7 @@ defmodule Lepton.Photon.Term do
       nil -> st
       key ->
         TTY.input(st.tty, Lepton.Keys.encode(key))
-        st
+        if Keymap.modifier(code) == nil, do: %{st | sel: nil}, else: st
     end
   end
 
@@ -357,6 +403,61 @@ defmodule Lepton.Photon.Term do
 
   defp clamp(v, n), do: v |> max(0) |> min(n - 1)
 
+  # -- selecting -----------------------------------------------------------------------------
+
+  defp pointer_cell(st) do
+    {x, y} = st.pointer
+    {clamp(div(trunc(x) - @pad, st.cw), st.cols), clamp(div(trunc(y) - @pad, st.ch), st.rows)}
+  end
+
+  @doc false
+  # Is cell {x, y} in the selection (from and to in either order, by rows, as text runs)?
+  def selected?(nil, _x, _y), do: false
+
+  def selected?(%{from: a, to: b}, x, y) do
+    {{c1, r1}, {c2, r2}} = ordered(a, b)
+    (y > r1 or (y == r1 and x >= c1)) and (y < r2 or (y == r2 and x <= c2))
+  end
+
+  defp ordered({c1, r1} = a, {c2, r2} = b), do: if({r1, c1} <= {r2, c2}, do: {a, b}, else: {b, a})
+
+  @doc false
+  # The selection's text: each row's cells (a wide character once), its
+  # trailing blanks dropped, rows joined by newlines.
+  def selection_text(screen, %{from: a, to: b}, cols) do
+    {{c1, r1}, {c2, r2}} = ordered(a, b)
+
+    for row <- r1..r2 do
+      first = if row == r1, do: c1, else: 0
+      last = if row == r2, do: c2, else: cols - 1
+      for(x <- first..last//1, {g, _} = Screen.cell(screen, x, row), into: "", do: g) |> String.trim_trailing()
+    end
+    |> Enum.join("\n")
+  end
+
+  defp copy_selection(%{sel: nil}), do: :ok
+
+  defp copy_selection(st) do
+    case selection_text(st.screen, st.sel, st.cols) do
+      "" -> :ok
+      text -> Lepton.Clipboard.put(text)
+    end
+  end
+
+  # A double-click: the word under the pointer (letters, digits and
+  # what paths and URLs have), or the one character.
+  defp word_at(st, {x, y}) do
+    word? = fn x -> {g, _} = Screen.cell(st.screen, x, y); g != "" and String.match?(g, ~r/^[\p{L}\p{N}_\-.\/~:@%+=]+$/u) end
+
+    if word?.(x) do
+      from = Enum.find(x..0//-1, 0, fn i -> i == 0 or not word?.(i - 1) end)
+      to = Enum.find(x..(st.cols - 1)//1, st.cols - 1, fn i -> i == st.cols - 1 or not word?.(i + 1) end)
+      %{from: {from, y}, to: {to, y}, active: false}
+    else
+      %{from: {x, y}, to: {x, y}, active: false}
+    end
+  end
+
   # -- text size -----------------------------------------------------------------------------
 
   @doc "The text size new terminal windows open at: the one last chosen (16 at first)."
@@ -405,7 +506,7 @@ defmodule Lepton.Photon.Term do
 
     {changed, drawn, cache} =
       Enum.reduce(0..(rows - 1), {[], st.drawn, st.cache}, fn y, {changed, drawn, cache} ->
-        cells = for x <- 0..(cols - 1), do: cell(screen, x, y, cursor)
+        cells = for x <- 0..(cols - 1), do: mark(cell(screen, x, y, cursor), st.sel, x, y)
 
         if drawn[y] == cells do
           {changed, drawn, cache}
@@ -419,6 +520,9 @@ defmodule Lepton.Photon.Term do
     st = %{st | drawn: drawn, cache: cache}
     if changed == [], do: st, else: present(st, changed)
   end
+
+  # A selected cell is drawn reversed, as the cursor is.
+  defp mark(cell, sel, x, y), do: if(selected?(sel, x, y), do: {elem(cell, 0), elem(cell, 1), :cursor}, else: cell)
 
   defp cell(screen, x, y, cursor) do
     {g, sgr} = Screen.cell(screen, x, y)

@@ -253,6 +253,30 @@ defmodule Lepton.PhotonTest do
     assert {[{:button, 0x111, false}], acc} = feed.([{7150, 1, 0x110, 0}, {7150, 0, 0, 0}], acc)
     # (a press is not also a tap)
     assert {[], acc} = feed.(up.(7180, 0x14D), acc)
+    # Pressing the pad with one finger, dragging another (to select text):
+    # the pointer follows the finger that moves, from the multitouch
+    # slots (the pad's single position is the pressing finger's, still);
+    # no scrolling. As a Mac's trackpad sends it.
+    slot = fn ms, s, id, x, y -> [{ms, 3, 0x2F, s}] ++ if(id, do: [{ms, 3, 0x39, id}], else: []) ++ [{ms, 3, 0x35, x}, {ms, 3, 0x36, y}] end
+    {[], acc} = feed.(slot.(9000, 0, 10, 100, 100) ++ down.(9000, 0x145, 100, 100), acc)
+    assert {[{:button, 0x110, true}], acc} = feed.([{9100, 1, 0x110, 1}, {9100, 0, 0, 0}], acc)
+    # (the second finger lands: no jump)
+    assert {[], acc} = feed.(slot.(9200, 1, 11, 500, 300) ++ [{9200, 1, 0x145, 0}, {9200, 1, 0x14D, 1}, {9200, 0, 0, 0}], acc)
+    {moved, acc} = feed.([{9250, 3, 0x35, 550}, {9250, 3, 0x36, 280}, {9250, 0, 0, 0}], acc)
+    assert [{:motion, dx, dy}] = moved
+    assert_in_delta dx, 30.0, 0.001
+    assert_in_delta dy, -12.0, 0.001
+    # The pressing finger wobbles a little; the dragging one moves the pointer.
+    {moved, acc} = feed.([{9300, 3, 0x2F, 0}, {9300, 3, 0x35, 101}, {9300, 3, 0x2F, 1}, {9300, 3, 0x35, 600}, {9300, 0, 0, 0}], acc)
+    assert [{:motion, dx, +0.0}] = moved
+    assert_in_delta dx, 30.0, 0.001
+    assert {[{:button, 0x110, false}], acc} = feed.([{9400, 1, 0x110, 0}, {9400, 0, 0, 0}], acc)
+    # Released, two fingers moving scroll again.
+    assert {[], acc} = feed.([{9500, 3, 0, 100}, {9500, 3, 1, 100}, {9500, 0, 0, 0}], acc)
+    assert {[{:wheel, 2}], acc} = feed.([{9550, 3, 0x35, 600}, {9550, 3, 0x36, 480}, {9550, 3, 1, 200}, {9550, 0, 0, 0}], acc)
+    {[], acc} = feed.([{9600, 3, 0x39, -1}, {9600, 3, 0x2F, 0}, {9600, 3, 0x39, -1}] ++ up.(9600, 0x14D), acc)
+    assert acc[:mt] == %{}
+
     # One finger: the left button.
     {[], acc} = feed.(down.(8000, 0x145, 100, 100), acc)
     assert {[{:button, 0x110, true}], acc} = feed.([{8100, 1, 0x110, 1}, {8100, 0, 0, 0}], acc)
@@ -278,6 +302,18 @@ defmodule Lepton.PhotonTest do
     refute Input.typing?(kb, 1, 30, 2)
     refute Input.typing?(kb, 1, 30, 0)
     refute Input.typing?(pad, 1, 0x110, 1)
+  end
+
+  test "terminal windows: a drag's selection, by rows as text runs; its text, wide characters once, blanks trimmed" do
+    alias Lepton.Photon.Term
+    scr = Lepton.Screen.new(3, 12, history_limit: 0) |> Lepton.Screen.feed("hello world\r\n日本 ok\r\nlast")
+    # (dragged backwards: the same)
+    sel = %{from: {6, 0}, to: {1, 1}, active: false}
+    assert Term.selected?(sel, 6, 0) and Term.selected?(sel, 11, 0) and Term.selected?(sel, 0, 1) and Term.selected?(sel, 1, 1)
+    refute Term.selected?(sel, 5, 0) or Term.selected?(sel, 2, 1) or Term.selected?(sel, 0, 2)
+    refute Term.selected?(nil, 0, 0)
+    assert Term.selection_text(scr, sel, 12) == "world\n日"
+    assert Term.selection_text(scr, %{from: {0, 0}, to: {11, 2}}, 12) == "hello world\n日本 ok\nlast"
   end
 
   test "the font: PSF glyphs, text rows, and PNG screenshots" do

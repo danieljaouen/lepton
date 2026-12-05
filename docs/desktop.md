@@ -63,7 +63,11 @@ and the colours of your prompt. Resizing a window changes its rows and
 columns. Typing `exit` closes the window. Closing the window ends its
 shell and everything running in it, as closing a terminal does on Unix:
 close the System Monitor and its `top` stops too. Apps such as Firefox
-keep running. **Ctrl+Shift+V** pastes the clipboard. In the shell, pasted
+keep running. Dragging over text selects it, and letting go copies it
+to the clipboard (a double-click copies a word); **Ctrl+Shift+C** copies
+the selection again, and **Ctrl+Shift+V** pastes the clipboard. In a
+program that takes the mouse (`le`, tmux with `mouse on`), hold Shift
+while you drag. In the shell, pasted
 lines go into the command line and wait for Return; programs that
 don't ask for pastes (bracketed paste) get each newline as Return, as
 in other terminals. **Shift+Enter** starts a new line in the command
@@ -126,7 +130,8 @@ Photon's windows share Lepton's clipboard, the one `pbcopy` and
 
 - Copy in Firefox (Ctrl+C), then `pbpaste` in a terminal, **Ctrl+Shift+V**
   in a terminal window, `C-t ]` in tmux or `p` in `le`.
-- Copy in a terminal (`echo hello | pbcopy`, a tmux or editor copy), then
+- Copy in a terminal (select with the mouse, `echo hello | pbcopy`, a
+  tmux or editor copy), then
   Ctrl+V in Firefox.
 
 Only text reaches Lepton's clipboard; anything else a program copies

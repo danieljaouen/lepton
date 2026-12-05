@@ -85,6 +85,29 @@ defmodule Lepton.CurlTest do
     assert {_, 23} = sh("curl -O http://127.0.0.1:#{port}/", cwd: dir)
   end
 
+  test "redirects: followed with -L only, as curl; wget follows them" do
+    port = server()
+    assert {"", 0} = sh("curl -s http://127.0.0.1:#{port}/latest/lepton.iso")
+    assert {out, 0} = sh("curl -I http://127.0.0.1:#{port}/latest/lepton.iso")
+    assert out =~ "HTTP/1.1 302 Found"
+    assert out =~ "location: http://127.0.0.1:#{port}/files/lepton.iso"
+    assert {"hello\n", 0} = sh("curl --location http://127.0.0.1:#{port}/text")
+  end
+
+  test "errors as curl says them, with its exit statuses" do
+    {:ok, l} = :gen_tcp.listen(0, [ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+    {:ok, err} = StringIO.open("")
+    assert {"", 7} = sh("curl http://127.0.0.1:#{port}/", stderr: err)
+    assert StringIO.flush(err) == "curl: (7) Failed to connect to 127.0.0.1 port #{port}: Connection refused\n"
+
+    assert {6, "Could not resolve host: nowhere.invalid"} = Lepton.Commands.Network.curl_error({:failed_connect, [{:to_address, {~c"nowhere.invalid", 80}}, {:inet, [:inet], :nxdomain}]})
+    alert = fn who -> {:failed_connect, [{:to_address, {~c"h", 443}}, {:inet, [:inet], {:tls_alert, {:x, ~c"TLS client: In state certify at ssl_handshake.erl:2100 generated #{who} ALERT: Fatal - Unknown CA\n"}}}]} end
+    assert {60, "SSL certificate problem: Unknown CA (h port 443). To connect anyway, unverified: curl -k"} = Lepton.Commands.Network.curl_error(alert.("CLIENT"))
+    assert {35, "TLS connect error: h port 443 ended the handshake: Unknown CA"} = Lepton.Commands.Network.curl_error(alert.("SERVER"))
+  end
+
   test "wget (and fetch) save to a file by default; -O FILE names it, -O - prints it" do
     port = server()
     dir = tmp_dir("wget")

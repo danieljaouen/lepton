@@ -89,7 +89,7 @@ and update itself. It runs from memory, so it can replace its own
 partition while it runs:
 
 ```sh
-curl -o lepton.iso https://github.com/danieljaouen/lepton.iso/releases/latest/download/lepton.iso
+curl -L -o lepton.iso https://github.com/danieljaouen/lepton.iso/releases/latest/download/lepton.iso
 sha256sum lepton.iso                  # the same as the SHA-256 on trylepton.app
 sudo lepton-install --iso lepton.iso
 sudo reboot

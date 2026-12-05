@@ -58,7 +58,13 @@ either side closes it.
 
 `-s PORT` (`tls_port =`) adds HTTPS on PORT. The certificate is chosen
 by the name the browser asks for (SNI), from those `cert` keeps; `-c
-CERT -k KEY` give one to use for any name. `-r` (`redirect_https =
+CERT -k KEY` give one to use for any name. A browser that asks for no
+name (an address, `https://127.0.0.1`) or for one no certificate has
+gets the first one kept. With none kept at all, `httpd` makes one from
+Lepton's own certificate authority for this machine (`localhost`, its
+name, `127.0.0.1`, `::1`) and says so: `curl https://localhost` works
+at once, and a browser elsewhere warns until it trusts the CA (below).
+`-r` (`redirect_https =
 true`) sends plain HTTP to HTTPS. Ports below 1024 (80, 443) need root:
 run it with `sudo`, or as a service.
 

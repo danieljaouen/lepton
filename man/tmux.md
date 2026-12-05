@@ -50,10 +50,17 @@ command prompt, `?` list keys, `C-s` save the
 sessions, `C-r` restore them. Your `~/.tmux.conf` may change any of
 these; `keys tmux` shows the result.
 
-In copy mode (vi keys with `mode-keys vi`), `{` and `}` move by paragraph
-(to the previous or next blank line), `v` or `Space` starts a
-selection and `y` or `Enter` copies it to the clipboard shared with the
-editor and `pbcopy`.
+In copy mode (vi keys with `mode-keys vi`), the motions are vi's: `w`
+`b` `e` by words and `W` `B` `E` by blank-separated WORDS (across
+lines), `f` `F` `t` `T` to a character (`;` `,` again), `%` the
+matching bracket, `{` and `}` by paragraph, `0` `^` `$`, `g` `G`, `H`
+`M` `L`, `C-u` `C-d` `C-b` `C-f`, `C-e` `C-y`, and a count first
+repeats one (`3w`). `v` or `Space` starts a selection (`V` whole
+lines, `o` its other end) and `y` or `Enter` copies it to the clipboard
+shared with the editor and `pbcopy`; `D` copies to the line's end.
+With `mouse on`, over a pane whose program doesn't take the mouse, the
+wheel scrolls back in copy mode (leaving it at the bottom), a click
+enters copy mode at that spot, and a drag selects and copies.
 
 Closing a pane (`kill-pane`) ends its shell and everything started in
 it.

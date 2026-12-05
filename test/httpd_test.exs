@@ -219,6 +219,22 @@ defmodule Lepton.HTTPDTest do
     assert location == "https://app.test:#{https}/a?b"
   end
 
+  # `httpd -s 443` before any certificate is kept: one is made from the
+  # local CA for this machine, so https://127.0.0.1 and localhost work
+  # (Lepton's curl trusts the CA), where TLS used to fail ("illegal parameter").
+  test "HTTPS with no certificate kept: one from the local CA, for localhost and 127.0.0.1" do
+    assert Certs.list() == []
+    {:ok, log} = Agent.start_link(fn -> [] end)
+    %{https: https} = start(%HTTPD{tls_port: 0, sites: [], log: fn line -> Agent.update(log, &[line | &1]) end})
+    assert Enum.any?(Agent.get(log, & &1), &(&1 =~ "made one from Lepton's local CA for localhost"))
+    assert [%{name: "localhost", hosts: hosts}] = Certs.list()
+    assert "127.0.0.1" in hosts and "::1" in hosts
+
+    assert {_, 22} = sh("curl -s https://127.0.0.1:#{https}/nothing-here")
+    assert {out, 22} = sh("curl -sI https://localhost:#{https}/nothing-here")
+    assert out =~ "HTTP/1.1 404"
+  end
+
   # As browsers offer it (x25519mlkem768 first): ML-KEM needs OpenSSL 3.5,
   # in Lepton's runtime since 1.12.0. TLS 1.2 has no post-quantum groups.
   test "HTTPS key exchange is post-quantum: x25519mlkem768" do

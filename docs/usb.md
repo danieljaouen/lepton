@@ -59,6 +59,8 @@ appears.
   clicks (a two-finger tap right-clicks, a three-finger tap
   middle-clicks), two fingers scroll (up and down, and sideways), and
   pressing the pad clicks (with two fingers on it, a right click).
+  To select text or drag, press the pad with one finger and, holding it
+  down, move another: the pointer follows the finger that moves.
   While you type, taps are ignored (for half a second after a key, as on
   a Mac), so a palm brushing the pad doesn't click; pressing the pad
   still does. The pointer doesn't move during a tap (a finger tapping

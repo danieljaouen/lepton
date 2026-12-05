@@ -216,10 +216,41 @@ defmodule Lepton.Mux.Client do
             do: exec(st, ["select-pane", "-t", "%#{id}"]) |> then(&%{&1 | snapshot: safe_snapshot(&1) || &1.snapshot}),
             else: st
 
-        if id == st.snapshot.active_pane and Keys.wants_mouse?(scr.mouse, action),
-          do: Server.input(st.server, Keys.mouse_report({:mouse, action, button, x - px, y - py, mods}, scr.mouse_sgr))
+        cond do
+          id == st.snapshot.active_pane and Keys.wants_mouse?(scr.mouse, action) ->
+            Server.input(st.server, Keys.mouse_report({:mouse, action, button, x - px, y - py, mods}, scr.mouse_sgr))
+            st
 
-        st
+          # As tmux (WheelUpPane: copy-mode -e): the wheel up over a pane
+          # whose program doesn't take the mouse (a shell at its prompt)
+          # scrolls back through its history, in copy mode, which ends
+          # once scrolled back down to the bottom.
+          action == :press and button == :wheel_up and scr.alt == nil ->
+            st = Lepton.Mux.CopyMode.enter(st, false, exit_at_bottom: true)
+            Lepton.Mux.CopyMode.wheel(st, elem(st.mode, 1), -1)
+
+          # A click there: copy mode, the cursor where it was (a drag from
+          # it then selects, as in copy mode).
+          action == :press and button == :left and scr.alt == nil and not Keys.wants_mouse?(scr.mouse, action) ->
+            st = Lepton.Mux.CopyMode.enter(st, false)
+            Lepton.Mux.CopyMode.mouse(st, elem(st.mode, 1), :press, x - px, y - py)
+
+          true ->
+            st
+        end
+    end
+  end
+
+  # In copy mode the wheel scrolls the history.
+  defp mouse(%{mode: {:copy, c}} = st, {:mouse, :press, button, _x, _y, _mods}) when button in [:wheel_up, :wheel_down],
+    do: Lepton.Mux.CopyMode.wheel(st, c, if(button == :wheel_up, do: -1, else: 1))
+
+  # A click in copy mode moves the cursor there; a drag selects; letting
+  # go copies the selection and leaves copy mode (as tmux's MouseDragEnd1Pane).
+  defp mouse(%{mode: {:copy, c}, snapshot: %{panes: panes, active_pane: id}} = st, {:mouse, action, :left, x, y, _mods}) do
+    case panes[id] do
+      %{rect: {px, py, _, _}} -> Lepton.Mux.CopyMode.mouse(st, c, action, x - px, y - py)
+      _ -> st
     end
   end
 
@@ -243,12 +274,14 @@ defmodule Lepton.Mux.Client do
         st
 
       c when c in ["command-prompt"] ->
-        {opts, rest} = Lepton.Args.getopt(args, "p:I:")
+        {opts, rest} = Lepton.Args.getopt(args, "1p:I:")
         label = (opts["p"] || ":") |> then(&if(String.ends_with?(&1, " "), do: &1, else: &1 <> " "))
         initial = format(st, opts["I"] || "")
         template = if rest == [], do: "%%", else: Enum.join(rest, " ")
         prev = if match?({:copy, _}, st.mode), do: st.mode, else: :normal
-        %{st | mode: {:prompt, %{label: if(opts["p"], do: "(" <> String.trim(label) <> ") ", else: ":"), text: initial, template: template, prev: prev}}}
+        label = if(opts["p"], do: "(" <> (label |> String.trim() |> String.trim_leading("(") |> String.trim_trailing(")")) <> ") ", else: ":")
+        # -1: one key answers (copy mode's f and t)
+        %{st | mode: {:prompt, %{label: label, text: initial, template: template, prev: prev, one: opts["1"] == true}}}
 
       c when c in ["confirm-before", "confirm"] ->
         {opts, rest} = Lepton.Args.getopt(args, "p:")
@@ -257,7 +290,7 @@ defmodule Lepton.Mux.Client do
         %{st | mode: {:confirm, %{label: label, cmd: command}}}
 
       c when c in ["copy-mode"] ->
-        Lepton.Mux.CopyMode.enter(st, "-u" in args)
+        Lepton.Mux.CopyMode.enter(st, "-u" in args, exit_at_bottom: "-e" in args)
 
       c when c in ["detach-client", "detach"] ->
         Server.detach(st.server, self())
@@ -408,6 +441,7 @@ defmodule Lepton.Mux.Client do
       k ->
         case Keys.text(k) do
           nil -> st
+          t when p.one == true -> prompt_key(%{st | mode: {:prompt, %{p | text: t}}}, %{p | text: t}, "RET")
           t -> %{st | mode: {:prompt, %{p | text: p.text <> t}}}
         end
     end

@@ -100,16 +100,40 @@ saved.
 
 ## Copy mode
 
-`prefix [` enters vi copy mode: move with the vi keys (`{` and `}` by
-paragraph, to the blank line before or after), `v` starts a
+`prefix [` enters vi copy mode: move with the vi keys, `v` starts a
 selection and `y` copies it to the clipboard shared with the editor,
 `pbcopy` and `pbpaste` (and with your computer's clipboard over OSC 52).
+The motions are vi's, with or without a selection:
+
+| Keys | Move |
+|---|---|
+| `h` `j` `k` `l` | a character or line |
+| `w` `b` `e` | to the next word, back a word, to a word's end (a word is letters, digits and `_`, or a run of other characters such as `.(`), across lines |
+| `W` `B` `E` | the same by WORDS, separated by blanks (`foo.bar(baz)` is one) |
+| `0` `^` `$` | the line's start, its first non-blank, its end |
+| `f` `F` `t` `T` + a character | to it on the line, forward or back (`t` and `T`: next to it); `;` and `,` again, the same or the other way |
+| `%` | the matching bracket: `()` `[]` `{}` |
+| `{` `}` | the blank line before or after the paragraph |
+| `g` `G`, `H` `M` `L` | the history's top or bottom; the view's top, middle or bottom |
+| `C-u` `C-d`, `C-b` `C-f` | half a page, a page |
+| `C-e` `C-y` (`J` `K`) | the view a line down or up |
+| `/` `?`, `n` `N` | search down or up, again |
+
+A count first repeats a motion: `3w`, `2e`. `V` selects whole lines,
+`o` goes to the selection's other end, and `D` copies from the cursor
+to the line's end.
 
 ## The mouse
 
 With `set -g mouse on` (as in your tmux.conf), a click selects the pane
 under it, and programs that ask for the mouse, such as `le`, get clicks,
-drags and the wheel in their pane. In the status line, a click on a
+drags and the wheel in their pane. Over a pane whose program doesn't
+(a shell at its prompt), the wheel scrolls back through the pane's
+history, in copy mode, as tmux does: scrolling back down to the bottom
+leaves it (so does `q`), and copy mode's keys work meanwhile, to select
+and copy. A click there enters copy mode with the cursor where you
+clicked, and a drag selects: letting go copies the selection to the
+clipboard and leaves copy mode. In the status line, a click on a
 window's name (`0:zsh`, `1:notes*` ...) switches to that window, and the
 wheel there goes to the next or previous one: open a window with
 `prefix c`, name it with `prefix ,`, and click the other to go back.

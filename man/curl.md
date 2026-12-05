@@ -1,9 +1,11 @@
 ## DESCRIPTION
 
 Fetch URL over HTTP or HTTPS and write the response body to standard
-output (or to a file). Redirects are followed. A URL without a scheme
+output (or to a file). Redirects are followed with `-L`, as curl
+does (without it, a redirect's own answer is shown). A URL without a scheme
 gets `http://`. HTTPS certificates are verified against the system's
-certificate authorities.
+certificate authorities, and Lepton's own (the one `cert local` and
+`httpd` sign with).
 
 A download is written to its file as it arrives, so a large one (an
 ISO) needn't fit in memory, and it may take as long as it needs.
@@ -27,8 +29,8 @@ To save to a file by default, use `wget`.
 - `-x PROXY`, `--proxy=PROXY`: go through PROXY (`http://`, `socks5://`,
   `socks5h://`, ...) instead of the configured one.
 - `--noproxy=HOSTS`: reach these hosts directly (`*` for all).
-- `-L`, `-H`, `-X`: accepted for compatibility (redirects are always
-  followed).
+- `-L`, `--location`: follow redirects.
+- `-H`, `-X`: accepted for compatibility.
 
 ## PROXIES
 
@@ -38,8 +40,12 @@ through `https_proxy`, `http_proxy` or `all_proxy` when set.
 ## EXIT STATUS
 
 0 on success, 22 if the server answered with an HTTP error (400 or
-above), 6 if the request failed, 23 if the output couldn't be written
-(binary refused on a terminal, or `-O` with no file name in the URL).
+above), 23 if the output couldn't be written (binary refused on a
+terminal, or `-O` with no file name in the URL). A failed request says
+why, as curl does, with curl's status: 6 the name couldn't be resolved,
+7 the connection failed (refused, no route), 28 it timed out, 35 the
+TLS handshake failed, 60 the server's certificate isn't trusted (`-k`
+connects anyway), 52 the server sent nothing, 56 receiving failed.
 
 ## EXAMPLES
 

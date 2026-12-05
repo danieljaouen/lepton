@@ -24,7 +24,10 @@ defmodule Lepton.Photon.Input do
   As on a Mac: a tap clicks (two fingers: the right button, three: the
   middle one), two fingers moving scroll (`{:wheel, _}` and `{:hwheel,
   _}`, which Photon turns natural or not), and pressing the pad with two
-  fingers on it is a right click. As on a Mac (and with libinput), a tap
+  fingers on it is a right click. Pressing the pad with one finger and
+  dragging another selects or drags, as on a Mac: while the pad is
+  pressed, the pointer follows the finger that moves (each finger's
+  position comes from the multitouch slots). As on a Mac (and with libinput), a tap
   while typing isn't a click: one whose touch starts within half a second
   of a key press, or during which a key is pressed, is a palm resting by
   the keyboard (modifiers don't count, so Ctrl+tap still clicks).
@@ -51,6 +54,11 @@ defmodule Lepton.Photon.Input do
   @btn_right 0x111
   @btn_middle 0x112
   @btn_touch 0x14A
+  # multitouch (protocol B): the slot reported next, its finger's ID (-1: lifted), where it is
+  @abs_mt_slot 0x2F
+  @abs_mt_x 0x35
+  @abs_mt_y 0x36
+  @abs_mt_tracking_id 0x39
   @btn_tool_finger 0x145
   # How many fingers are down (BTN_TOOL_DOUBLETAP, TRIPLETAP, QUADTAP, QUINTTAP).
   @btn_tools %{0x145 => 1, 0x14D => 2, 0x14E => 3, 0x14F => 4, 0x148 => 5}
@@ -300,7 +308,7 @@ defmodule Lepton.Photon.Input do
   def decode(@ev_key, @btn_left, value, %{kind: :touchpad}, acc) when value in [0, 1] do
     as = if value == 1, do: (if (acc[:fingers] || 1) >= 2, do: @btn_right, else: @btn_left), else: acc[:pressed_as] || @btn_left
     # (what a touch held back before the press is dropped: it clicks where the pointer is)
-    {[{:button, as, value == 1}], acc |> Map.put(:pressed_as, as) |> Map.delete(:held) |> update_tap(&%{&1 | pressed: true})}
+    {[{:button, as, value == 1}], acc |> Map.put(:pressed_as, as) |> Map.put(:down, value == 1) |> Map.delete(:held) |> update_tap(&%{&1 | pressed: true})}
   end
 
   def decode(@ev_key, code, value, _dev, acc) when value in [0, 1] do
@@ -318,6 +326,25 @@ defmodule Lepton.Photon.Input do
   def decode(@ev_rel, 1, v, _dev, acc), do: {[], Map.update(acc, :dy, v, &(&1 + v))}
   def decode(@ev_rel, 6, v, _dev, acc), do: {[], Map.update(acc, :hwheel, v, &(&1 + v))}
   def decode(@ev_rel, 8, v, _dev, acc), do: {[], Map.update(acc, :wheel, -v, &(&1 - v))}
+  # A touchpad's fingers, each in its slot (multitouch protocol B): where
+  # each is, for a drag with the pad pressed (`mt_drag/2`).
+  def decode(@ev_abs, @abs_mt_slot, v, %{kind: :touchpad}, acc), do: {[], Map.put(acc, :slot, v)}
+
+  def decode(@ev_abs, @abs_mt_tracking_id, v, %{kind: :touchpad}, acc) do
+    slot = acc[:slot] || 0
+    mt = acc[:mt] || %{}
+    # (a finger lifted leaves its slot; one put down starts from where it lands)
+    mt = if v < 0, do: Map.delete(mt, slot), else: Map.put(mt, slot, {nil, nil})
+    {[], acc |> Map.put(:mt, mt) |> Map.update(:mt_last, %{}, &Map.delete(&1, slot))}
+  end
+
+  def decode(@ev_abs, axis, v, %{kind: :touchpad}, acc) when axis in [@abs_mt_x, @abs_mt_y] do
+    slot = acc[:slot] || 0
+    {x, y} = Map.get(acc[:mt] || %{}, slot, {nil, nil})
+    pos = if axis == @abs_mt_x, do: {v, y}, else: {x, v}
+    {[], Map.put(acc, :mt, Map.put(acc[:mt] || %{}, slot, pos))}
+  end
+
   def decode(@ev_abs, 0, v, _dev, acc), do: {[], Map.put(acc, :ax, v)}
   def decode(@ev_abs, 1, v, _dev, acc), do: {[], Map.put(acc, :ay, v)}
 
@@ -343,15 +370,20 @@ defmodule Lepton.Photon.Input do
 
     # One finger points; two scroll, a wheel step per @scroll_px (a finger
     # moving down is the wheel turning down: Photon makes it natural).
+    drag = mt_drag(acc, dev)
+
     {moved, scroll, held} =
       cond do
+        # The pad pressed with a finger, another dragging: the pointer
+        # follows the one moving (as on a Mac); no scrolling.
+        drag != nil -> {if(drag == {0, 0}, do: [], else: [{:motion, elem(drag, 0), elem(drag, 1)}]), {0, 0}, nil}
         {dx, dy} == {0, 0} -> {[], acc[:scroll] || {0, 0}, acc[:held]}
         (acc[:fingers] || 1) >= 2 -> Tuple.insert_at(scroll_steps(acc[:scroll] || {0, 0}, dx, dy), 2, nil)
         true -> point(acc, dx, dy)
       end
 
     {taps, acc} = if acc[:lifted], do: tap(acc), else: {[], acc}
-    keep = Map.take(acc, [:fingers, :tap, :pressed_as, :time])
+    keep = acc |> Map.take([:fingers, :tap, :pressed_as, :time, :down, :slot, :mt]) |> Map.put(:mt_last, acc[:mt] || %{})
     keep = if held && acc[:touch] != false, do: Map.put(keep, :held, held), else: keep
     {moved ++ events ++ taps, Map.merge(keep, %{touch: Map.get(acc, :touch, true), last: if(x, do: {x, y}), scroll: scroll})}
   end
@@ -365,6 +397,26 @@ defmodule Lepton.Photon.Input do
   end
 
   def decode(_type, _code, _value, _dev, acc), do: {[], acc}
+
+  # With the pad pressed and two or more fingers on it: the movement of
+  # the finger that moved most since the last frame (in pixels), or {0, 0};
+  # nil otherwise. The pad's single position (ABS_X/Y) is the oldest
+  # finger's, the one holding the click, which doesn't move.
+  @doc false
+  def mt_drag(acc, dev) do
+    mt = acc[:mt] || %{}
+    last = acc[:mt_last] || %{}
+
+    if acc[:down] == true and map_size(mt) >= 2 do
+      {sx, sy} = touch_scale(dev)
+
+      moves =
+        for {slot, {x, y}} <- mt, {lx, ly} = Map.get(last, slot, {nil, nil}), x && y && lx && ly,
+            do: {(x - lx) * sx, (y - ly) * sy}
+
+      Enum.max_by(moves, fn {dx, dy} -> abs(dx) + abs(dy) end, fn -> {0, 0} end)
+    end
+  end
 
   defp update_tap(%{tap: %{} = t} = acc, f), do: %{acc | tap: f.(t)}
   defp update_tap(acc, _f), do: acc

@@ -630,7 +630,7 @@ defmodule Lepton.Commands.Network do
               file -> file
             end
 
-          curl_opts = %{"s" => opts["q"] || opts["quiet"], "k" => opts["k"] || opts["no-check-certificate"], "o" => if(dest == nil, do: "-")}
+          curl_opts = %{"s" => opts["q"] || opts["quiet"], "k" => opts["k"] || opts["no-check-certificate"], "o" => if(dest == nil, do: "-"), "L" => true}
           max(status, curl(url, dest, curl_opts, ctx))
         end)
     end
@@ -673,7 +673,8 @@ defmodule Lepton.Commands.Network do
     # download takes as long as it takes (no overall time limit).
     path = dest && Ctx.path(ctx, dest)
     stream = if path && method != :head, do: [stream: String.to_charlist(path)], else: []
-    http = [ssl: ssl, timeout: :infinity, connect_timeout: 30_000, autoredirect: true]
+    # Redirects are followed with -L only, as curl (wget always follows them).
+    http = [ssl: ssl, timeout: :infinity, connect_timeout: 30_000, autoredirect: opts["L"] == true || opts["location"] == true]
 
     result = fn -> :httpc.request(method, req, http, [body_format: :binary] ++ stream, Lepton.Proxy.httpc_profile(url, env)) end
     result = if path, do: Lepton.Users.own_new(ctx, path, result), else: result.()
@@ -708,8 +709,50 @@ defmodule Lepton.Commands.Network do
         end
 
       {:error, e} ->
-        IO.err(ctx, "curl: #{inspect(e)}")
-        6
+        {code, msg} = curl_error(e)
+        IO.err(ctx, "curl: (#{code}) #{msg}")
+        code
+    end
+  end
+
+  @doc false
+  # httpc's error, as curl says it: `{exit status, message}` (curl's codes:
+  # 6 can't resolve, 7 can't connect, 28 timed out, 35 TLS failed, 60 the
+  # server's certificate isn't trusted).
+  def curl_error({:failed_connect, info}) do
+    {host, port} =
+      case List.keyfind(info, :to_address, 0) do
+        {_, {h, p}} -> {to_string(h), p}
+        _ -> {"the server", nil}
+      end
+
+    reason = Enum.find_value(info, fn {:inet, _, r} -> r; _ -> nil end)
+    at = "#{host}#{if port, do: " port #{port}"}"
+
+    case reason do
+      r when r in [:nxdomain, :einval] -> {6, "Could not resolve host: #{host}"}
+      :econnrefused -> {7, "Failed to connect to #{at}: Connection refused"}
+      r when r in [:ehostunreach, :enetunreach] -> {7, "Failed to connect to #{at}: No route to host"}
+      r when r in [:timeout, :etimedout] -> {28, "Failed to connect to #{at}: Timed out"}
+      {:tls_alert, {_, desc}} -> tls_error(at, to_string(desc))
+      {:options, _} = o -> {35, "TLS connect error with #{at}: #{inspect(o)}"}
+      other -> {7, "Failed to connect to #{at}: #{inspect(other)}"}
+    end
+  end
+
+  def curl_error(:timeout), do: {28, "Operation timed out"}
+  def curl_error(:socket_closed_remotely), do: {52, "Empty reply from server"}
+  def curl_error(other), do: {56, "Failure receiving data: #{inspect(other)}"}
+
+  # Our own check of the server's certificate failed (we sent the alert),
+  # or the server ended the handshake (it sent one).
+  defp tls_error(at, desc) do
+    text = desc |> String.split(" - ", parts: 2) |> List.last() |> String.trim()
+
+    if desc =~ "CLIENT ALERT" do
+      {60, "SSL certificate problem: #{text} (#{at}). To connect anyway, unverified: curl -k"}
+    else
+      {35, "TLS connect error: #{at} ended the handshake: #{text}"}
     end
   end
 
