@@ -2,13 +2,13 @@
 title: Passwords
 order: 18
 section: desktop
-summary: A password manager like 1Password, on the desktop and in the shell. It keeps logins, secure notes and cards in an encrypted vault, and has one-time codes, a password generator and an audit.
+summary: A password manager like 1Password, on the desktop and in the shell. It keeps logins, secure notes, cards and passkeys in an encrypted vault, and has one-time codes, a password generator and an audit.
 ---
 
 # Passwords
 
-Lepton has a password manager. It keeps your logins, secure notes and
-cards in a vault: a file encrypted with a master password that only you
+Lepton has a password manager. It keeps your logins, secure notes,
+cards and [passkeys](#passkeys) in a vault: a file encrypted with a master password that only you
 know. Use it from the classic desktop's **Passwords** window or from the
 shell with `vault`. Both work on the same vault, and unlocking it in one
 unlocks it in the other.
@@ -119,6 +119,42 @@ vault otp github
 
 These are TOTP codes (RFC 6238), the same codes that authenticator apps
 show.
+
+## Passkeys
+
+A passkey signs you in to a website without a password: the site keeps
+a public key, and your vault keeps the private key that proves it's you.
+Lepton keeps passkeys in your vault, encrypted with everything else, and
+[Firefox](apps.html) uses them.
+
+To make one, choose to add a passkey (or a "security key") in a site's
+account settings. To use one, choose to sign in with a passkey. Either
+way, the **Passwords** window opens and asks first:
+
+- the site, and the account (with several passkeys for a site, choose
+  one with the arrow keys);
+- the master password, if the vault is locked;
+- **Return** allows it, **Escape** or closing the window doesn't.
+
+Firefox sees Lepton as a security key: a virtual USB key that Lepton
+makes for you when Firefox starts. Firefox may say "security key" or
+"USB" where other systems say "passkey"; it's the same thing. Because
+the window asks every time, and the vault needs its master password,
+sites that ask for "user verification" accept it.
+
+Passkeys show in the vault as items of the kind `passkey`, with the site
+and the account; their private keys are never shown. Delete an item to
+delete its passkey (then remove it from the site's settings too). A new
+passkey for the same site and account replaces the old one.
+
+Some limits:
+
+- Firefox only (Lepton's other programs don't sign in to websites).
+- Passkeys stay on this machine: they aren't synced to a phone or
+  another computer. `vault export` includes them, so a backup keeps
+  them.
+- Passkeys made on a phone, or in another password manager, can't be
+  brought in: sites let you add a second passkey instead.
 
 ## Checking your passwords
 

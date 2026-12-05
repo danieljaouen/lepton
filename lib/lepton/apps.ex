@@ -41,7 +41,9 @@ defmodule Lepton.Apps do
       # Firefox preloads gcompat for it): Spotify, Netflix and the like.
       # xz: unpacks the Chrome package Widevine comes in (busybox's
       # decoder can't: it was packed with a 256 MB dictionary).
-      packages: ["firefox", "font-dejavu", "icu-data-en", "dbus", "gcompat", "xz"] ++ @asian_fonts,
+      # libudev-zero: libudev without a udev daemon, which Firefox loads to
+      # find security keys (Lepton's passkeys are one: Lepton.Passkeys).
+      packages: ["firefox", "font-dejavu", "icu-data-en", "dbus", "gcompat", "xz", "libudev-zero"] ++ @asian_fonts,
       # 3.24's gdk-pixbuf decodes images through glycin, whose loaders run
       # in a bubblewrap sandbox at fixed paths; 3.23's (2.44 too) has its own.
       pins: %{"gdk-pixbuf" => "v3.23"},
@@ -870,6 +872,8 @@ defmodule Lepton.Apps do
     firefox_policies(prefix)
     if app[:gtk], do: im_modules(prefix, env)
     bus = if app[:bus], do: session_bus(name, user, ctx.env)
+    # Passkeys: the user's virtual security key, there before Firefox looks for one.
+    if name == "firefox", do: Lepton.Passkeys.Device.ensure(user, ctx.env)
     env = if bus, do: Map.put(env, "DBUS_SESSION_BUS_ADDRESS", "unix:path=" <> bus.path), else: env
     # As the user, not as root (the VM's own user): see Lepton.RunAs.
     {exe, argv} = Lepton.RunAs.command(user, Path.join(prefix, app.exe), args)

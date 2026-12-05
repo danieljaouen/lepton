@@ -27,6 +27,7 @@ defmodule Lepton.Application do
       {Registry, keys: :unique, name: Lepton.Mux.Registry},
       {Registry, keys: :unique, name: Lepton.VM.Registry},
       {Registry, keys: :duplicate, name: Lepton.Apps.Terminal.Registry},
+      {Registry, keys: :unique, name: Lepton.Passkeys.Registry},
       {DynamicSupervisor, name: Lepton.VM.Supervisor, strategy: :one_for_one},
       {DynamicSupervisor, name: Lepton.SessionSupervisor, strategy: :one_for_one},
       {Registry, keys: :unique, name: Lepton.Torrent.Registry},

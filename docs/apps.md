@@ -225,6 +225,11 @@ to keep the terminal, or start it from a second one.
   started with `http_proxy` and `https_proxy` pointing at Lepton, which
   takes each connection through the chain (restart Firefox after
   changing it).
+- **Passkeys** are kept in your [Passwords](passwords.html#passkeys)
+  vault: Firefox sees Lepton as a security key, and the Passwords window
+  asks before a site makes or uses one. (A Firefox installed before
+  Lepton 1.90.0 picks this up on its own within two starts, or at once
+  with `sudo app update firefox`.)
 
 - It draws with the CPU: the VM has no GPU, and the GPU drivers are
   not installed.

@@ -57,4 +57,4 @@ restart Firefox. See widevine(1).
 
 ## SEE ALSO
 
-app(1), widevine(1), tor(1), photon(1), classic(1), www(1), https://trylepton.app/docs/apps.html
+app(1), widevine(1), tor(1), photon(1), classic(1), www(1), vault(1), https://trylepton.app/docs/apps.html

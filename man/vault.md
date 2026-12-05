@@ -1,8 +1,9 @@
 ## DESCRIPTION
 
-A password manager. It keeps logins, secure notes and cards in a vault,
+A password manager. It keeps logins, secure notes, cards and passkeys in a vault,
 encrypted with a master password: AES-256-GCM, with the key made by
-PBKDF2-HMAC-SHA256 (600,000 iterations). The classic desktop's
+Argon2id (64 MiB, 3 passes; vaults made before it use PBKDF2-HMAC-SHA256
+until `vault upgrade`). The classic desktop's
 **Passwords** window works on the same vault, and unlocking it in one
 unlocks it in the other.
 
@@ -19,7 +20,11 @@ fields:
 - a login: `username`, `password`, `url`, `otp` (a TOTP secret or an
   `otpauth://` link) and `notes`;
 - a card: `cardholder`, `number`, `expiry`, `code` and `notes`;
-- a note: `notes`.
+- a note: `notes`;
+- a passkey: `site`, `username` and `notes`. Passkeys are made by
+  websites, through Firefox (which asks you first, in the Passwords
+  window), not with `vault add`; their private keys are kept in fields
+  that `vault` never shows.
 
 Any other name makes a new field. `tags=` takes a list separated by
 commas, and `favorite=true` lists an item first.
@@ -93,4 +98,4 @@ commas, and `favorite=true` lists an item first.
 
 ## SEE ALSO
 
-pbcopy(1), https://trylepton.app/docs/passwords.html
+pbcopy(1), firefox(1), https://trylepton.app/docs/passwords.html

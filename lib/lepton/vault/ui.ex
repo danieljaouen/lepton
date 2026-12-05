@@ -6,6 +6,10 @@ defmodule Lepton.Vault.UI do
 
     * no vault yet: choose a master password and make one;
     * locked: the master password unlocks it;
+    * a passkey request (`request:`, from `Lepton.Passkeys.Device`): which
+      site wants to make or use a passkey, the account (a choice of them
+      when there are several), the master password if the vault is locked;
+      Return allows, Escape doesn't, and the window gives its `answer`;
     * unlocked: a search field and the items on the left, the selected
       item on the right (secrets hidden until **Show**, **Copy** for each
       field, the one-time password's code counting down); a toolbar to add,
@@ -63,10 +67,23 @@ defmodule Lepton.Vault.UI do
       mtime: nil,
       # an unlock or create for the app to run (the master password's key takes seconds)
       job: nil,
-      regions: []
+      regions: [],
+      # a passkey request, and what the user said (`:allow`, `{:allow, id}`, `:none`, `:deny`)
+      request: opts[:request],
+      accounts: [],
+      choice: 0,
+      answer: nil
     }
 
     refresh_screen(st)
+  end
+
+  defp refresh_screen(%{request: req} = st) when req != nil do
+    cond do
+      not Vault.exists?(st.path) -> %{st | screen: :passkey, focus: nil, error: "There is no vault yet: open Passwords to make one."}
+      Vault.unlocked?(st.user, st.path) -> passkey_accounts(%{st | screen: :passkey, focus: nil})
+      true -> %{st | screen: :passkey, focus: :master}
+    end
   end
 
   defp refresh_screen(st) do
@@ -89,6 +106,10 @@ defmodule Lepton.Vault.UI do
     end
   end
 
+  # The passkeys a sign-in could use (the vault open).
+  defp passkey_accounts(%{request: %{kind: :sign_in, find: find}} = st), do: %{st | accounts: find.(), choice: 0}
+  defp passkey_accounts(st), do: st
+
   defp mtime(path), do: with({:ok, %{mtime: m}} <- File.stat(path), do: m, else: (_ -> nil))
 
   defp lock_screen(st, msg) do
@@ -107,6 +128,17 @@ defmodule Lepton.Vault.UI do
   @doc "An unlock or create the window asked for, done: what to show next."
   def handle(st, {:job_done, {:create, _}, :ok}),
     do: load(%{st | job: nil, screen: :main, focus: :search, text: %{st.text | master: "", again: ""}, message: "Your vault is ready. New adds a login."})
+
+  # Unlocked for a passkey request: the passkey, or a choice of them.
+  def handle(%{request: req} = st, {:job_done, {:unlock, _}, :ok}) when req != nil do
+    st = passkey_accounts(%{st | job: nil, focus: nil, text: %{st.text | master: ""}, message: nil, error: nil})
+
+    case {req.kind, st.accounts} do
+      {:sign_in, [one]} -> %{st | answer: {:allow, one["id"]}}
+      {:sign_in, _} -> st
+      _ -> %{st | answer: :allow}
+    end
+  end
 
   def handle(st, {:job_done, {:unlock, _}, :ok}),
     do: load(%{st | job: nil, screen: :main, focus: :search, text: %{st.text | master: ""}, message: nil, error: nil})
@@ -141,6 +173,11 @@ defmodule Lepton.Vault.UI do
     st = if key in ["TAB", "RET", "ESC"], do: st, else: %{st | error: nil}
 
     case {st.screen, st.mode, key} do
+      {:passkey, _, "RET"} -> act(st, :passkey_allow)
+      {:passkey, _, "ESC"} -> act(st, :passkey_deny)
+      {:passkey, _, "<down>"} -> %{st | choice: min(st.choice + 1, max(length(st.accounts) - 1, 0))}
+      {:passkey, _, "<up>"} -> %{st | choice: max(st.choice - 1, 0)}
+      {:passkey, _, "TAB"} -> st
       {_, _, "TAB"} -> move_focus(st, if(shift?, do: -1, else: 1))
       {:setup, _, "RET"} -> act(st, :create)
       {:locked, _, "RET"} -> act(st, :unlock)
@@ -241,6 +278,19 @@ defmodule Lepton.Vault.UI do
   defp act(%{job: job} = st, _) when job != nil, do: st
 
   defp act(st, {:focus, f}), do: %{st | focus: f}
+
+  defp act(st, :passkey_deny), do: %{st | answer: if(st.request.kind == :sign_in and st.accounts == [] and Vault.unlocked?(st.user, st.path), do: :none, else: :deny)}
+  defp act(st, {:passkey_choose, i}), do: %{st | choice: i}
+
+  defp act(%{request: req} = st, :passkey_allow) do
+    cond do
+      not Vault.exists?(st.path) -> %{st | answer: :deny}
+      not Vault.unlocked?(st.user, st.path) -> act(st, :unlock)
+      req.kind == :sign_in and st.accounts == [] -> %{st | answer: :none}
+      req.kind == :sign_in -> %{st | answer: {:allow, Enum.at(st.accounts, st.choice)["id"]}}
+      true -> %{st | answer: :allow}
+    end
+  end
 
   defp act(st, :create) do
     %{master: pw, again: again} = st.text
@@ -378,6 +428,7 @@ defmodule Lepton.Vault.UI do
       case st.screen do
         :setup -> setup_screen(d, st)
         :locked -> locked_screen(d, st)
+        :passkey -> passkey_screen(d, st)
         :main -> main_screen(d, st)
       end
 
@@ -486,6 +537,71 @@ defmodule Lepton.Vault.UI do
     d = field(d, st, x + 160, y + 98, 220, :master, masked: true)
     d = if st.error || st.message, do: text(d, x + 20, y + 138, st.error || st.message, fg: if(st.error, do: @red, else: @dark), max_w: 360), else: d
     button(d, x + 400 - 20 - button_width("Unlock"), y + 230 - 40, "Unlock", :unlock)
+  end
+
+  defp passkey_screen(d, st) do
+    req = st.request
+    unlocked? = Vault.unlocked?(st.user, st.path)
+    {d, x, y} = centered_box(d, st, 440, 260)
+
+    title =
+      case req.kind do
+        :register -> "Make a passkey for #{req.rp}?"
+        :sign_in -> "Sign in to #{req.rp} with a passkey?"
+        :unlock -> "Use a passkey for #{req.rp}?"
+      end
+
+    d = text(d, x + 20, y + 20, title, bold: true, max_w: 400)
+
+    d =
+      cond do
+        not Vault.exists?(st.path) -> d
+        not unlocked? ->
+          d = text(d, x + 20, y + 56, if(req.kind == :register, do: "Account: #{req.account}", else: "Unlock Passwords to continue."), max_w: 400)
+          d = text(d, x + 20, y + 92, "Master password:")
+          field(d, st, x + 160, y + 88, 260, :master, masked: true)
+
+        req.kind == :register ->
+          d = text(d, x + 20, y + 56, "Account: #{req.account}", max_w: 400)
+          text(d, x + 20, y + 80, "It is kept in your vault, with your passwords.", max_w: 400)
+
+        req.kind == :sign_in and st.accounts == [] ->
+          text(d, x + 20, y + 56, "There is no passkey for #{req.rp} in your vault.", max_w: 400)
+
+        req.kind == :sign_in ->
+          d = text(d, x + 20, y + 52, "Account:")
+
+          st.accounts
+          |> Enum.take(5)
+          |> Enum.with_index()
+          |> Enum.reduce(d, fn {item, i}, d ->
+            ry = y + 72 + i * 22
+            sel? = i == st.choice
+            d = if sel?, do: %{d | c: Canvas.fill(d.c, x + 20, ry, 400, 20, px(@navy))}, else: d
+            d = text(d, x + 26, ry + 2, item["username"] || item["title"], fg: if(sel?, do: @white, else: @dark), bg: if(sel?, do: @navy, else: @face), max_w: 388)
+            region(d, x + 20, ry, 400, 20, {:passkey_choose, i})
+          end)
+
+        true ->
+          d
+      end
+
+    d = if st.error || st.message, do: text(d, x + 20, y + 190, st.error || st.message, fg: if(st.error, do: @red, else: @dark), max_w: 400), else: d
+
+    allow =
+      cond do
+        not Vault.exists?(st.path) -> nil
+        not unlocked? -> "Unlock"
+        req.kind == :register -> "Make passkey"
+        req.kind == :sign_in and st.accounts == [] -> nil
+        req.kind == :sign_in -> "Sign in"
+        true -> "Allow"
+      end
+
+    bx = x + 440 - 20
+    {d, bx} = if allow, do: {button(d, bx - button_width(allow), y + 260 - 40, allow, :passkey_allow), bx - button_width(allow) - 8}, else: {d, bx}
+    cancel = if allow, do: "Cancel", else: "Close"
+    button(d, bx - button_width(cancel), y + 260 - 40, cancel, :passkey_deny)
   end
 
   defp main_screen(d, st) do

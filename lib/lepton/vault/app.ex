@@ -8,7 +8,9 @@ defmodule Lepton.Vault.App do
   one-time code's countdown moving and notices the vault locking.
 
   The classic desktop's Start menu opens it (`vault gui` does too, from a
-  terminal on the desktop).
+  terminal on the desktop). A passkey request opens one too (`request:`,
+  `Lepton.Passkeys.Device.prompt/3`): it sends the answer and closes,
+  and closing it, or the request ending, is a no.
   """
 
   use GenServer, restart: :temporary
@@ -23,7 +25,7 @@ defmodule Lepton.Vault.App do
   @repeat_delay 400
   @repeat_rate 33
 
-  @doc "Open the window. Options: `:env` (`WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `HOME`), `:user`, `:size` (`{w, h}`)."
+  @doc "Open the window. Options: `:env` (`WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `HOME`), `:user`, `:size` (`{w, h}`), `:request` (a passkey request)."
   def start(opts), do: GenServer.start(__MODULE__, opts)
 
   @doc false
@@ -50,7 +52,9 @@ defmodule Lepton.Vault.App do
     {c, surface} = Client.create(c, compositor, :create_surface, "wl_surface")
     {c, xdg} = Client.create(c, wm, :get_xdg_surface, "xdg_surface", [:new, surface])
     {c, top} = Client.create(c, xdg, :get_toplevel, "xdg_toplevel")
-    c = c |> Client.request(top, :set_title, ["Passwords"]) |> Client.request(top, :set_app_id, ["lepton.vault"])
+    req = opts[:request]
+    if req, do: Process.monitor(req.from)
+    c = c |> Client.request(top, :set_title, [if(req, do: "Passkey: " <> req.rp, else: "Passwords")]) |> Client.request(top, :set_app_id, ["lepton.vault"])
     c = Client.request(c, surface, :commit, [])
     {w, h} = opts[:size] || {640, 420}
     :timer.send_interval(1000, :tick)
@@ -58,7 +62,8 @@ defmodule Lepton.Vault.App do
     %{
       c: c,
       ids: %{shm: shm, wm: wm, seat: seat, surface: surface, xdg: xdg, top: top, keyboard: nil, pointer: nil},
-      ui: UI.new(user: user, path: Vault.path(env["HOME"] || "/root", env), w: w, h: h),
+      ui: UI.new(user: user, path: Vault.path(env["HOME"] || "/root", env), w: w, h: h, request: req),
+      answered: false,
       configured: false,
       pending_size: nil,
       buffer: nil,
@@ -85,6 +90,9 @@ defmodule Lepton.Vault.App do
 
   def handle_info({:wl_closed, _}, st), do: {:stop, :normal, st}
 
+  # The request gone (Firefox cancelled it): so is the window.
+  def handle_info({:DOWN, _, :process, pid, _}, %{ui: %{request: %{from: pid}}} = st), do: {:stop, :normal, %{st | answered: true}}
+
   def handle_info(:tick, st), do: {:noreply, ui(st, :tick) |> maybe_draw()}
 
   def handle_info({:job_done, job, result}, st), do: {:noreply, ui(st, {:job_done, job, result}) |> maybe_draw()}
@@ -98,6 +106,7 @@ defmodule Lepton.Vault.App do
 
   @impl true
   def terminate(_reason, st) do
+    if st.ui.request && !st.answered, do: send(st.ui.request.from, {:passkey_answer, st.ui.request.ref, :deny})
     Client.close(st.c)
     :ok
   end
@@ -116,6 +125,9 @@ defmodule Lepton.Vault.App do
   defp ui(st, event) do
     new = UI.handle(st.ui, event)
     new = start_job(st.ui, new)
+    # A passkey request answered: say so, and close.
+    if new.request && new.answer && !st.answered, do: (send(new.request.from, {:passkey_answer, new.request.ref, new.answer}); send(self(), {:wl_closed, st.c.sock}))
+    st = if new.request && new.answer, do: %{st | answered: true}, else: st
     # Each second, only the one-time code's countdown changes.
     counting? = event == :tick and new.screen == :main and new.mode == :view and (UI.selected(new) || %{})["otp"] != nil
     %{st | ui: new, dirty: st.dirty or counting? or Map.drop(new, [:regions]) != Map.drop(st.ui, [:regions])}

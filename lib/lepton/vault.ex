@@ -35,6 +35,10 @@ defmodule Lepton.Vault do
   `otp`, `notes`; `cardholder`, `number`, `expiry`, `code`), any others
   added, `tags`, `favorite`, `created`, `updated`, and `history` (earlier
   passwords, newest first).
+
+  A `passkey` item is made by a site, through Firefox (`Lepton.Passkeys`):
+  `site` and `username` show; its private key and ids are `passkey_*`
+  fields, which are never shown or edited.
   """
 
   import Bitwise
@@ -47,7 +51,10 @@ defmodule Lepton.Vault do
   @kinds %{
     "login" => ~w(username password url otp notes),
     "note" => ~w(notes),
-    "card" => ~w(cardholder number expiry code notes)
+    "card" => ~w(cardholder number expiry code notes),
+    # Made by a site through Firefox (Lepton.Passkeys), not by hand: its
+    # key and ids are passkey_* fields, never shown.
+    "passkey" => ~w(site username notes)
   }
 
   # Fields shown hidden (as dots) until revealed.
@@ -268,7 +275,7 @@ defmodule Lepton.Vault do
     if q == "", do: items, else: Enum.filter(items, &(haystack(&1) =~ q))
   end
 
-  defp haystack(item), do: [item["title"], item["username"], item["url"], item["notes"] | item["tags"] || []] |> Enum.reject(&is_nil/1) |> Enum.join("\n") |> String.downcase()
+  defp haystack(item), do: [item["title"], item["username"], item["url"], item["site"], item["notes"] | item["tags"] || []] |> Enum.reject(&is_nil/1) |> Enum.join("\n") |> String.downcase()
 
   def replace(items, item), do: Enum.map(items, &if(&1["id"] == item["id"], do: item, else: &1))
   def delete(items, id), do: Enum.reject(items, &(&1["id"] == id))
@@ -276,7 +283,7 @@ defmodule Lepton.Vault do
   @doc "The fields an item shows, in order: its kind's, then any others."
   def shown_fields(item) do
     known = fields(item["kind"])
-    extra = item |> Map.keys() |> Enum.reject(&(&1 in known or &1 in ~w(id kind title tags favorite created updated history))) |> Enum.sort()
+    extra = item |> Map.keys() |> Enum.reject(&(&1 in known or &1 in ~w(id kind title tags favorite created updated history) or String.starts_with?(&1, "passkey_"))) |> Enum.sort()
     Enum.filter(known, &Map.has_key?(item, &1)) ++ extra
   end
 
