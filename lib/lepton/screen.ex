@@ -106,18 +106,42 @@ defmodule Lepton.Screen do
   defp parse(s, <<7, rest::binary>>), do: parse(s, rest)
   defp parse(s, <<c, rest::binary>>) when c < 32, do: parse(s, rest)
 
+  # A character (a grapheme: with its combining marks, an emoji sequence),
+  # read from the valid UTF-8 ahead only: String.next_grapheme/1 raises
+  # on some invalid bytes after an emoji (a binary file `cat` to the
+  # terminal). A byte that can't start a character is shown as U+FFFD,
+  # as terminals do; one cut off at the end waits for the rest.
   defp parse(s, bytes) do
-    case String.next_grapheme(bytes) do
-      {g, rest} ->
-        if String.valid?(g) or byte_size(bytes) >= 4 do
-          parse(put_char(s, g), rest)
-        else
-          %{s | pending: bytes}
-        end
+    case valid_prefix(bytes) do
+      "" ->
+        if incomplete_utf8?(bytes),
+          do: %{s | pending: bytes},
+          else: parse(put_char(s, "�"), binary_part(bytes, 1, byte_size(bytes) - 1))
 
-      nil ->
-        %{s | pending: bytes}
+      prefix ->
+        {g, _} = String.next_grapheme(prefix)
+        parse(put_char(s, g), binary_part(bytes, byte_size(g), byte_size(bytes) - byte_size(g)))
     end
+  end
+
+  # (the first 64 bytes are enough for any character)
+  defp valid_prefix(bytes) do
+    case :unicode.characters_to_binary(binary_part(bytes, 0, min(byte_size(bytes), 64))) do
+      valid when is_binary(valid) -> valid
+      {_, valid, _} -> valid
+    end
+  end
+
+  defp incomplete_utf8?(<<c, rest::binary>>) do
+    need =
+      cond do
+        c in 0xC2..0xDF -> 1
+        c in 0xE0..0xEF -> 2
+        c in 0xF0..0xF4 -> 3
+        true -> 0
+      end
+
+    need > byte_size(rest) and Enum.all?(:binary.bin_to_list(rest), &(&1 in 0x80..0xBF))
   end
 
   # CSI: parameter bytes 0x30-0x3F (digits, ; : and the private markers

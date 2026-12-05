@@ -556,52 +556,139 @@ defmodule Lepton.Commands.Network do
   defp pad_even(b) when rem(byte_size(b), 2) == 1, do: b <> <<0>>
   defp pad_even(b), do: b
 
-  defcmd "curl", "transfer a URL (HTTP/HTTPS)", aliases: ["wget", "fetch"], usage: "curl [-o FILE] [-I] [-s] [-x PROXY] URL" do
-    {opts, urls} = getopt(args, "o:O:IsLkX:H:d:x:")
+  defcmd "curl", "transfer a URL (HTTP/HTTPS)", usage: "curl [-L] [-o FILE | -O] [-I] [-s] [-k] [-d DATA] [-x PROXY] URL" do
+    {opts, urls} = getopt(args, "o:OIsLkX:H:d:x:")
+    opts = opts |> Map.put_new("o", opts["output"]) |> Map.put("O", opts["O"] || opts["remote-name"])
 
     case urls do
       [url | _] ->
         url = if String.contains?(url, "://"), do: url, else: "http://" <> url
-        :inets.start()
-        :ssl.start()
-        ssl = if opts["k"], do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
-        method = if opts["I"], do: :head, else: (if opts["d"], do: :post, else: :get)
-        headers = [{~c"user-agent", ~c"curl/8.0 (lepton)"}]
-        req = if method == :post, do: {String.to_charlist(url), headers, ~c"application/x-www-form-urlencoded", opts["d"]}, else: {String.to_charlist(url), headers}
-
-        # -x/--proxy wins over the environment and the system's; --noproxy '*' goes direct.
-        env =
-          cond do
-            opts["noproxy"] -> Map.put(ctx.env, "no_proxy", opts["noproxy"])
-            px = opts["x"] || opts["proxy"] -> %{"all_proxy" => px}
-            true -> ctx.env
-          end
-
-        case :httpc.request(method, req, [ssl: ssl, timeout: 60_000, autoredirect: true], [body_format: :binary], Lepton.Proxy.httpc_profile(url, env)) do
-          {:ok, {{_, code, reason}, hdrs, body}} ->
-            if opts["I"] do
-              IO.puts(ctx, "HTTP/1.1 #{code} #{reason}")
-              for {k, v} <- hdrs, do: IO.puts(ctx, "#{k}: #{v}")
-            else
-              dest = opts["o"] || (opts["O"] && (url |> URI.parse() |> Map.get(:path) |> Kernel.||("/index.html") |> Path.basename()))
-
-              case dest do
-                nil -> IO.write(ctx, body)
-                path -> Lepton.Users.own_new(ctx, Ctx.path(ctx, path), fn -> File.write!(Ctx.path(ctx, path), body) end); unless opts["s"], do: IO.err(ctx, "saved #{byte_size(body)} bytes to #{path}")
-              end
-            end
-
-            if code < 400, do: 0, else: 22
-
-          {:error, e} ->
-            IO.err(ctx, "curl: #{inspect(e)}")
-            6
-        end
+        curl(url, opts, ctx)
 
       [] ->
         IO.err(ctx, "curl: try 'curl URL'")
         2
     end
+  end
+
+  defcmd "wget", "download a URL to a file (HTTP/HTTPS)", aliases: ["fetch"], usage: "wget [-O FILE] [-q] [-k] URL..." do
+    {opts, urls} = getopt(args, "O:o:qk")
+
+    case urls do
+      [] ->
+        IO.err(ctx, "wget: missing URL")
+        2
+
+      urls ->
+        # As wget: saved under the URL's name (index.html for a folder);
+        # -O FILE names it, "-O -" prints it.
+        Enum.reduce(urls, 0, fn url, status ->
+          url = if String.contains?(url, "://"), do: url, else: "http://" <> url
+
+          dest =
+            case opts["O"] || opts["output-document"] do
+              nil -> url |> URI.parse() |> Map.get(:path) |> Kernel.||("") |> Path.basename() |> then(&if(&1 == "", do: "index.html", else: &1))
+              "-" -> nil
+              file -> file
+            end
+
+          curl_opts = %{"s" => opts["q"] || opts["quiet"], "k" => opts["k"] || opts["no-check-certificate"], "o" => if(dest == nil, do: "-")}
+          max(status, curl(url, dest, curl_opts, ctx))
+        end)
+    end
+  end
+
+  defp curl(url, opts, ctx) do
+    # -O: the file named as the URL's last part, in this folder.
+    dest =
+      cond do
+        opts["o"] && opts["o"] != "-" -> opts["o"]
+        opts["O"] -> url |> URI.parse() |> Map.get(:path) |> Kernel.||("") |> Path.basename()
+        true -> nil
+      end
+
+    if dest == "" do
+      IO.err(ctx, "curl: remote file name has no length (use -o FILE)")
+      23
+    else
+      curl(url, dest, opts, ctx)
+    end
+  end
+
+  defp curl(url, dest, opts, ctx) do
+    :inets.start()
+    :ssl.start()
+    ssl = if opts["k"], do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
+    method = if opts["I"], do: :head, else: (if opts["d"], do: :post, else: :get)
+    headers = [{~c"user-agent", ~c"curl/8.0 (lepton)"}]
+    req = if method == :post, do: {String.to_charlist(url), headers, ~c"application/x-www-form-urlencoded", opts["d"]}, else: {String.to_charlist(url), headers}
+
+    # -x/--proxy wins over the environment and the system's; --noproxy '*' goes direct.
+    env =
+      cond do
+        opts["noproxy"] -> Map.put(ctx.env, "no_proxy", opts["noproxy"])
+        px = opts["x"] || opts["proxy"] -> %{"all_proxy" => px}
+        true -> ctx.env
+      end
+
+    # A file is written as it arrives (an ISO needn't fit in memory); a
+    # download takes as long as it takes (no overall time limit).
+    path = dest && Ctx.path(ctx, dest)
+    stream = if path && method != :head, do: [stream: String.to_charlist(path)], else: []
+    http = [ssl: ssl, timeout: :infinity, connect_timeout: 30_000, autoredirect: true]
+
+    result = fn -> :httpc.request(method, req, http, [body_format: :binary] ++ stream, Lepton.Proxy.httpc_profile(url, env)) end
+    result = if path, do: Lepton.Users.own_new(ctx, path, result), else: result.()
+
+    case result do
+      {:ok, :saved_to_file} ->
+        unless opts["s"], do: IO.err(ctx, "saved #{File.stat!(path).size} bytes to #{dest}")
+        0
+
+      {:ok, {{_, code, reason}, hdrs, body}} ->
+        status = if code < 400, do: 0, else: 22
+
+        cond do
+          opts["I"] ->
+            IO.puts(ctx, "HTTP/1.1 #{code} #{reason}")
+            for {k, v} <- hdrs, do: IO.puts(ctx, "#{k}: #{v}")
+            status
+
+          path ->
+            Lepton.Users.own_new(ctx, path, fn -> File.write!(path, body) end)
+            unless opts["s"], do: IO.err(ctx, "saved #{byte_size(body)} bytes to #{dest}")
+            status
+
+          # (binary on the terminal would garble it, or end a tmux session: as curl, refuse)
+          Lepton.TTY.tty?(ctx.stdout) and opts["o"] != "-" and binary?(body) ->
+            IO.err(ctx, "curl: binary output can mess up your terminal: save it with -o FILE (or -O), or use \"-o -\" to print it anyway")
+            23
+
+          true ->
+            IO.write(ctx, body)
+            status
+        end
+
+      {:error, e} ->
+        IO.err(ctx, "curl: #{inspect(e)}")
+        6
+    end
+  end
+
+  @doc false
+  # Binary, not text: a NUL byte, or not UTF-8, in its first 64 KiB.
+  def binary?(body) do
+    head = binary_part(body, 0, min(byte_size(body), 65_536))
+    head = if byte_size(body) > 65_536, do: trim_partial(head), else: head
+    String.contains?(head, <<0>>) or not String.valid?(head)
+  end
+
+  # (cut at 64 KiB: it may end inside a character)
+  defp trim_partial(head) do
+    Enum.reduce_while(0..3, head, fn n, _ ->
+      h = binary_part(head, 0, max(byte_size(head) - n, 0))
+      if String.valid?(h), do: {:halt, h}, else: {:cont, head}
+    end)
   end
 
   defcmd "proxy", "the internet proxy (or chain of proxies) for web and SSH connections",

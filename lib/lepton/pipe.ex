@@ -2,7 +2,8 @@ defmodule Lepton.Pipe do
   @moduledoc """
   A unidirectional byte pipe implemented as an Erlang I/O server.
 
-  Writers block once 64 KiB are buffered (back-pressure). When every
+  Writers block once 64 KiB are buffered (back-pressure), unless a
+  reader waits for the end of a line longer than that. When every
   writer has closed, readers see EOF; when the reader has gone away,
   writers get `{:error, :epipe}`, which `Lepton.IO.write/2` turns into an
   exit - the BEAM equivalent of SIGPIPE.
@@ -96,8 +97,10 @@ defmodule Lepton.Pipe do
             send(from, {:io_reply, reply_as, value})
             serve(release_writers(%{state | waiting_reads: rest}))
 
+          # (a line longer than the buffer: the reader needs more to end
+          # it, so the writers go on rather than both waiting for ever)
           :wait ->
-            state
+            release_all(state)
         end
 
       {:empty, _} ->
@@ -106,12 +109,12 @@ defmodule Lepton.Pipe do
   end
 
   defp release_writers(state) do
-    if byte_size(state.buf) <= @limit do
-      for {from, reply_as, v} <- :queue.to_list(state.blocked_writes), do: send(from, {:io_reply, reply_as, v})
-      %{state | blocked_writes: :queue.new()}
-    else
-      state
-    end
+    if byte_size(state.buf) <= @limit, do: release_all(state), else: state
+  end
+
+  defp release_all(state) do
+    for {from, reply_as, v} <- :queue.to_list(state.blocked_writes), do: send(from, {:io_reply, reply_as, v})
+    %{state | blocked_writes: :queue.new()}
   end
 
   defp read({:get_line, _enc, _prompt}, state) do

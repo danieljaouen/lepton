@@ -147,6 +147,62 @@ defmodule Lepton.CoreutilsTest do
     assert {"4\n", 0} = sh("wc -l < fruits.txt | tr -d ' '", cwd: dir)
   end
 
+  test "binary and CRLF files byte for byte: head -c, tail -c, wc, lines keep their \\r", %{dir: dir} do
+    # Random bytes hold "\r\n"s, which Erlang's file server read as "\n".
+    bin = :binary.copy(<<0, 255, ?\r, ?\n, 0x1B, ?[, ?2, ?J, 7>>, 30_000)
+    File.write!(Path.join(dir, "bin.dat"), bin)
+    assert {" 270000 bin.dat\n", 0} = sh("wc -c bin.dat", cwd: dir)
+    assert {" 270000\n", 0} = sh("wc -c < bin.dat", cwd: dir)
+    assert {" 270000\n", 0} = sh("cat bin.dat | wc -c", cwd: dir)
+    {out, 0} = sh("cat bin.dat", cwd: dir)
+    assert out == bin
+    {out, 0} = sh("sort bin.dat | wc -c", cwd: dir)
+    # (sort ends the last line, as GNU sort does)
+    assert out == " 270001\n"
+    assert {"  30000   30001  270000 bin.dat\n", 0} = sh("wc bin.dat", cwd: dir)
+
+    # head -c, tail -c: bytes, not lines (/dev/zero has no lines to end)
+    {out, 0} = sh("head -c 12 bin.dat", cwd: dir)
+    assert out == binary_part(bin, 0, 12)
+    assert {" 300000\n", 0} = sh("head -c 300000 /dev/zero | wc -c", cwd: dir)
+    assert {"abc", 0} = sh("printf abcdef | head -c 3", cwd: dir)
+    assert {"ef", 0} = sh("printf abcdef | tail -c 2", cwd: dir)
+    assert {"cdef", 0} = sh("printf abcdef | tail -c +3", cwd: dir)
+    {out, 0} = sh("tail -c 5 bin.dat", cwd: dir)
+    assert out == binary_part(bin, byte_size(bin) - 5, 5)
+
+    # CRLF text: lines read from a file keep their \r.
+    File.write!(Path.join(dir, "dos.txt"), "a\r\nb\r\n")
+    assert {"a\r\n", 0} = sh("head -n 1 dos.txt", cwd: dir)
+    assert {"b\r\n", 0} = sh("grep b < dos.txt", cwd: dir)
+    assert {"     1\ta\r\n     2\tb\r\n", 0} = sh("cat -n dos.txt", cwd: dir)
+  end
+
+  test "a line longer than a pipe's buffer: the reader waits for its end, the writer goes on" do
+    {:ok, p} = Lepton.Pipe.open(1)
+    data = :binary.copy("x", 300_000) <> "\n"
+    spawn(fn -> IO.binwrite(p, data); Lepton.Pipe.close_write(p) end)
+    assert IO.binread(p, :line) == data
+    assert {" 400000\n", 0} = sh("head -c 400000 /dev/zero | wc -c")
+  end
+
+  test "the file reader: lines, bytes, position, close" do
+    path = Path.join(tmp_dir("reader"), "f")
+    File.write!(path, "one\r\ntwo\nthree")
+    {:ok, dev} = Lepton.FileReader.open(path)
+    assert IO.binread(dev, :line) == "one\r\n"
+    assert IO.binread(dev, 2) == "tw"
+    assert :file.position(dev, :cur) == {:ok, 7}
+    assert IO.binread(dev, :line) == "o\n"
+    assert IO.binread(dev, :line) == "three"
+    assert IO.binread(dev, :line) == :eof
+    assert {:ok, 0} = :file.position(dev, :bof)
+    assert IO.binread(dev, :eof) == "one\r\ntwo\nthree"
+    assert :ok = File.close(dev)
+    refute Process.alive?(dev)
+    assert {:error, :enoent} = Lepton.FileReader.open(path <> ".missing")
+  end
+
   test "cut, tr, sed, awk", %{dir: dir} do
     assert {"b\n", 0} = sh("echo a:b:c | cut -d : -f 2", cwd: dir)
     assert {"HELLO\n", 0} = sh("echo hello | tr a-z A-Z", cwd: dir)

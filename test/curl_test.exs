@@ -1,0 +1,127 @@
+defmodule Lepton.CurlTest do
+  use ExUnit.Case
+  import Lepton.TestHelpers
+
+  # A web server with a redirect, as GitHub's "latest release" link:
+  # /latest/lepton.iso -> /files/lepton.iso, whose body is binary.
+  @iso :binary.copy(<<0, 1, 2, 255, 0x1B, ?[, ?2, ?J>>, 40_000)
+
+  defp server do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, packet: :raw, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(l)
+    spawn(fn -> accept(l, port) end)
+    port
+  end
+
+  defp accept(l, port) do
+    case :gen_tcp.accept(l) do
+      {:ok, c} ->
+        pid = spawn(fn -> receive do: (:go -> reply(c, port)) end)
+        :gen_tcp.controlling_process(c, pid)
+        send(pid, :go)
+        accept(l, port)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp reply(c, port) do
+    {:ok, req} = :gen_tcp.recv(c, 0, 5000)
+    [_, path | _] = String.split(req, " ", parts: 3)
+
+    resp =
+      case path do
+        "/latest/lepton.iso" -> "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:#{port}/files/lepton.iso\r\ncontent-length: 0\r\n"
+        "/files/lepton.iso" -> "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: #{byte_size(@iso)}\r\n"
+        "/text" -> "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n"
+        _ -> "HTTP/1.1 404 Not Found\r\ncontent-length: 10\r\n"
+      end
+
+    body =
+      case path do
+        "/files/lepton.iso" -> @iso
+        "/text" -> "hello\n"
+        "/latest/lepton.iso" -> ""
+        _ -> "not found\n"
+      end
+
+    :gen_tcp.send(c, resp <> "connection: close\r\n\r\n" <> body)
+    :gen_tcp.close(c)
+  end
+
+  # An I/O device that says it's a terminal (as Lepton.TTY does), and what was written to it.
+  defp fake_tty do
+    tty =
+      spawn_link(fn ->
+        Process.put(:"$lepton_tty", true)
+        tty_loop("")
+      end)
+
+    {tty, fn -> send(tty, {:written, self()}); receive do: ({:written, data} -> data) end}
+  end
+
+  defp tty_loop(acc) do
+    receive do
+      {:io_request, from, ref, {:put_chars, _enc, data}} -> send(from, {:io_reply, ref, :ok}); tty_loop(acc <> IO.iodata_to_binary(data))
+      {:io_request, from, ref, _} -> send(from, {:io_reply, ref, {:error, :request}}); tty_loop(acc)
+      {:written, pid} -> send(pid, {:written, acc}); tty_loop(acc)
+    end
+  end
+
+  test "curl -LO saves the redirected file under the URL's name; -o names it" do
+    port = server()
+    dir = tmp_dir("curl")
+    assert {_, 0} = sh("curl -LO http://127.0.0.1:#{port}/latest/lepton.iso", cwd: dir)
+    assert File.read!(Path.join(dir, "lepton.iso")) == @iso
+    assert {_, 0} = sh("curl -sL -o copy.iso http://127.0.0.1:#{port}/latest/lepton.iso", cwd: dir)
+    assert File.read!(Path.join(dir, "copy.iso")) == @iso
+    # --remote-name and --output, too; an error status is still saved, as curl does.
+    assert {_, 0} = sh("curl -L --remote-name http://127.0.0.1:#{port}/latest/lepton.iso && curl --output=t.txt http://127.0.0.1:#{port}/text", cwd: dir)
+    assert File.read!(Path.join(dir, "t.txt")) == "hello\n"
+    assert {_, 22} = sh("curl -O http://127.0.0.1:#{port}/missing", cwd: dir)
+    assert File.read!(Path.join(dir, "missing")) == "not found\n"
+    # -O with nothing to name the file after
+    assert {_, 23} = sh("curl -O http://127.0.0.1:#{port}/", cwd: dir)
+  end
+
+  test "wget (and fetch) save to a file by default; -O FILE names it, -O - prints it" do
+    port = server()
+    dir = tmp_dir("wget")
+    assert {_, 0} = sh("wget http://127.0.0.1:#{port}/latest/lepton.iso", cwd: dir)
+    assert File.read!(Path.join(dir, "lepton.iso")) == @iso
+    # (the server has no / page: 22, its answer saved, as wget does)
+    assert {"", 22} = sh("wget -q -O t.txt http://127.0.0.1:#{port}/text && fetch -q 127.0.0.1:#{port}/", cwd: dir)
+    assert File.read!(Path.join(dir, "t.txt")) == "hello\n"
+    assert File.read!(Path.join(dir, "index.html")) == "not found\n"
+    assert {"hello\n", 0} = sh("wget -qO - http://127.0.0.1:#{port}/text", cwd: dir)
+    assert {_, 22} = sh("wget -q http://127.0.0.1:#{port}/missing", cwd: dir)
+    assert {_, 2} = sh("wget", cwd: dir)
+  end
+
+  test "curl prints to a pipe, binary too; binary isn't for a terminal" do
+    port = server()
+    assert {"hello\n", 0} = sh("curl -s http://127.0.0.1:#{port}/text")
+    {out, 0} = sh("curl -sL http://127.0.0.1:#{port}/latest/lepton.iso | cat")
+    assert out == @iso
+
+    # On a terminal: binary is refused (it would garble it, or end tmux),
+    # text is printed; "-o -" prints binary anyway.
+    {tty, written} = fake_tty()
+    {:ok, err} = StringIO.open("")
+    ctx = %Lepton.Ctx{cwd: tmp_dir("curl"), stdout: tty, stderr: err}
+    assert Lepton.Commands.Network.cmd_curl(["-sL", "http://127.0.0.1:#{port}/latest/lepton.iso"], ctx) == 23
+    assert written.() == ""
+    assert elem(StringIO.contents(err), 1) =~ "binary output can mess up your terminal"
+    assert Lepton.Commands.Network.cmd_curl(["-s", "http://127.0.0.1:#{port}/text"], ctx) == 0
+    assert written.() == "hello\n"
+    assert Lepton.Commands.Network.cmd_curl(["-s", "-o", "-", "http://127.0.0.1:#{port}/files/lepton.iso"], ctx) == 0
+    assert written.() == "hello\n" <> @iso
+
+    assert Lepton.Commands.Network.binary?(@iso)
+    assert Lepton.Commands.Network.binary?(<<"abc", 0xFF>>)
+    refute Lepton.Commands.Network.binary?("plain text, and UTF-8: é ✓\n")
+    # (a character cut at 64 KiB is still text)
+    refute Lepton.Commands.Network.binary?(:binary.copy("a", 65_535) <> "é")
+  end
+end

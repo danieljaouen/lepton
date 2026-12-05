@@ -35,8 +35,11 @@ addresses. `traceroute` shows the routers on the way to a host and how long
 each takes to answer (no root needed). `whois` says who a name, an address or an AS number belongs
 to: it asks IANA, the registry, then the registrar, as the usual
 clients do, and for registries that have dropped WHOIS (`.app`, `.dev`
-and others) asks RDAP, its successor, instead. `dhclient` re-runs DHCP on an interface. `curl` (also `wget`) fetches
-over HTTP and HTTPS and can save to a file with `-o`.
+and others) asks RDAP, its successor, instead. `dhclient` re-runs DHCP on an interface. `curl` fetches
+over HTTP and HTTPS and can save to a file with `-o` (or `-O`, named after
+the URL: `curl -LO URL`); `wget` (also `fetch`) saves to a file by default.
+Downloads are written as they arrive, and binary output isn't printed on
+a terminal (save it, or pipe it: `curl -sL URL | tar xz`).
 
 `ss` lists the sockets: what's listening, what's connected, and which
 process holds each. `netstat` is the same command.
@@ -137,4 +140,4 @@ as soon as they're plugged in. See [USB, hubs and displays](usb.html).
 `wifi` reports when no adapter is present. Enterprise (802.1X) and
 WPA3-only networks aren't supported, and neither are hidden networks.
 
-<!-- commands: ip ifconfig ss dhclient ping traceroute nslookup dig whois curl www httpd wifi -->
+<!-- commands: ip ifconfig ss dhclient ping traceroute nslookup dig whois curl wget www httpd wifi -->

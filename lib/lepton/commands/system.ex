@@ -1136,7 +1136,7 @@ defmodule Lepton.Commands.System do
     Lepton.Dotfiles.describe(ctx, List.first(args))
   end
 
-  defcmd "neofetch", "show system information", usage: "neofetch", aliases: ["fetch", "about"] do
+  defcmd "neofetch", "show system information", usage: "neofetch", aliases: ["about"] do
     mem = Sys.meminfo()
     logo = [
       "    __     ",

@@ -310,7 +310,8 @@ defmodule Lepton.Commands.Core do
     cond do
       File.dir?(full) -> {:error, "#{path}: Is a directory"}
       true ->
-        case with(:ok <- Lepton.Users.check_read(ctx, full), do: File.open(full, [:read, :binary])) do
+        # (byte for byte: File.open's lines turn "\r\n" into "\n")
+        case with(:ok <- Lepton.Users.check_read(ctx, full), do: Lepton.FileReader.open(full)) do
           {:ok, dev} -> {:ok, dev, fn -> File.close(dev) end}
           {:error, reason} -> {:error, "#{path}: #{:file.format_error(reason)}"}
         end

@@ -55,6 +55,19 @@ defmodule Lepton.MuxTest do
       assert Screen.row_text(s, 1) == "wo"
     end
 
+    test "binary output (cat of a binary file in a pane): shown as U+FFFD, never a crash" do
+      # An emoji then invalid bytes: String.next_grapheme/1 raised on it, and the pane took tmux down.
+      s = Screen.new(2, 10) |> Screen.feed(<<"⚠", 253, 39, "ok">>)
+      assert Screen.row_text(s, 0) == "⚠�'ok"
+      # A character cut between two writes waits for its other bytes.
+      s = Screen.new(2, 10) |> Screen.feed(<<"a", 0xE2, 0x9C>>) |> Screen.feed(<<0x93, "b">>)
+      assert Screen.row_text(s, 0) == "a✓b"
+      # Random bytes, in writes of any size: no crash, and what's drawn is UTF-8.
+      :rand.seed(:exsss, {1, 2, 3})
+      s = Enum.reduce(1..200, Screen.new(24, 80), fn _, s -> Screen.feed(s, :rand.bytes(:rand.uniform(4096))) end)
+      assert String.valid?(IO.iodata_to_binary(for y <- 0..23, do: Screen.render_row(s, y)))
+    end
+
     test "SGR attributes and rendering" do
       s = Screen.new(2, 10) |> Screen.feed("\e[1;31mred\e[0m ok")
       assert {"r", "1;31"} = Screen.cell(s, 0, 0)

@@ -660,7 +660,8 @@ defmodule Lepton.Shell.Exec do
           else: allowed
 
       # A file made by `>` is the user's (Lepton writes it as root).
-      open = fn -> File.open(full, modes) end
+      # (input byte for byte: File.open's lines turn "\r\n" into "\n")
+      open = fn -> if kind == :in, do: Lepton.FileReader.open(full), else: File.open(full, modes) end
       case with(:ok <- allowed, do: if(kind == :in, do: open.(), else: Lepton.Users.own_new(ctx, full, open))) do
         {:ok, dev} ->
           ctx = put_fd(ctx, fd, dev)

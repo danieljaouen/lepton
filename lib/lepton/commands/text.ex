@@ -22,6 +22,24 @@ defmodule Lepton.Commands.Text do
     end)
   end
 
+  # Each FILE operand (or stdin) as a device, for reading bytes.
+  defp each_device(ctx, name, files, fun) do
+    files = if files == [], do: ["-"], else: files
+
+    Enum.reduce(files, 0, fn f, status ->
+      case Core.open_input(ctx, f) do
+        {:ok, dev, close} ->
+          fun.(f, dev)
+          close.()
+          status
+
+        {:error, msg} ->
+          IO.err(ctx, "#{name}: #{msg}")
+          2
+      end
+    end)
+  end
+
   defp all_lines(ctx, name, files) do
     acc = :ets.new(:lines, [:ordered_set, :private])
 
@@ -241,21 +259,87 @@ defmodule Lepton.Commands.Text do
 
   # -- head / tail -------------------------------------------------------------------------
 
-  defcmd "head", "output the first part of files", usage: "head [-n N] [FILE...]" do
+  defcmd "head", "output the first part of files", usage: "head [-n N | -c BYTES] [FILE...]" do
     {opts, files} = getopt(args, "n:c:q")
     n = Lepton.Args.int(opts, "n", Lepton.Args.int(opts, "#", 10))
+    bytes = opts["c"] && Lepton.Args.int(opts, "c", 0)
     multi = length(files) > 1
 
-    each_input(ctx, "head", files, fn f, lines ->
-      if multi, do: IO.puts(ctx, "==> #{f} <==")
-      lines |> Stream.take(n) |> Enum.each(&IO.write(ctx, &1))
-    end)
+    if bytes do
+      each_device(ctx, "head", files, fn f, dev ->
+        if multi, do: IO.puts(ctx, "==> #{f} <==")
+        head_bytes(ctx, dev, bytes)
+      end)
+    else
+      each_input(ctx, "head", files, fn f, lines ->
+        if multi, do: IO.puts(ctx, "==> #{f} <==")
+        lines |> Stream.take(n) |> Enum.each(&IO.write(ctx, &1))
+      end)
+    end
   end
 
-  defcmd "tail", "output the last part of files", usage: "tail [-n N] [-f] [FILE...]" do
-    {opts, files} = getopt(args, "n:fq")
+  # -c: the first `n` bytes, read as bytes, not lines (binary too:
+  # `head -c 16 /dev/urandom`; /dev/zero has no lines to end).
+  defp head_bytes(_ctx, _dev, n) when n <= 0, do: :ok
+
+  defp head_bytes(ctx, dev, n) do
+    case IO.read_chars(dev, min(n, 65_536)) do
+      :eof -> :ok
+      data -> IO.write(ctx, data); head_bytes(ctx, dev, n - byte_size(data))
+    end
+  end
+
+  defcmd "tail", "output the last part of files", usage: "tail [-n N | -c BYTES] [-f] [FILE...]" do
+    {opts, files} = getopt(args, "n:c:fq")
     spec = Map.get(opts, "n", Map.get(opts, "#", "10"))
 
+    if opts["c"] do
+      each_device(ctx, "tail", files, fn f, dev ->
+        tail_bytes(ctx, dev, opts["c"])
+        if opts["f"] && f != "-", do: follow(ctx, Ctx.path(ctx, f))
+      end)
+    else
+      tail_lines(ctx, files, spec, opts)
+    end
+  end
+
+  # -c N: the last N bytes; -c +N: from the Nth byte on.
+  defp tail_bytes(ctx, dev, "+" <> n) do
+    skip(dev, String.to_integer(n) - 1)
+    copy_dev(ctx, dev)
+  end
+
+  defp tail_bytes(ctx, dev, n) do
+    n = String.to_integer(n)
+    IO.write(ctx, last_bytes(dev, n, ""))
+  end
+
+  defp last_bytes(dev, n, kept) do
+    case IO.read_chars(dev, 65_536) do
+      :eof -> kept
+      data ->
+        all = kept <> data
+        last_bytes(dev, n, binary_part(all, max(byte_size(all) - n, 0), min(byte_size(all), n)))
+    end
+  end
+
+  defp skip(_dev, n) when n <= 0, do: :ok
+
+  defp skip(dev, n) do
+    case IO.read_chars(dev, min(n, 65_536)) do
+      :eof -> :ok
+      data -> skip(dev, n - byte_size(data))
+    end
+  end
+
+  defp copy_dev(ctx, dev) do
+    case IO.read_chars(dev, 65_536) do
+      :eof -> :ok
+      data -> IO.write(ctx, data); copy_dev(ctx, dev)
+    end
+  end
+
+  defp tail_lines(ctx, files, spec, opts) do
     each_input(ctx, "tail", files, fn f, lines ->
       if String.starts_with?(spec, "+") do
         start = String.to_integer(String.trim_leading(spec, "+"))
@@ -301,6 +385,9 @@ defmodule Lepton.Commands.Text do
 
   # -- wc / sort / uniq / cut / tr / rev / tac / nl -------------------------------------------
 
+  # Blanks between words (as bytes: binary input splits too).
+  @blanks [" ", "\t", "\n", "\r", "\v", "\f"]
+
   defcmd "wc", "print newline, word, and byte counts", usage: "wc [-lwcm] [FILE...]" do
     {opts, files} = getopt(args, "lwcm")
     which = if Enum.any?(~w(l w c m), &opts[&1]), do: opts, else: %{"l" => true, "w" => true, "c" => true}
@@ -311,7 +398,8 @@ defmodule Lepton.Commands.Text do
           case Core.open_input(ctx, f) do
             {:ok, dev, close} ->
               c = Enum.reduce(IO.lines(dev), {0, 0, 0, 0}, fn line, {l, w, b, m} ->
-                {l + if(String.ends_with?(line, "\n"), do: 1, else: 0), w + length(String.split(line)), b + byte_size(line), m + String.length(line)}
+                # (bytes, not text: a binary file counts too, its stray bytes as characters)
+                {l + if(String.ends_with?(line, "\n"), do: 1, else: 0), w + length(:binary.split(line, @blanks, [:global, :trim_all])), b + byte_size(line), m + length(String.codepoints(line))}
               end)
 
               close.()
