@@ -408,16 +408,34 @@ defmodule Lepton.Rsync do
       {:rsync_channel, ^pump, ch} ->
         wire = Wire.open(&Elixir.IO.binread(inbound, &1), fn d -> :ssh_connection.send(conn, ch, Elixir.IO.iodata_to_binary(d)) end, &client_log(ctx, &1, &2))
 
+        # The other side ends by itself after the goodbye, as rsync's
+        # client waits for: EOF sent at once is something it may still
+        # find to read (macOS's openrsync then exits 14, saying nothing).
+        # One that waits for EOF gets it after a moment.
         finish = fn ->
-          :ssh_connection.send_eof(conn, ch)
           ref = Process.monitor(pump)
 
-          status =
+          down = fn timeout ->
             receive do
-              {:DOWN, ^ref, _, _, {:shutdown, {:status, st}}} -> st
-              {:DOWN, ^ref, _, _, _} -> nil
+              {:DOWN, ^ref, _, _, {:shutdown, {:status, st}}} -> {:ok, st}
+              {:DOWN, ^ref, _, _, _} -> {:ok, nil}
             after
-              10_000 -> nil
+              timeout -> :timeout
+            end
+          end
+
+          status =
+            case down.(2_000) do
+              {:ok, st} ->
+                st
+
+              :timeout ->
+                :ssh_connection.send_eof(conn, ch)
+
+                case down.(10_000) do
+                  {:ok, st} -> st
+                  :timeout -> nil
+                end
             end
 
           Lepton.SSH.close(conn)
