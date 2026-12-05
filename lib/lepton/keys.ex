@@ -172,14 +172,24 @@ defmodule Lepton.Keys do
 
   defp meta(key), do: "M-" <> key
 
+  # A CSI sequence that names no key is a terminal's answer to a program's
+  # question: {:report, bytes}, as for OSC. Claude Code asks at start what
+  # the terminal is (DA1: ESC [ ? 62 ; 22 c), and the answer was read as
+  # the key "C-S-<unknown>" (22, as a modifier, is C-S-) and typed into its
+  # prompt; also ESC [ ? 2026 ; 2 $ y (DECRQM), ESC [ ? 1 u (the kitty
+  # keyboard), ESC [ 0 n, ESC [ 8 ; 24 ; 80 t.
   defp csi(rest) do
-    case Regex.run(~r/^([0-9;?<>]*)([@-~])/, rest) do
-      [whole, params, final] ->
+    case Regex.run(~r/^([0-9;:?<>=]*)([ -\/]*)([@-~])/, rest) do
+      [whole, params, "", final] ->
         rest = binary_part(rest, byte_size(whole), byte_size(rest) - byte_size(whole))
-        {:ok, csi_key(params, final), rest}
+        key = csi_key(params, final)
+        {:ok, if(is_binary(key) and String.contains?(key, "<unknown>"), do: {:report, "\e[" <> whole}, else: key), rest}
+
+      [whole, _params, _inter, _final] ->
+        {:ok, {:report, "\e[" <> whole}, binary_part(rest, byte_size(whole), byte_size(rest) - byte_size(whole))}
 
       nil ->
-        if byte_size(rest) > 16, do: {:ok, "<unknown>", <<>>}, else: :incomplete
+        if byte_size(rest) > 32, do: {:ok, {:report, "\e[" <> rest}, <<>>}, else: :incomplete
     end
   end
 
@@ -193,8 +203,9 @@ defmodule Lepton.Keys do
   end
 
   defp csi_key(params, "R") do
-    case String.split(params, ";") do
-      [r, c] -> {:cpr, String.to_integer(r), String.to_integer(c)}
+    with [r, c] <- String.split(params, ";"), {r, ""} <- Integer.parse(r), {c, ""} <- Integer.parse(c) do
+      {:cpr, r, c}
+    else
       _ -> "<unknown>"
     end
   end
@@ -203,8 +214,13 @@ defmodule Lepton.Keys do
     case String.split(params, ";") do
       [n] -> Map.get(@tilde, n, "<unknown>")
       [n, mods] -> modifiers(mods) <> Map.get(@tilde, n, "<unknown>")
+      _ -> "<unknown>"
     end
   end
+
+  # (a parameter that isn't a plain number, ? or >: an answer, not a key)
+  defp csi_key("?" <> _, _final), do: "<unknown>"
+  defp csi_key(">" <> _, _final), do: "<unknown>"
 
   defp csi_key(params, final) do
     base = Map.get(@csi_finals, final, "<unknown>")
@@ -242,7 +258,11 @@ defmodule Lepton.Keys do
   end
 
   defp modifiers(mods) do
-    m = String.to_integer(mods) - 1
+    m = case Integer.parse(mods) do
+      {n, ""} when n >= 1 -> n - 1
+      _ -> 0
+    end
+
     import Bitwise
     if((m &&& 4) != 0, do: "C-", else: "") <> if((m &&& 2) != 0, do: "M-", else: "") <> if((m &&& 1) != 0, do: "S-", else: "")
   end

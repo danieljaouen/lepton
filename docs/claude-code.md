@@ -122,8 +122,9 @@ Lepton doesn't get, because Lepton's terminals are Lepton's own. So
 `claude` runs it under util-linux's `script`, which gives it a
 pseudo-terminal and passes it your keys and its output. When the window
 changes size, Lepton tells Claude Code. The terminal's answers to what
-Claude Code asks it (its background colour, at start) reach Claude Code
-as they came, not as typed keys. When its output isn't a terminal
+Claude Code asks it at start (its background colour, what kind of
+terminal it is) reach Claude Code as they came, not as typed keys. When
+its output isn't a terminal
 (`claude -p ... | less`, or in a script), it runs on plain pipes instead.
 
 <!-- commands: claude claude-code -->

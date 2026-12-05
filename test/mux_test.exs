@@ -239,6 +239,22 @@ defmodule Lepton.MuxTest do
       assert Lepton.TTY.read_input(tty, 1000) == "q"
     end
 
+    # The rest of Claude Code's start: "C-S-<unknown>" was DA1's answer.
+    test "CSI answers (DA1, DA2, DECRQM, kitty keyboard, DSR, window size) are reports; keys and positions stay keys" do
+      for answer <- ["\e[?62;22c", "\e[>1;10;0c", "\e[?2026;2$y", "\e[?1u", "\e[0n", "\e[8;24;80t", "\e[?5;10R"] do
+        assert {[{:report, ^answer}, "a"], ""} = Keys.decode(answer <> "a")
+      end
+
+      assert {["<up>", "C-<right>", "S-<f5>", {:cpr, 5, 10}], ""} = Keys.decode("\e[A\e[1;5C\e[15;2~\e[5;10R")
+      assert {[], "\e[?2026;2$"} = Keys.decode("\e[?2026;2$")
+      # Through a terminal: Lepton's own programs don't see it; a native one gets it as it came.
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+      Lepton.TTY.set_mode(tty, :raw)
+      Lepton.TTY.input(tty, "\e[?62;22cq")
+      assert Lepton.TTY.read_key(tty, 1000) == "q"
+      assert Keys.encode({:report, "\e[?62;22c"}) == "\e[?62;22c"
+    end
+
     test "bracketed paste: one key, newlines and all, waited for across reads; a paste that never ends is what came" do
       assert {["a", {:paste, "ls\necho hi\n"}, "b"], ""} = Keys.decode("a\e[200~ls\necho hi\n\e[201~b")
       assert {[], "\e[200~ls\nec"} = Keys.decode("\e[200~ls\nec")
