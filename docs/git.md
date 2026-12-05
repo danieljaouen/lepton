@@ -55,6 +55,7 @@ diverged"), put your commits on top of the remote's:
 
 ```sh
 git pull --rebase            # or -r; git rebase origin/main after a fetch
+git pull --rebase --autostash  # uncommitted changes stashed first, applied after
 ```
 
 Each of your commits is made again on top of the remote's, with its

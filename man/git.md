@@ -83,9 +83,11 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
 - `submodule update [--init] [PATH...]`: check each submodule out at
   the commit recorded for it (detached), fetching it if need be; with
   `--init`, clone one not checked out yet, from `.gitmodules`.
-- `fetch [-q] [REMOTE]`, `pull [-q] [-r|--rebase] [REMOTE [BRANCH]]`: get new
+- `fetch [-q] [REMOTE]`, `pull [-q] [-r|--rebase] [--autostash] [REMOTE [BRANCH]]`: get new
   commits (pull fast-forwards the current branch; with `--rebase`, your
-  own commits go on top of the remote's, as `rebase` does).
+  own commits go on top of the remote's, as `rebase` does; with
+  `--autostash`, uncommitted changes are stashed first and applied
+  again after, or kept in the stash if they conflict).
 - `rebase UPSTREAM`: make your branch's own commits again on top of
   UPSTREAM (`origin/main`), their messages and authors kept, when they
   don't change files UPSTREAM changed; otherwise nothing changes.

@@ -418,6 +418,22 @@ defmodule Lepton.SSHTest do
     assert [%{subject: "local side", parents: [^server2]}] = Git.log(Repo.open(c1), 1)
     assert {_, _, 0} = run("git push", home, c1)
 
+    # --autostash: uncommitted changes put aside for the pull and back after
+    # it; an unknown option is an error, not a remote's name. (The server's
+    # files brought up to what was pushed to it first.)
+    :ok = Git.reset(repo, "HEAD", :hard)
+    File.write!(Path.join(origin, "SERVER3.md"), "third\n")
+    Git.add(repo, [origin])
+    {:ok, _} = Git.commit(repo, "server third")
+    File.write!(Path.join(c1, "MINE.md"), "local, not committed\n")
+    assert {out, _, 0} = run("git pull --rebase --autostash", home, c1)
+    assert out =~ "Applied autostash."
+    assert File.read!(Path.join(c1, "SERVER3.md")) == "third\n" and File.read!(Path.join(c1, "MINE.md")) == "local, not committed\n"
+    assert Git.stash_list(Repo.open(c1)) == []
+    assert {_, err, 129} = run("git pull --prune", home, c1)
+    assert err =~ "unknown option `prune'"
+    {_, _, 0} = run("git checkout MINE.md", home, c1)
+
     # le's magit (P p, F p) pushes and pulls with the user's key, in the
     # user's home, not the system's (/root on Lepton).
     File.write!(Path.join(c1, "LE.md"), "from le\n")

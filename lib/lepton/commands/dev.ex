@@ -738,13 +738,33 @@ defmodule Lepton.Commands.Dev do
     repo = repo!(ctx)
     {quiet, rest} = quiet_flag(rest)
     rebase = Enum.any?(rest, &(&1 in ["-r", "--rebase"]))
+    autostash = Enum.any?(rest, &(&1 == "--autostash"))
     # (--ff-only: what a pull does without --rebase)
-    rest = Enum.reject(rest, &(&1 in ["-r", "--rebase", "--ff-only", "--no-rebase"]))
-    remote = List.first(rest) || "origin"
+    rest = Enum.reject(rest, &(&1 in ["-r", "--rebase", "--ff-only", "--no-rebase", "--autostash", "--no-autostash"]))
 
-    case Remote.pull(repo, remote, Enum.at(rest, 1) || Git.current_branch(repo), home: Ctx.home(ctx), env: ctx.env, rebase: rebase) do
-      {:ok, msg} -> quiet || IO.puts(ctx, msg); 0
-      {:error, e} -> IO.err(ctx, "fatal: #{e}"); 1
+    case Enum.find(rest, &String.starts_with?(&1, "-")) do
+      nil ->
+        remote = List.first(rest) || "origin"
+        # --autostash: your changes put aside for the pull, and back after it
+        stashed = autostash and not Git.clean?(repo) and match?({:ok, _}, Git.stash(repo, "autostash"))
+        result = Remote.pull(repo, remote, Enum.at(rest, 1) || Git.current_branch(repo), home: Ctx.home(ctx), env: ctx.env, rebase: rebase)
+
+        unstash = fn ->
+          case stashed && Git.stash_pop(repo) do
+            false -> :ok
+            {:ok, _} -> quiet || IO.puts(ctx, "Applied autostash.")
+            _ -> IO.err(ctx, "Applying autostash resulted in conflicts.\nYour changes are safe in the stash (git stash list).")
+          end
+        end
+
+        case result do
+          {:ok, msg} -> quiet || IO.puts(ctx, msg); unstash.(); 0
+          {:error, e} -> IO.err(ctx, "fatal: #{e}"); unstash.(); 1
+        end
+
+      flag ->
+        IO.err(ctx, "error: unknown option `#{String.trim_leading(flag, "-")}'\nusage: git pull [-q] [-r|--rebase] [--autostash] [REMOTE [BRANCH]]")
+        129
     end
   end
 
