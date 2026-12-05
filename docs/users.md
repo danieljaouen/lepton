@@ -41,6 +41,7 @@ After you've typed it, `sudo` remembers it for 5 minutes on that terminal.
 | `sudo su -` | a root login shell (in `/root`); `exit` or `C-d` takes you back to your own shell |
 | `sudo -i` | the same |
 | `sudo -s` | a root shell, staying where you are |
+| `sudo -u USER COMMAND…` | run it as USER instead of root, a system account such as `www-data` too |
 | `sudo -k` | forget the password now |
 | `sudo -v` | ask for the password now, to start the 5 minutes |
 | `sudo -l` | may you use sudo? |
@@ -49,6 +50,12 @@ After you've typed it, `sudo` remembers it for 5 minutes on that terminal.
 
 Members of the `sudo` group may use sudo; the installer puts your account
 in it.
+
+Services run as system accounts (`www-data` for web apps, `postgres`,
+`tor`), which have no password: no one logs in as them, and only root
+may `su` to them. `sudo -u www-data COMMAND` runs a command as one, for
+what it keeps in its home (`/var/www`, made the first time), such as
+Mix's Hex: `sudo -u www-data mix local.hex --force`.
 
 ## What needs root
 

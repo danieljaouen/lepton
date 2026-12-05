@@ -87,6 +87,23 @@ defmodule Lepton.Users do
   """
   def lookup(name), do: get(name) || Enum.find(@system_accounts, &(&1.name == name))
 
+  @doc """
+  A system account's home (`www-data`'s `/var/www`), for what its
+  programs keep there (Mix's archives, Hex's cache): made, and given to
+  it, the first time something runs as it. Accounts with a home already
+  are left alone.
+  """
+  def account_home(%{home: home, uid: uid, gid: gid}) do
+    unless File.dir?(home) do
+      File.mkdir_p(home)
+      File.chown(home, uid)
+      File.chgrp(home, gid)
+      File.chmod(home, 0o755)
+    end
+
+    :ok
+  end
+
   @doc "A group's ID by name: Lepton's groups (`groups/1`), the system accounts' (`www-data`...), root's; or nil."
   def group_id("root"), do: 0
 

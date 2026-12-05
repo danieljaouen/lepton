@@ -14,7 +14,8 @@ defmodule Lepton.MixVM do
 
   It runs as you (not root, through `Lepton.RunAs`), so the files it
   writes are yours. When it stops at a question (Mix's `[Yn]`), the line
-  typed next is its answer. When its Lepton process ends any way at all (`C-c`, `kill`,
+  typed next is its answer; with no input (a service), or at its end,
+  the answer is no, as with `/dev/null` elsewhere. When its Lepton process ends any way at all (`C-c`, `kill`,
   `svc stop`), the VM gets SIGTERM, a graceful stop (`init:stop/0`), and
   SIGKILL 10 seconds later if it is still there.
   """
@@ -65,7 +66,7 @@ defmodule Lepton.MixVM do
 
         {:os_pid, os_pid} = Port.info(port, :os_pid)
         guard(os_pid, self())
-        relay(port, ctx, %{tail: "", gen: 0, reading: nil, no_git: false})
+        relay(port, ctx, %{tail: "", gen: 0, reading: nil, no_git: false, no_hex: false})
     end
   end
 
@@ -92,6 +93,19 @@ defmodule Lepton.MixVM do
     end
   end
 
+  @doc """
+  What to do when Mix stopped for want of Hex, which it keeps per account
+  (`~/.mix`): a service's account (`User=www-data`) has its own, and no
+  terminal to answer Mix's question on.
+  """
+  def no_hex(user) do
+    account = Lepton.Users.lookup(user || "root")
+
+    if account && account.uid != 0 && account.uid < 1000,
+      do: "mix: Hex isn't installed for #{user} (each account has its own): sudo -u #{user} mix local.hex --force",
+      else: "mix: Hex isn't installed for #{user || "root"}: mix local.hex --force"
+  end
+
   # QEMU (the qemu app) on PATH, for `mix lepton.qemu` in a checkout of Lepton.
   defp with_qemu(path) do
     case Lepton.VM.tool_path() do
@@ -109,15 +123,23 @@ defmodule Lepton.MixVM do
       {^port, {:data, d}} ->
         IO.write(ctx, d)
         st = if String.contains?(d, [~s(the "git" executable is not available), "`inotify-tools` is needed"]), do: %{st | no_git: true}, else: st
+        st = if String.contains?(d, "Mix requires the Hex package manager"), do: %{st | no_hex: true}, else: st
         tail = (st.tail <> d) |> String.split("\n") |> List.last()
         gen = st.gen + 1
-        if ctx.stdin && st.reading == nil && prompt?(tail), do: Process.send_after(self(), {:mix_prompt, gen}, 300)
+        if st.reading == nil && prompt?(tail), do: Process.send_after(self(), {:mix_prompt, gen}, 300)
         relay(port, ctx, %{st | tail: tail, gen: gen})
 
       {^port, {:exit_status, s}} ->
         if st.reading, do: Process.exit(st.reading, :kill)
         if st.no_git, do: IO.err(ctx, "mix: for git dependencies and Phoenix's live reload: sudo app install mix-tools")
+        if st.no_hex, do: IO.err(ctx, no_hex(ctx.user))
         s
+
+      # Still at the question, with nothing to answer it from (a service):
+      # "no", as Mix takes the end of its input elsewhere (/dev/null).
+      {:mix_prompt, gen} when gen == st.gen and st.reading == nil and ctx.stdin == nil ->
+        Port.command(port, "n\n")
+        relay(port, ctx, %{st | tail: ""})
 
       # Still at the question: read the answer.
       {:mix_prompt, gen} when gen == st.gen and st.reading == nil ->
@@ -129,7 +151,8 @@ defmodule Lepton.MixVM do
         relay(port, ctx, st)
 
       {:mix_stdin, line} ->
-        if is_binary(line), do: Port.command(port, line)
+        # (the end of the input: "no", rather than waiting for ever)
+        Port.command(port, if(is_binary(line), do: line, else: "n\n"))
         relay(port, ctx, %{st | reading: nil, tail: ""})
     end
   end

@@ -161,10 +161,17 @@ Environment=SECRET_KEY_BASE=PASTE_IT_HERE
 
 ```sh
 chown -R www-data /srv/myapp   # the app's files: it builds and writes there
+sudo -u www-data mix local.hex --force   # Hex for www-data, which Mix needs to load the deps
 svc enable --now myapp      # start it, and at every boot
 svc status myapp
 svc logs -f myapp           # the app's log (C-c to stop following)
 ```
+
+Each account has its own Hex (in `~/.mix`), and the Hex root installed
+isn't `www-data`'s. Without one, the service fails with "Mix requires
+the Hex package manager". `sudo -u www-data` runs a command as
+`www-data`, and makes its home, `/var/www`, the first time.
+`www-data` has no password, so only root can `su` to it.
 
 The app runs as `www-data`, an account with no rights but over its own
 files, as apps behind nginx do elsewhere (see [Running as another
@@ -226,4 +233,5 @@ To make one every night, add a line to root's [crontab](cron.html):
 | a dependency fails with `make` or `cc` | it compiles C code: use a pure-Elixir alternative |
 | `could not find static manifest` (500 errors in production) | run `mix compile` and then `mix assets.deploy` with `MIX_ENV=prod` |
 | the service restarts over and over | `svc logs myapp`: often a missing variable in `Environment=` |
+| `Mix requires the Hex package manager` in `svc logs myapp` | `sudo -u www-data mix local.hex --force`, then `sudo svc restart myapp` |
 | `permission denied` (`eacces`) in `svc logs myapp`, under `_build` or `priv` | the app runs as `www-data`: `sudo chown -R www-data /srv/myapp` after building as root |

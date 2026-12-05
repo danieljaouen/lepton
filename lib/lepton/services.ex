@@ -316,7 +316,7 @@ defmodule Lepton.Services do
     user = unit.user || "root"
     account = Lepton.Users.lookup(user)
     home = if account && user != "root", do: account.home, else: home()
-    if account && user != "root", do: make_home(account)
+    if account && user != "root", do: Lepton.Users.account_home(account)
 
     env =
       %{"HOME" => home, "USER" => user, "LOGNAME" => user, "PATH" => "/bin", "TERM" => "dumb", "NO_COLOR" => "1", "LEPTON_SERVICE" => name}
@@ -347,17 +347,6 @@ defmodule Lepton.Services do
     now = System.monotonic_time(:millisecond)
     starts = Enum.filter([now | svc.starts], &(now - &1 < @start_interval))
     note(%{svc | state: :active, pid: pid, ref: ref, since: {now, Lepton.Time.erl()}, starts: starts, dev: dev, stopping: nil}, "Started #{name}: #{cmd}", st)
-  end
-
-  # A service account's home, for what its programs keep there (Mix's
-  # and Hex's caches): made, and given to it, the first time.
-  defp make_home(account) do
-    unless File.dir?(account.home) do
-      File.mkdir_p(account.home)
-      File.chown(account.home, account.uid)
-      File.chgrp(account.home, account.gid)
-      File.chmod(account.home, 0o755)
-    end
   end
 
   defp exited(name, svc, reason, st) do

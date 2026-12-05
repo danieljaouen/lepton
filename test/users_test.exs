@@ -145,6 +145,24 @@ defmodule Lepton.UsersTest do
     assert {"/root\n", _, 0} = run("sudo -S su - -c pwd", user: "alice", stdin: stdin("wonderland\n"))
   end
 
+  test "sudo -u: a command as another account, a system account (www-data) too; su to one is root's" do
+    assert {"www-data\n", _, 0} = run("sudo -S -u www-data whoami", user: "alice", stdin: stdin("wonderland\n"))
+    assert {"alice\n", _, 0} = run("sudo -u alice whoami")
+    assert {"www-data\n", _, 0} = run("sudo -uwww-data whoami")
+    assert {"/var/www\n", _, 0} = run("sudo -u www-data sh -c 'echo $HOME'")
+    assert {"", err, 1} = run("sudo -u nosuchuser whoami")
+    assert err =~ "sudo: unknown user nosuchuser"
+
+    # root becomes a system account; anyone else is told how.
+    assert {"www-data\n", _, 0} = run("su www-data -c whoami")
+    assert {"", err, 1} = run("su www-data -c whoami", user: "alice")
+    assert err =~ "www-data is a system account, with no password: sudo -u www-data COMMAND"
+
+    # Mix stopped for want of Hex: what to run, for the account it ran as.
+    assert Lepton.MixVM.no_hex("www-data") =~ "sudo -u www-data mix local.hex --force"
+    assert Lepton.MixVM.no_hex("alice") == "mix: Hex isn't installed for alice: mix local.hex --force"
+  end
+
   test "sudo su - opens a root shell; C-d returns to the user's shell" do
     alias Lepton.TTY
     {:ok, tty} = TTY.start(backend: {Lepton.TTY.Capture, nil})

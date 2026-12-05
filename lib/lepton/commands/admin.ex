@@ -440,13 +440,15 @@ defmodule Lepton.Commands.Admin do
   # -- users and sudo ------------------------------------------------------------------------
 
   defcmd "sudo", "run a command as root, after asking for your password",
-    usage: "sudo [-S] COMMAND [ARG...] | sudo [-S] -i | -s | sudo -k | -v | -l" do
+    usage: "sudo [-S] [-u USER] COMMAND [ARG...] | sudo [-S] [-u USER] -i | -s | sudo -k | -v | -l" do
     sudo(args, ctx, %{})
   end
 
   defp sudo(["-S" | rest], ctx, o), do: sudo(rest, ctx, Map.put(o, :stdin, true))
   defp sudo(["-n" | rest], ctx, o), do: sudo(rest, ctx, Map.put(o, :noninteractive, true))
   defp sudo(["--" | rest], ctx, o), do: sudo_run(rest, ctx, o)
+  defp sudo(["-u", name | rest], ctx, o), do: sudo(rest, ctx, Map.put(o, :user, name))
+  defp sudo(["-u" <> name | rest], ctx, o) when name != "", do: sudo(rest, ctx, Map.put(o, :user, name))
 
   defp sudo(["-k" | _], ctx, _o) do
     Lepton.Users.sudo_reset(ctx.user)
@@ -460,30 +462,52 @@ defmodule Lepton.Commands.Admin do
   end
 
   defp sudo([flag | _], ctx, o) when flag in ["-v", "-i", "-s"] do
-    with {:ok, root} <- sudo_auth(ctx, o) do
+    with {:ok, root} <- sudo_auth(ctx, o),
+         {:ok, target, as} <- sudo_target(root, o) do
       case flag do
         "-v" -> 0
-        "-i" -> Lepton.Shell.interactive(Lepton.Users.as(root, Lepton.Users.get("root"), login: true))
-        "-s" -> Lepton.Shell.interactive(root)
+        "-i" -> Lepton.Shell.interactive(Lepton.Users.as(root, target, login: true))
+        "-s" -> Lepton.Shell.interactive(as)
       end
     end
   end
 
   defp sudo(["-" <> _ = flag | _], ctx, _o) when flag != "-" do
-    IO.err(ctx, "sudo: unknown option #{flag}\nusage: sudo [-S] COMMAND [ARG...] | sudo -i | -s | -k | -v | -l")
+    IO.err(ctx, "sudo: unknown option #{flag}\nusage: sudo [-S] [-u USER] COMMAND [ARG...] | sudo -i | -s | -k | -v | -l")
     1
   end
 
   defp sudo(cmd, ctx, o), do: sudo_run(cmd, ctx, o)
 
   defp sudo_run([], ctx, _o) do
-    IO.err(ctx, "usage: sudo [-S] COMMAND [ARG...] | sudo -i | -s | -k | -v | -l")
+    IO.err(ctx, "usage: sudo [-S] [-u USER] COMMAND [ARG...] | sudo -i | -s | -k | -v | -l")
     1
   end
 
   defp sudo_run([name | rest], ctx, o) do
-    with {:ok, root} <- sudo_auth(ctx, o) do
-      Lepton.Shell.Exec.exec(name, rest, %Lepton.Shell{ctx: root})
+    with {:ok, root} <- sudo_auth(ctx, o),
+         {:ok, _target, as} <- sudo_target(root, o) do
+      Lepton.Shell.Exec.exec(name, rest, %Lepton.Shell{ctx: as})
+    end
+  end
+
+  # Who the command runs as: root, or -u USER's account (a system account,
+  # such as www-data, too: its home is made the first time).
+  defp sudo_target(root, o) do
+    case o[:user] do
+      nil ->
+        {:ok, Lepton.Users.get("root"), root}
+
+      name ->
+        case Lepton.Users.lookup(name) do
+          nil ->
+            IO.err(root, "sudo: unknown user #{name}")
+            1
+
+          target ->
+            if target.name != "root", do: Lepton.Users.account_home(target)
+            {:ok, target, Lepton.Users.as(root, target)}
+        end
     end
   end
 
@@ -571,8 +595,9 @@ defmodule Lepton.Commands.Admin do
 
     name = List.first(rest) || "root"
 
-    with %Lepton.Users{} = target <- Lepton.Users.get(name) || {:error, "su: user #{name} does not exist"},
+    with %Lepton.Users{} = target <- Lepton.Users.lookup(name) || {:error, "su: user #{name} does not exist"},
          :ok <- su_auth(ctx, target) do
+      if target.name != "root", do: Lepton.Users.account_home(target)
       new_ctx = Lepton.Users.as(ctx, target, login: login?)
 
       cond do
@@ -597,6 +622,9 @@ defmodule Lepton.Commands.Admin do
   defp su_auth(%{user: "root"}, _target), do: :ok
 
   defp su_auth(_ctx, %{name: "root"}), do: {:error, "su: Authentication failure (root has no password; use: sudo su -)"}
+
+  defp su_auth(_ctx, %{name: name} = target) when target.uid < 1000,
+    do: {:error, "su: #{name} is a system account, with no password: sudo -u #{name} COMMAND (or sudo su - #{name})"}
 
   defp su_auth(ctx, target) do
     password = if ctx.tty, do: Lepton.Setup.read_secret(ctx, "Password: "), else: nil

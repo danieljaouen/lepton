@@ -2,7 +2,10 @@
 
 Start a shell as USER (root by default). `exit` or Ctrl-D returns to
 your own shell. You need USER's password, unless you are root. root has
-no password, so to become root use `sudo su -` or `sudo -i`.
+no password, so to become root use `sudo su -` or `sudo -i`. Neither do
+the system accounts services run as (`www-data`, `postgres`, `tor`):
+only root may become them, `sudo su - www-data`; to run one command,
+`sudo -u www-data COMMAND`.
 
 ## OPTIONS
 
@@ -15,6 +18,7 @@ no password, so to become root use `sudo su -` or `sudo -i`.
     sudo su -
     su bob
     su - bob -c 'ls ~'
+    sudo su - www-data
 
 ## SEE ALSO
 
