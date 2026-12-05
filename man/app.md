@@ -23,7 +23,9 @@ installing, updating and removing take `sudo`.
   those of the packages built with it, as `yt-dlp-core`'s for
   `yt-dlp`) become Lepton commands (not over Lepton's own of the same
   name); scripts run with the app's own interpreter. Not every program
-  works on Lepton, graphical (GUI) apps especially: it says so.
+  works on Lepton, graphical (GUI) apps especially: it says so. A
+  graphical (Qt or GTK) package gets fonts with it; `nmap` comes with
+  its scripting engine, `wireshark` with `tshark`.
 - `run NAME COMMAND [ARGS]`: run a package's command, also one named
   like a Lepton command.
 - `update [NAME]`: update an app (all installed apps with no NAME) to
@@ -49,6 +51,10 @@ daemon has to be started by hand. The package index is kept for a day.
     app info htop
     sudo app install htop
     sudo app install firefox
+    sudo app install nmap
+    sudo nmap -sS -sV 192.168.1.0/24
+    sudo app install wireshark
+    sudo wireshark
     sudo app update
     sudo app update-all
     sudo app reinstall firefox

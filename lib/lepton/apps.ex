@@ -567,8 +567,13 @@ defmodule Lepton.Apps do
     :ok
   end
 
+  # (a graphical package installed as an app: the fonts it was given)
   defp setup(name, prefix) do
-    if get(name)[:gtk], do: setup_gtk(prefix), else: :ok
+    cond do
+      get(name)[:gtk] -> setup_gtk(prefix)
+      get(name)[:gui] -> fonts_conf(prefix)
+      true -> :ok
+    end
   end
 
   defp setup_gtk(prefix) do
@@ -757,7 +762,12 @@ defmodule Lepton.Apps do
     # (usr/lib/pulseaudio: libpulse finds libpulsecommon there through a
     # RUNPATH of /usr/lib/pulseaudio, which isn't the app's: FFmpeg, in
     # yt-dlp's app too, didn't start without it)
-    lib = Enum.map_join(["usr/lib/firefox", "usr/lib", "lib", "usr/lib/pulseaudio"], ":", &Path.join(prefix, &1))
+    # Likewise any folder of usr/lib holding libraries of its own, after
+    # the app's: libproxy's backend (usr/lib/libproxy), which Wireshark's
+    # libraries need.
+    private = for(so <- Path.wildcard(Path.join(prefix, "usr/lib/*/lib*.so*")), uniq: true, do: Path.dirname(so))
+    main = Enum.map(["usr/lib/firefox", "usr/lib", "lib", "usr/lib/pulseaudio"], &Path.join(prefix, &1))
+    lib = Enum.join(Enum.uniq(main ++ Enum.sort(private)), ":")
     icu = Path.wildcard(Path.join(prefix, "usr/share/icu/*")) |> List.first()
 
     base
@@ -779,6 +789,7 @@ defmodule Lepton.Apps do
       "LANG" => base["LANG"] || "C.UTF-8"
     })
     |> then(&if(icu, do: Map.put(&1, "ICU_DATA", icu), else: &1))
+    |> qt_env(prefix)
     # OpenSSL's providers (legacy.so), where the app has them: without,
     # Python (yt-dlp) warned that the legacy provider failed to load.
     |> then(&if(File.dir?(Path.join(prefix, "usr/lib/ossl-modules")), do: Map.put(&1, "OPENSSL_MODULES", Path.join(prefix, "usr/lib/ossl-modules")), else: &1))
@@ -788,6 +799,21 @@ defmodule Lepton.Apps do
     # yt-dlp failed with "unable to get local issuer certificate".
     |> then(&if(&1["SSL_CERT_FILE"] || !File.exists?(@system_certs), do: &1, else: Map.put(&1, "SSL_CERT_FILE", @system_certs)))
     |> gpu_env(prefix)
+  end
+
+  # Qt (Wireshark): its plugins and QML modules are in the app's folder,
+  # not where Qt was built to look (/usr/lib/qt6); on Photon it draws
+  # with Wayland, without a title bar of its own (Photon draws one).
+  defp qt_env(env, prefix) do
+    plugins = Path.join(prefix, "usr/lib/qt6/plugins")
+
+    if File.dir?(plugins) do
+      env
+      |> Map.merge(%{"QT_PLUGIN_PATH" => plugins, "QML_IMPORT_PATH" => Path.join(prefix, "usr/lib/qt6/qml"), "QT_WAYLAND_DISABLE_WINDOWDECORATION" => "1"})
+      |> then(&if(&1["WAYLAND_DISPLAY"] && !&1["QT_QPA_PLATFORM"], do: Map.put(&1, "QT_QPA_PLATFORM", "wayland"), else: &1))
+    else
+      env
+    end
   end
 
   defp mesa_icd(prefix), do: Path.join(prefix, "usr/share/vulkan/icd.d/lepton_asahi.json")

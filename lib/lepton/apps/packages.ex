@@ -39,6 +39,22 @@ defmodule Lepton.Apps.Packages do
   @doc "Is `name` a package installed as an app (not one of Lepton's own apps)?"
   def generic?(name), do: Apps.get_builtin(name) == nil and File.exists?(def_file(name))
 
+  # A graphical program: one that uses Qt or GTK (its packages, or, for
+  # one installed before this was looked at, the libraries in its folder).
+  @gui_toolkits ~w(qt6-qtbase qt5-qtbase gtk+3.0 gtk4.0 gtk+2.0)
+  @gui_fonts ~w(font-dejavu)
+
+  # Packages that come with one installed as an app, beside what it
+  # depends on: Alpine splits off parts that the program is incomplete
+  # without. nmap: its scripting engine (-sV, -sC, -A stop at once
+  # without nse_main.lua and the libraries); Wireshark: tshark, its
+  # command-line capture (an app of its own would be a second copy of
+  # Wireshark's 600 MB of libraries).
+  @companions %{"nmap" => ~w(nmap-nselibs nmap-scripts), "wireshark" => ~w(tshark)}
+
+  @doc "The packages that come with package `name` installed as an app (nmap's scripts, Wireshark's tshark)."
+  def companions(name), do: Map.get(@companions, name, [])
+
   @doc """
   The app definition of an installed package, or nil. (Installed before
   its commands were looked for in the packages built with it, as
@@ -47,21 +63,36 @@ defmodule Lepton.Apps.Packages do
   def definition(name) do
     with {:ok, bin} <- File.read(def_file(name)),
          %{} = d <- safe_term(bin) do
+      gui = Map.get_lazy(d, :gui, fn -> gui_files?(Apps.dir(name)) end)
+
       %{
         title: name,
         summary: d.description || name,
-        # (and its manual pages, with mandoc to show them: man CMD)
-        packages: [name | with_docs(Map.get(d, :docs, []))],
+        # (and its manual pages, with mandoc to show them: man CMD; and
+        # for a graphical one, fonts: Alpine's GUI programs bring none)
+        packages: [name | companions(name)] ++ with_docs(Map.get(d, :docs, [])) ++ if(gui, do: @gui_fonts, else: []),
         exclude: @exclude,
         main: name,
         exe: nil,
         gtk: false,
+        gui: gui,
         generic: true,
         commands: if(d.commands == [] and program(name, name) != nil, do: [name], else: d.commands)
       }
     else
       _ -> nil
     end
+  end
+
+  defp gui?(index, pkg) do
+    case Alpine.resolve(index, [pkg.name | companions(pkg.name)], @exclude) do
+      {:ok, pkgs} -> Enum.any?(pkgs, &(&1.name in @gui_toolkits))
+      _ -> false
+    end
+  end
+
+  defp gui_files?(prefix) do
+    Enum.any?(~w(libQt6Gui.so.6 libQt5Gui.so.5 libgtk-3.so.0 libgtk-4.so.1 libgtk-x11-2.0.so.0), &File.exists?(Path.join([prefix, "usr/lib", &1])))
   end
 
   defp with_docs([]), do: []
@@ -73,7 +104,7 @@ defmodule Lepton.Apps.Packages do
   defp write_def(name, index, pkg) do
     docs = Enum.uniq(for(base <- [name, pkg.origin], is_binary(base), doc = base <> "-doc", Map.has_key?(index.packages, doc), do: doc))
     File.mkdir_p!(defs_dir())
-    File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: commands_of(index, pkg), url: pkg.url, docs: docs}))
+    File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: commands_of(index, pkg), url: pkg.url, docs: docs, gui: gui?(index, pkg)}))
   end
 
   @doc """
@@ -229,7 +260,7 @@ defmodule Lepton.Apps.Packages do
   """
   def commands_of(index, %Alpine.Pkg{} = pkg) do
     same =
-      case Alpine.resolve(index, [pkg.name], @exclude) do
+      case Alpine.resolve(index, [pkg.name | companions(pkg.name)], @exclude) do
         {:ok, pkgs} -> Enum.filter(pkgs, &(&1.name == pkg.name or (pkg.origin != nil and &1.origin == pkg.origin)))
         _ -> [pkg]
       end

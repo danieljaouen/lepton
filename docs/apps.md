@@ -173,7 +173,11 @@ yt-dlp -x --audio-format mp3 URL   # with the FFmpeg it brings
 
 Alpine's programs run as they are, and not all of them work on Lepton:
 command-line programs mostly do, graphical (GUI) apps often don't (they
-expect an X11 or a full Wayland desktop). `app install` says so.
+expect an X11 or a full Wayland desktop). `app install` says so. A
+graphical package (one built with Qt or GTK) gets fonts (DejaVu) with
+it, which Alpine's leave to the system; Qt programs find their plugins
+in the app's folder and draw on Photon's desktop with Photon's title
+bar.
 
 A package's settings files (its `/etc`, such as `/etc/nginx/nginx.conf`)
 are put in `/etc` when it's installed, where its programs look for them,
@@ -187,6 +191,32 @@ service (OpenRC). Command-line programs (`htop`, `jq`, `nmap`,
 to be started by hand, and graphical programs vary (GTK ones are the
 likeliest to run on the desktop). The index is downloaded once a day and
 kept, so searching is quick and works offline from the last copy.
+
+### Network tools: nmap and Wireshark
+
+Both install as packages, with the parts Alpine splits off that they
+need: nmap's scripting engine (`nmap-nselibs` and `nmap-scripts`, for
+`-sV`, `-sC` and `-A`) and Wireshark's command-line `tshark`. Scans
+that send raw packets and capturing packets need root, so run them with
+`sudo`:
+
+```sh
+sudo app install nmap
+nmap -p 22,80,443 192.168.1.10       # a connect scan works as you
+sudo nmap -sS -sV 192.168.1.0/24     # SYN scan, service versions: root
+sudo nmap -O 192.168.1.10            # OS detection: root
+
+sudo app install wireshark           # Wireshark, tshark, dumpcap (about 630 MB)
+sudo wireshark                       # on the desktop; pick an interface and start
+sudo wireshark -i wlan0 -k           # capture on wlan0 at once
+sudo tshark -i wlan0 -c 20           # in the terminal
+sudo dumpcap -D                      # the interfaces
+```
+
+Without `sudo`, Wireshark opens and reads capture files but lists no
+interfaces to capture on. (Alpine lets members of a `wireshark` group
+capture without root; on Lepton `sudo` is the way.) Run `wireshark &`
+to keep the terminal, or start it from a second one.
 
 ## What's different from Firefox elsewhere
 

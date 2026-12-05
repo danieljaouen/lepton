@@ -98,6 +98,23 @@ defmodule Lepton.AppsTest do
     end
 
     assert Apps.env("/apps/x", %{"SSL_CERT_FILE" => "/mine.pem"})["SSL_CERT_FILE"] == "/mine.pem"
+    refute Map.has_key?(env, "QT_PLUGIN_PATH")
+  end
+
+  # Wireshark: libproxy's backend in a folder of its own; Qt's plugins in
+  # the app's folder, Wayland, and Photon's title bar rather than Qt's.
+  test "apps: libraries in folders of their own, and Qt's environment" do
+    app = tmp_dir("qtapp")
+    for d <- ["usr/lib/libproxy", "usr/lib/qt6/plugins/platforms"], do: File.mkdir_p!(Path.join(app, d))
+    File.write!(Path.join(app, "usr/lib/libproxy/libpxbackend-1.0.so"), "")
+    File.write!(Path.join(app, "usr/lib/qt6/plugins/platforms/libqwayland.so"), "")
+    env = Apps.env(app, %{"WAYLAND_DISPLAY" => "wayland-0"})
+    assert String.ends_with?(env["LD_LIBRARY_PATH"], ":#{app}/usr/lib/pulseaudio:#{app}/usr/lib/libproxy")
+    assert env["QT_PLUGIN_PATH"] == Path.join(app, "usr/lib/qt6/plugins")
+    assert env["QT_QPA_PLATFORM"] == "wayland" and env["QT_WAYLAND_DISABLE_WINDOWDECORATION"] == "1"
+    # (not on a console, and not over the user's choice)
+    refute Map.has_key?(Apps.env(app, %{}), "QT_QPA_PLATFORM")
+    assert Apps.env(app, %{"WAYLAND_DISPLAY" => "w", "QT_QPA_PLATFORM" => "offscreen"})["QT_QPA_PLATFORM"] == "offscreen"
   end
 
   # Alpine's OpenSSL looks for its certificates in /etc/ssl/cert.pem.
@@ -354,6 +371,73 @@ defmodule Lepton.AppsTest do
       assert Lepton.Apps.Packages.commands_of(idx, idx.packages["python3"]) == ["python3"]
       # (install says, before it starts, that not everything works)
       assert Lepton.Apps.Packages.caution() =~ "graphical (GUI) apps"
+    end
+
+    # nmap's scripting engine and Wireshark's tshark are packages of their
+    # own; a Qt or GTK program brings no fonts.
+    test "companions (nmap's scripts, Wireshark's tshark) and fonts for graphical programs come along" do
+      index = """
+      P:wireshark
+      V:4.6.9-r0
+      o:wireshark
+      D:qt6-qtbase
+      p:cmd:wireshark=4.6.9-r0
+
+      P:tshark
+      V:4.6.9-r0
+      o:wireshark
+      p:cmd:tshark=4.6.9-r0
+
+      P:qt6-qtbase
+      V:6.11.1-r0
+      o:qt6-qtbase
+
+      P:nmap
+      V:7.99-r0
+      o:nmap
+      p:cmd:nmap=7.99-r0
+
+      P:nmap-nselibs
+      V:7.99-r0
+      o:nmap
+
+      P:nmap-scripts
+      V:7.99-r0
+      o:nmap
+      D:nmap-nselibs
+      """
+
+      state = tmp_dir("pkgcompanions")
+      prev = System.get_env("LEPTON_STATE_DIR")
+      System.put_env("LEPTON_STATE_DIR", state)
+
+      try do
+        idx = %{packages: Map.new(Alpine.parse_index(index, "community"), &{&1.name, &1}), provides: %{}}
+        assert Lepton.Apps.Packages.commands_of(idx, idx.packages["wireshark"]) == ["tshark", "wireshark"]
+        assert Lepton.Apps.Packages.add_docs("wireshark", idx) == false
+        defs = Path.join(state, "apps/.packages")
+        File.mkdir_p!(defs)
+
+        for name <- ~w(wireshark nmap) do
+          File.write!(Path.join(defs, name), :erlang.term_to_binary(%{description: name, commands: [name], url: nil}))
+          # (made from the index, as install does)
+          assert Lepton.Apps.Packages.add_docs(name, idx)
+        end
+
+        ws = Lepton.Apps.Packages.definition("wireshark")
+        assert ws.gui and ws.packages == ["wireshark", "tshark", "font-dejavu"]
+        nmap = Lepton.Apps.Packages.definition("nmap")
+        assert not nmap.gui and nmap.packages == ["nmap", "nmap-nselibs", "nmap-scripts"]
+
+        # One installed before this was looked at: its libraries tell.
+        File.write!(Path.join(defs, "old"), :erlang.term_to_binary(%{description: "old", commands: ["old"], url: nil, docs: []}))
+        refute Lepton.Apps.Packages.definition("old").gui
+        File.mkdir_p!(Path.join(state, "apps/old/usr/lib"))
+        File.write!(Path.join(state, "apps/old/usr/lib/libQt6Gui.so.6"), "")
+        assert Lepton.Apps.Packages.definition("old").packages == ["old", "font-dejavu"]
+      after
+        if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
+      end
     end
 
     test "a package's manual pages: its -doc packages and mandoc come along; overstrikes become bold and underline" do
