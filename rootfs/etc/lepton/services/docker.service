@@ -1,0 +1,10 @@
+# Docker Engine (see: dockerd). `sudo app install docker` installs it and
+# enables this service; it then starts at boot.
+[Unit]
+Description=Docker Engine (/run/docker.sock)
+
+[Service]
+ExecStart=dockerd server
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30

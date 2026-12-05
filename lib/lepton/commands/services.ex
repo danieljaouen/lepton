@@ -63,6 +63,16 @@ defmodule Lepton.Commands.Services do
     tor(args, ctx)
   end
 
+  defcmd "docker", "Docker's command: run and manage containers and images (docker run, ps, images, compose, build...)",
+    usage: "docker COMMAND [ARG...]" do
+    Lepton.Docker.cli(args, ctx)
+  end
+
+  defcmd "dockerd", "Docker's daemon: see how it is (running, where images are kept), or run it (the docker service does)",
+    usage: "dockerd [status] | server" do
+    dockerd(args, ctx)
+  end
+
   defcmd "psql", "PostgreSQL's SQL shell, with Lepton's line editor (as the postgres role by default)",
     usage: "psql [-U ROLE] [-d DATABASE] [-h HOST] [-p PORT] [-c SQL] [-f FILE] [DATABASE [ROLE]]" do
     Lepton.Postgres.Psql.run(args, ctx)
@@ -613,6 +623,43 @@ defmodule Lepton.Commands.Services do
             end
         end
     end
+  end
+
+  # -- docker ------------------------------------------------------------------------------------------
+
+  defp dockerd(["server"], ctx) when ctx.user != "root", do: Lepton.Users.denied(ctx, "dockerd server")
+
+  defp dockerd(["server"], ctx) do
+    case Lepton.Docker.serve(&IO.write(ctx, &1)) do
+      status when is_integer(status) -> status
+      {:error, e} -> IO.err(ctx, "dockerd: #{e}"); 1
+    end
+  end
+
+  defp dockerd(args, ctx) when args in [[], ["status"]] do
+    alias Lepton.Docker
+
+    if Docker.installed?() do
+      svc = Services.status("docker")
+      state = if is_map(svc), do: svc.state, else: :inactive
+      up? = Docker.running?()
+      boot = if Services.enabled?("docker"), do: "starts at boot", else: "not started at boot"
+      IO.puts(ctx, "Docker #{Docker.version()}: #{if up?, do: "running, on #{Docker.socket()}", else: "not running"}")
+      IO.puts(ctx, "  service:  docker, #{state}, #{boot}")
+      IO.puts(ctx, "  data:     #{Docker.data_root()}#{if Lepton.Persist.installed?(), do: "", else: " (in memory: the live system keeps nothing)"}")
+      IO.puts(ctx, "  cgroups:  " <> if(Docker.cgroups?(), do: "v2, on /sys/fs/cgroup", else: "not mounted yet (the service mounts them)"))
+      IO.puts(ctx, "  who:      root and the sudo group (docker ...)")
+      unless up?, do: IO.puts(ctx, "Start it with: sudo svc start docker (svc logs docker: what it said)")
+      if up?, do: 0, else: 3
+    else
+      IO.puts(ctx, "Docker isn't installed. Install it with: sudo app install docker")
+      1
+    end
+  end
+
+  defp dockerd(_, ctx) do
+    IO.err(ctx, "usage: dockerd [status] | server")
+    2
   end
 
   # -- tor ---------------------------------------------------------------------------------------------

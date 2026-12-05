@@ -73,7 +73,10 @@ opening in a window: `bluetooth`, [Bluetooth](bluetooth.html)'s programs
 (BlueZ, D-Bus and bluez-alsa: 37 packages, about 8 MB to download), and
 `postgresql`, the [PostgreSQL](postgresql.html) database server (26
 packages, about 18 MB to download, 49 MB installed), which
-`sudo postgresql setup` installs and starts; `tor`, [Tor](tor.html)'s
+`sudo postgresql setup` installs and starts; `docker`,
+[Docker](docker.html)'s Engine with Compose and Buildx (16 packages,
+about 95 MB to download), which starts as the `docker` service once
+installed; `tor`, [Tor](tor.html)'s
 client, which `sudo tor setup` installs and leaves off until you start
 it; and `mix-tools`, the
 programs `mix` runs: git, for git dependencies, inotifywait, for

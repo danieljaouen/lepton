@@ -99,6 +99,17 @@ defmodule LeptonBuild.Image do
     brcmfmac brcmfmac-cyw brcmfmac-bca brcmfmac-wcc
   )
 
+  # Containers (Lepton.Docker, the docker app): Docker's bridge network and
+  # the veth pairs that join containers to it, and the NAT and filtering
+  # its iptables (nftables underneath) sets up for them. (overlay is
+  # above; the Asahi image ships every module.)
+  @container_modules ~w(
+    bridge br_netfilter veth nfnetlink nf_tables nft_compat nft_chain_nat nft_ct nft_masq nft_nat
+    nft_reject_inet nft_fib_inet nf_nat nf_conntrack
+    xt_MASQUERADE xt_addrtype xt_conntrack xt_nat xt_comment xt_mark xt_tcpudp ipt_REJECT ip6t_REJECT
+    macvlan ipvlan vxlan
+  )
+
   # The musl-linked programs (Alpine), kept apart from ERTS's glibc
   # libraries: binaries in /usr/libexec/lepton, libraries in /usr/lib/musl.
   # ({package, path in it}; installed as /usr/libexec/lepton/BASENAME)
@@ -637,7 +648,7 @@ defmodule LeptonBuild.Image do
     root = modules_root(src, kver)
 
     deps = module_deps(root)
-    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @input_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules)
+    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @input_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules ++ @container_modules)
     shipped = MapSet.new(wanted, &module_name/1)
 
     # Aliases of the shipped modules only, for loading drivers by hardware

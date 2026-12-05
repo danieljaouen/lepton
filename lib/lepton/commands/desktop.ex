@@ -779,6 +779,7 @@ defmodule Lepton.Commands.Desktop do
       case result do
         :ok ->
           IO.puts(ctx, "Installed #{name}.")
+          if name == "docker", do: docker_installed(ctx)
 
           case Lepton.Apps.Packages.definition(name) do
             %{commands: [_ | _] = cmds} ->
@@ -1485,6 +1486,28 @@ defmodule Lepton.Commands.Desktop do
         end
 
         0
+    end
+  end
+
+  # Docker, just installed: its service on (now and at boot), and what to do next.
+  defp docker_installed(ctx) do
+    IO.puts(ctx, "Starting the docker service...")
+
+    case Lepton.Docker.installed() do
+      {:ok, how} ->
+        IO.puts(ctx, """
+        Docker #{Lepton.Docker.version()} is #{if how == :running, do: "running", else: "starting (svc logs docker: what it says)"}, and starts at boot.
+
+          docker run --rm hello-world      try it
+          docker compose up -d             a Compose project, in its folder
+          dockerd                          how it is, and where images are kept
+          sudo svc stop docker             stop it (sudo svc disable docker: not at boot)
+
+        Root and the sudo group can use docker.\
+        """)
+
+      {:error, e} ->
+        IO.err(ctx, "app: the docker service didn't start: #{e} (svc logs docker)")
     end
   end
 end

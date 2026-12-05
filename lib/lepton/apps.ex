@@ -201,6 +201,19 @@ defmodule Lepton.Apps do
       exe: nil,
       gtk: false
     },
+    # Not a program you open: Docker Engine (dockerd, containerd, runc,
+    # iptables for its networks), which Lepton.Docker runs as the docker
+    # service, and its CLI with Compose and Buildx, which Lepton's
+    # `docker` runs (for root and the sudo group).
+    "docker" => %{
+      title: "Docker",
+      summary: "Docker Engine: containers (docker, docker compose, docker buildx)",
+      packages: ["docker", "docker-cli-compose", "docker-cli-buildx"],
+      exclude: ~r/^(busybox.*|openrc.*|.*-openrc)$/,
+      main: "docker-engine",
+      exe: nil,
+      gtk: false
+    },
     "postgresql" => %{
       title: "PostgreSQL",
       summary: "the PostgreSQL database",
@@ -278,6 +291,7 @@ defmodule Lepton.Apps do
     if installed?(name) do
       if name == "postgresql", do: Lepton.Postgres.unlink_tools()
       if name == "claude-code", do: File.rm_rf(Lepton.ClaudeCode.dir())
+      if name == "docker", do: Lepton.Docker.removed()
       File.rm_rf(dir(name))
       File.rm_rf(staged_dir(name))
       File.rm(checked_file(name))
@@ -556,6 +570,9 @@ defmodule Lepton.Apps do
   # -- setup: what the packages' install triggers would do ---------------------------------------------
 
   defp setup("postgresql", _prefix), do: Lepton.Postgres.prepare()
+
+  # (Compose and Buildx where the CLI looks for them)
+  defp setup("docker", prefix), do: Lepton.Docker.plugins(prefix)
 
   # Vulkan's loader finds drivers by their JSON files, which name the
   # library by an absolute path (/usr/lib/...): one naming it alone, found
