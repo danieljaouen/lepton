@@ -173,7 +173,10 @@ defmodule Lepton.Rsync do
     places = Enum.map(sources, &locate/1)
     # The wire carries no owners, groups or devices: Lepton's files all
     # belong to its one system user, and these aren't asked for remotely.
-    wire_opts = %{o | owner: false, group: false, devices: false}
+    # -z: Lepton's own transfers aren't compressed, so neither side
+    # compresses (the client decoding compressed data the other side
+    # never sent read nonsense: "block 1929379843 is outside the file").
+    wire_opts = %{o | owner: false, group: false, devices: false, compress: false}
 
     case {locate(dest), Enum.uniq(for({:remote, h, _} <- places, do: h))} do
       {{:remote, _, _}, [_ | _]} ->

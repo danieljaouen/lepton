@@ -193,6 +193,27 @@ defmodule Lepton.RsyncTest do
       assert snapshot(Path.join(b, "back")) == snapshot(Path.join(home, "copy"))
     end
 
+    test "-z: pull, push and a local copy (Lepton's transfers aren't compressed, on both sides)", %{b: b, home: home, client: client, port: port} do
+      e = "-e 'ssh -p #{port} -o StrictHostKeyChecking=no'"
+      File.mkdir_p!(Path.join(home, "src"))
+      tree(Path.join(home, "src/words"))
+      # (as `rsync -raz neo:~/src/words words`: it read "block 1929379843 is outside the file")
+      assert {_, 0} = sh("rsync -raz #{e} alice@127.0.0.1:~/src/words #{b}/pulled", home: client)
+      assert snapshot(Path.join(b, "pulled/words")) == snapshot(Path.join(home, "src/words"))
+      # again, with a changed file: its differences, from blocks of the old one
+      File.write!(Path.join(home, "src/words/sub/b.txt"), String.duplicate("bee ", 2000) <> "and more")
+      assert {_, 0} = sh("rsync -raz #{e} alice@127.0.0.1:~/src/words #{b}/pulled", home: client)
+      assert snapshot(Path.join(b, "pulled/words")) == snapshot(Path.join(home, "src/words"))
+
+      assert {_, 0} = sh("rsync -az #{e} #{b}/src/ alice@127.0.0.1:pushed/", home: client)
+      File.write!(Path.join(b, "src/sub/b.txt"), "changed " <> String.duplicate("bee ", 2000))
+      assert {_, 0} = sh("rsync -az #{e} #{b}/src/ alice@127.0.0.1:pushed/", home: client)
+      assert snapshot(Path.join(home, "pushed")) == snapshot(Path.join(b, "src"))
+
+      assert {_, 0} = sh("rsync -az #{b}/src/ #{b}/local/", home: client)
+      assert snapshot(Path.join(b, "local")) == snapshot(Path.join(b, "src"))
+    end
+
     test "host:~/path and globs expand on the other machine; ~/.ssh/config's alias, port and options apply",
          %{b: b, home: home, client: client, port: port} do
       File.mkdir_p!(Path.join(home, "Downloads"))
