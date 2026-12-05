@@ -88,6 +88,17 @@ An interactive session uses the full terminal and follows window resizes
 (serial terminals too). Type `~.` at the start of a line to disconnect.
 `-T` skips the terminal, and `-t` asks for one even with a command.
 
+When a connection fails, or does something you didn't expect, `ssh -v`
+shows what happened, as OpenSSH's `debug1:` lines on standard error:
+
+- the settings `~/.ssh/config` gave the host;
+- the keys it found;
+- the way it connected (directly, or through a jump host, a proxy
+  command or the proxy chain);
+- the server's software, and the algorithms agreed on;
+- the host key, and whether it's known;
+- the key offered, the login, the command, and its exit status.
+
 ## ~/.ssh/config
 
 `Host` blocks with patterns (`*`, `?`, `!negation`) and the first value

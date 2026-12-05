@@ -5,7 +5,7 @@ defmodule Lepton.SSH.CLI do
 
   # -- ssh -----------------------------------------------------------------------------------
 
-  @ssh_usage "usage: ssh [-p PORT] [-i KEY] [-l USER] [-J JUMP[,JUMP...]] [-o OPTION=VALUE] [-W HOST:PORT] [-T|-t] DESTINATION [COMMAND...]"
+  @ssh_usage "usage: ssh [-p PORT] [-i KEY] [-l USER] [-J JUMP[,JUMP...]] [-o OPTION=VALUE] [-W HOST:PORT] [-T|-t] [-v] DESTINATION [COMMAND...]"
 
   def ssh(args, ctx) do
     case ssh_args(args, %{}) do
@@ -16,7 +16,9 @@ defmodule Lepton.SSH.CLI do
 
   # Options come before the destination; everything after it is the command.
   defp ssh_args([flag, v | rest], o) when flag in ~w(-p -i -l -o -J -W), do: ssh_args(rest, Map.update(o, flag, [v], &(&1 ++ [v])))
-  defp ssh_args([flag | rest], o) when flag in ~w(-T -t -q -v -n -A -x -4 -6), do: ssh_args(rest, Map.put(o, flag, true))
+  defp ssh_args([flag | rest], o) when flag in ~w(-T -t -q -n -A -x -4 -6), do: ssh_args(rest, Map.put(o, flag, true))
+  # -v, and -vv / -vvv as OpenSSH (more detail there; the same here)
+  defp ssh_args([flag | rest], o) when flag in ~w(-v -vv -vvv), do: ssh_args(rest, Map.put(o, "-v", true))
   defp ssh_args(["-" <> _ = flag | _], _o), do: {:error, flag}
   defp ssh_args(rest, o), do: {:ok, o, rest}
 
@@ -30,7 +32,8 @@ defmodule Lepton.SSH.CLI do
       local_user: ctx.user,
       port: o["-p"] && String.to_integer(List.last(o["-p"])),
       identity: Enum.map(o["-i"] || [], &Ctx.path(ctx, &1)),
-      on_unknown: if(ctx.tty, do: &confirm_host(ctx, &1, &2))
+      on_unknown: if(ctx.tty, do: &confirm_host(ctx, &1, &2)),
+      verbose: if(o["-v"], do: debug(ctx))
     ]
 
     copts = if strict != [], do: [{:strict, List.last(strict)} | copts], else: copts
@@ -52,7 +55,7 @@ defmodule Lepton.SSH.CLI do
       {:ok, conn, cfg} ->
         try do
           pty? = terminal?(ctx) and !o["-T"] and (command == "" or o["-t"] == true)
-          session(ctx, conn, command, pty?, cfg)
+          session(ctx, conn, command, pty?, cfg, copts[:verbose] || fn _ -> :ok end)
         after
           SSH.close(conn)
         end
@@ -127,16 +130,20 @@ defmodule Lepton.SSH.CLI do
     end
   end
 
-  defp session(ctx, conn, command, pty?, cfg) do
+  defp session(ctx, conn, command, pty?, cfg, v) do
     {:ok, ch} = :ssh_connection.session_channel(conn, 30_000)
+    v.("channel " <> to_string(ch) <> ": new session")
+    v.(if command == "", do: "Requesting a shell", else: "Sending command: " <> command)
 
     if pty? do
       tty = ctx.tty
       {rows, cols} = TTY.size(tty)
+      v.("Requesting a terminal (" <> TTY.term(tty) <> ", " <> to_string(cols) <> "x" <> to_string(rows) <> ")")
       :ssh_connection.ptty_alloc(conn, ch, [term: String.to_charlist(TTY.term(tty)), width: cols, height: rows], 30_000)
       if start(conn, ch, command) do
         status = interactive(ctx, conn, ch)
         IO.err(ctx, "Connection to #{cfg.hostname} closed.")
+        v.("Exit status " <> to_string(status))
         status
       else
         IO.err(ctx, "ssh: the server refused the request")
@@ -145,13 +152,18 @@ defmodule Lepton.SSH.CLI do
     else
       if start(conn, ch, command) do
         send_stdin(ctx, conn, ch)
-        stream(ctx, conn, ch, nil)
+        status = stream(ctx, conn, ch, nil)
+        v.("Exit status " <> to_string(status))
+        status
       else
         IO.err(ctx, "ssh: the server refused the request")
         255
       end
     end
   end
+
+  # ssh -v: OpenSSH's "debug1: " lines, on standard error.
+  defp debug(ctx), do: fn line -> IO.err(ctx, "debug1: " <> line) end
 
   # Start a shell or a command on the channel; true once the server agrees.
   defp start(conn, ch, ""), do: :ssh_connection.shell(conn, ch) == :ok

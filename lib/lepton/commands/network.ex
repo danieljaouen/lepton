@@ -956,7 +956,7 @@ defmodule Lepton.Commands.Network do
   # -- SSH ------------------------------------------------------------------------------------
 
   defcmd "ssh", "OpenSSH-compatible client: remote shells and commands, keys from ~/.ssh",
-    usage: "ssh [-p PORT] [-i KEY] [-l USER] [-o StrictHostKeyChecking=VALUE] [-T|-t] [USER@]HOST [COMMAND...]" do
+    usage: "ssh [-p PORT] [-i KEY] [-l USER] [-J JUMP] [-o OPTION=VALUE] [-W HOST:PORT] [-T|-t] [-v] [USER@]HOST [COMMAND...]" do
     Lepton.SSH.CLI.ssh(args, ctx)
   end
 

@@ -292,10 +292,13 @@ defmodule Lepton.SSH do
     files = (opts[:identity] || []) ++ cfg.identity_files
     loaded = for f <- Enum.uniq(files), File.exists?(f), do: {f, load_key(f)}
     keys = for {_, {:ok, k}} <- loaded, do: k
+    v = opts[:verbose] || fn _ -> :ok end
+    verbose_setup(v, home, host, cfg, user, port, files, loaded)
     start()
 
     # The real port: through a tunnel, OTP sees a local one.
-    private = [host: cfg.hostname, port: port, keys: keys, known: cfg.known_hosts, strict: opts[:strict] || cfg.strict, ask: opts[:on_unknown], caller: self()]
+    names = for {f, {:ok, k}} <- loaded, into: %{}, do: {fingerprint(public(k)), f}
+    private = [host: cfg.hostname, port: port, keys: keys, known: cfg.known_hosts, strict: opts[:strict] || cfg.strict, ask: opts[:on_unknown], caller: self(), verbose: opts[:verbose], names: names, kexed: :atomics.new(1, [])]
 
     ssh_opts = [
       user: String.to_charlist(user),
@@ -314,9 +317,16 @@ defmodule Lepton.SSH do
     # handed a connected socket, so it always connects by address).
     result =
       case way(cfg, user, port, opts) do
-        :direct -> :ssh.connect(String.to_charlist(cfg.hostname), port, ssh_opts, opts[:timeout] || 30_000)
-        {:local, lport, cleanup} -> with_cleanup(:ssh.connect(~c"127.0.0.1", lport, ssh_opts, opts[:timeout] || 30_000), cleanup)
-        {:error, msg} -> {:error, {:proxy, msg}}
+        :direct ->
+          v.("Connecting to #{cfg.hostname}#{address(cfg.hostname)} port #{port}.")
+          :ssh.connect(String.to_charlist(cfg.hostname), port, ssh_opts, opts[:timeout] || 30_000)
+
+        {:local, lport, cleanup} ->
+          v.("Connecting to #{cfg.hostname} port #{port} through 127.0.0.1:#{lport}.")
+          with_cleanup(:ssh.connect(~c"127.0.0.1", lport, ssh_opts, opts[:timeout] || 30_000), cleanup)
+
+        {:error, msg} ->
+          {:error, {:proxy, msg}}
       end
 
     case result do
@@ -324,9 +334,11 @@ defmodule Lepton.SSH do
         {:error, msg}
 
       {:ok, conn} ->
+        verbose_connected(v, conn, user, cfg.hostname, port)
         {:ok, conn, %{cfg | user: user, port: port}}
 
       {:error, reason} ->
+        v.("Connection failed: #{if is_list(reason), do: to_string(reason), else: inspect(reason)}")
         receive do
           {:lepton_ssh_host_key, status, name, key} -> {:error, host_key_error(status, name, key)}
         after
@@ -335,16 +347,80 @@ defmodule Lepton.SSH do
     end
   end
 
+  # -- verbose (ssh -v): what OpenSSH's debug1 lines say ----------------------------------
+
+  defp verbose_setup(v, home, host, cfg, user, port, files, loaded) do
+    conf = Path.join(home, ".ssh/config")
+    v.("Lepton SSH client (OTP ssh #{Application.spec(:ssh, :vsn) || "?"})")
+    v.(if File.exists?(conf), do: "Reading configuration data #{conf}", else: "No configuration file #{conf}")
+    if cfg.hostname != host, do: v.("#{host}: HostName #{cfg.hostname}")
+    v.("Logging in as #{user}, port #{port}")
+    if cfg.proxy_command not in [nil, "none"], do: v.("ProxyCommand: #{cfg.proxy_command}")
+    if cfg.proxy_jump not in [nil, "none"], do: v.("ProxyJump: #{cfg.proxy_jump}")
+    v.("Known hosts files: #{Enum.join(cfg.known_hosts, " ")}")
+
+    for f <- Enum.uniq(files) do
+      case List.keyfind(loaded, f, 0) do
+        {_, {:ok, k}} -> v.("identity file #{f} type #{kind(public(k))} #{fingerprint(public(k))}")
+        {_, {:error, e}} -> v.("identity file #{f}: #{e}")
+        nil -> v.("identity file #{f}: not found")
+      end
+    end
+  end
+
+  # " [address]", for "Connecting to host [address] port 22."
+  defp address(host) do
+    case :inet.getaddr(String.to_charlist(host), :inet) do
+      {:ok, ip} -> if(to_string(:inet.ntoa(ip)) == host, do: "", else: " [#{:inet.ntoa(ip)}]")
+      _ -> ""
+    end
+  end
+
+  defp verbose_connected(v, conn, user, host, port) do
+    info = :ssh.connection_info(conn, [:server_version, :algorithms, :peer])
+
+    with {_, {_proto, version}} <- List.keyfind(info, :server_version, 0) do
+      v.("Remote software version #{version}")
+    end
+
+    with {_, algs} when is_list(algs) <- List.keyfind(info, :algorithms, 0) do
+      v.("kex: algorithm: #{algs[:kex]}")
+      v.("kex: host key algorithm: #{algs[:hkey]}")
+      v.("kex: server->client cipher: #{algs[:decrypt]} MAC: #{mac(algs[:recv_mac])} compression: #{algs[:decompress]}")
+      v.("kex: client->server cipher: #{algs[:encrypt]} MAC: #{mac(algs[:send_mac])} compression: #{algs[:compress]}")
+    end
+
+    peer =
+      case List.keyfind(info, :peer, 0) do
+        {_, {_, {ip, p}}} -> " ([#{:inet.ntoa(ip)}]:#{p})"
+        _ -> ""
+      end
+
+    v.("Authenticated to #{host}#{if peer == " ([#{host}]:#{port})", do: ":#{port}", else: peer} as #{user} using \"publickey\".")
+  catch
+    _, _ -> :ok
+  end
+
+  # (an AEAD cipher has no separate MAC)
+  defp mac(m) when m in [nil, :none, :"AEAD_AES_128_GCM", :"AEAD_AES_256_GCM"], do: "<implicit>"
+  defp mac(m), do: m
+
   # -- the way there: ProxyCommand, ProxyJump, a proxy chain, or directly ------------------
 
   defp way(cfg, user, port, opts) do
+    v = opts[:verbose] || fn _ -> :ok end
+
     cond do
-      cfg.proxy_command not in [nil, "none"] -> proxy_command(cfg.proxy_command, cfg, user, port, opts)
-      cfg.proxy_jump not in [nil, "none"] -> jump(cfg.proxy_jump, cfg.hostname, port, opts)
+      cfg.proxy_command not in [nil, "none"] -> (v.("Executing proxy command: #{cfg.proxy_command}"); proxy_command(cfg.proxy_command, cfg, user, port, opts))
+      cfg.proxy_jump not in [nil, "none"] -> (v.("Going through jump host(s) #{cfg.proxy_jump}"); jump(cfg.proxy_jump, cfg.hostname, port, opts))
       true ->
         case Lepton.Proxy.chain(cfg.hostname, :tcp, opts[:env] || %{}) do
-          [] -> :direct
-          hops -> with {:ok, sock} <- Lepton.Proxy.connect(cfg.hostname, port, hops), do: relay(sock)
+          [] ->
+            :direct
+
+          hops ->
+            v.("Going through the proxy chain (#{length(hops)} hop#{if length(hops) == 1, do: "", else: "s"}; see `proxy`)")
+            with {:ok, sock} <- Lepton.Proxy.connect(cfg.hostname, port, hops), do: relay(sock)
         end
     end
   end
@@ -696,18 +772,25 @@ defmodule Lepton.SSH.KeyCb do
       {:error, :scanned}
     else
       port = o[:port] || port
+      say(o, "Server host key: #{SSH.type(key)} #{SSH.fingerprint(key)}")
+      if o[:kexed], do: :atomics.put(o[:kexed], 1, 1)
 
       case SSH.host_key_status(name, port, key, o[:known]) do
         :known ->
+          say(o, "Host '#{SSH.host_name(name, port)}' is known and matches the #{SSH.kind(key)} host key.")
           true
 
         :changed ->
+          say(o, "Host '#{SSH.host_name(name, port)}': its key has CHANGED")
           send(o[:caller], {:lepton_ssh_host_key, :changed, SSH.host_name(name, port), key})
           {:error, :host_key_changed}
 
         :unknown ->
+          say(o, "Host '#{SSH.host_name(name, port)}' is not in the known hosts (#{Enum.join(o[:known], " ")})")
+
           if accept?(o, name, port, key) do
             SSH.add_known_host(hd(o[:known]), name, port, key)
+            say(o, "Added it to #{hd(o[:known])}")
             true
           else
             send(o[:caller], {:lepton_ssh_host_key, :unknown, SSH.host_name(name, port), key})
@@ -736,9 +819,23 @@ defmodule Lepton.SSH.KeyCb do
 
   @impl true
   def user_key(alg, opts) do
-    case Enum.find(opts[:key_cb_private][:keys], &SSH.signs?(&1, alg)) do
-      nil -> {:error, :no_key}
-      key -> {:ok, key}
+    o = opts[:key_cb_private]
+
+    case Enum.find(o[:keys], &SSH.signs?(&1, alg)) do
+      nil ->
+        {:error, :no_key}
+
+      key ->
+        # (OTP also asks before the key exchange, to know which algorithms it can use: not an offer)
+        if o[:verbose] && :atomics.get(o[:kexed], 1) == 1 do
+          fp = SSH.fingerprint(SSH.public(key))
+          say(o, "Offering public key: #{(o[:names] || %{})[fp] || "(key)"} #{SSH.kind(SSH.public(key))} #{fp} (#{alg})")
+        end
+
+        {:ok, key}
     end
   end
+
+  # ssh -v: a debug line, from the connection process.
+  defp say(o, line), do: if(o[:verbose], do: o[:verbose].(line))
 end

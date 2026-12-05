@@ -483,6 +483,36 @@ defmodule Lepton.SSHTest do
     assert {"ok\n", _, 0} = run("ssh -o StrictHostKeyChecking=accept-new -p #{port} git@127.0.0.1 echo ok", home, home)
     assert File.read!(Path.join(home, ".ssh/known_hosts")) == "[127.0.0.1]:#{port} #{SSH.public_line(host_key)}\n"
     assert {"again\n", _, 0} = run("ssh -p #{port} git@127.0.0.1 echo again", home, home)
+
+    # -v: what happened, as OpenSSH's debug1 lines, on standard error only.
+    File.write!(Path.join(home, ".ssh/config"), "Host srv\n  HostName 127.0.0.1\n  Port #{port}\n")
+    assert {"v\n", err, 0} = run("ssh -v git@srv echo v", home, home)
+    lines = String.split(err, "\n", trim: true)
+    assert Enum.all?(lines, &String.starts_with?(&1, "debug1: ")), err
+    assert err =~ "Reading configuration data #{home}/.ssh/config"
+    assert err =~ "srv: HostName 127.0.0.1"
+    assert err =~ "Logging in as git, port #{port}"
+    pub = File.read!(Path.join(home, ".ssh/id_ed25519.pub")) |> :ssh_file.decode(:openssh_key) |> hd() |> elem(0)
+    assert err =~ "identity file #{home}/.ssh/id_ed25519 type ED25519 #{SSH.fingerprint(pub)}"
+    assert err =~ "identity file #{home}/.ssh/id_rsa: not found"
+    assert err =~ "Connecting to 127.0.0.1 port #{port}."
+    assert err =~ "Server host key: ssh-ed25519 #{SSH.fingerprint(host_key)}"
+    assert err =~ "Host '[127.0.0.1]:#{port}' is known and matches the ED25519 host key."
+    assert err =~ "Offering public key: #{home}/.ssh/id_ed25519 ED25519"
+    assert err =~ ~r/kex: algorithm: \S+/
+    assert err =~ "Authenticated to 127.0.0.1:#{port} as git using \"publickey\"."
+    assert err =~ "Sending command: echo v"
+    assert err =~ "Exit status 0"
+    # (offered once, after the key exchange)
+    assert length(Regex.scan(~r/Offering public key/, err)) == 1
+
+    # -vv and -vvv are the same; a failure says why.
+    assert {_, err, 255} = run("ssh -vvv -p 1 git@127.0.0.1 true", home, home)
+    assert err =~ "debug1: Connecting to 127.0.0.1 port 1."
+    assert err =~ "debug1: Connection failed: "
+    assert err =~ "Connection refused"
+    # Without -v, none of it.
+    assert {"q\n", "", 0} = run("ssh -p #{port} git@127.0.0.1 echo q", home, home)
   end
 
   test "interactive ssh: host prompt, terminal size and resize, keys, ~. to disconnect" do

@@ -33,7 +33,12 @@ window resizes. Type `~.` at the start of a line to disconnect.
   and `%n` are the host, port, user and the name given.
 - `-T`: do not ask for a terminal.
 - `-t`: ask for a terminal even when running COMMAND.
-- `-q`, `-v`, `-n`, `-A`, `-x`, `-4`, `-6`: accepted for compatibility.
+- `-v`: verbose. Say what happens, on standard error, as OpenSSH's
+  `debug1:` lines: the settings from `~/.ssh/config` and the identity
+  files, how it connects, the server's version and the key exchange's
+  algorithms, the host key and whether it is known, the key offered,
+  and the command and its exit status. `-vv` and `-vvv` are the same.
+- `-q`, `-n`, `-A`, `-x`, `-4`, `-6`: accepted for compatibility.
 
 ## FILES
 
@@ -41,6 +46,7 @@ window resizes. Type `~.` at the start of a line to disconnect.
   `IdentityFile`, `StrictHostKeyChecking`, `UserKnownHostsFile`,
   `ProxyJump` and `ProxyCommand` (`none` to turn one off), as in
   OpenSSH.
+- `~/.ssh/known_hosts`: the hosts you have trusted.
 
 ## PROXIES
 
@@ -48,7 +54,6 @@ The way to the server is, first that applies: a ProxyCommand, a
 ProxyJump chain, the system's proxy chain (see `proxy`) or the
 `all_proxy` variable, or directly. Host keys are checked under the
 server's own name and port, whichever way the connection goes.
-- `~/.ssh/known_hosts`: the hosts you have trusted.
 
 ## EXIT STATUS
 
@@ -57,6 +62,7 @@ The exit status of the remote command, or 255 if the connection failed.
 ## EXAMPLES
 
     ssh -T git@github.com
+    ssh -v neo true
     ssh me@server
     ssh -p 2222 -i ~/.ssh/work_ed25519 me@server uptime
     ssh -J bastion me@server.internal
