@@ -61,7 +61,10 @@ appears.
   pressing the pad clicks (with two fingers on it, a right click).
   While you type, taps are ignored (for half a second after a key, as on
   a Mac), so a palm brushing the pad doesn't click; pressing the pad
-  still does.
+  still does. The pointer doesn't move during a tap (a finger tapping
+  wobbles a little): it starts moving once the finger has moved about
+  3 mm or stayed down a fifth of a second, so a tap on a small target,
+  like a tab's ×, clicks it.
   Scrolling follows `mouse scroll` (natural by default), and the
   pointer's speed `mouse speed` (or the Start menu's Settings). Laptops'
   built-in touchpads and touchscreens, which sit on an I2C bus rather

@@ -28,7 +28,12 @@ defmodule Lepton.Photon.Input do
   while typing isn't a click: one whose touch starts within half a second
   of a key press, or during which a key is pressed, is a palm resting by
   the keyboard (modifiers don't count, so Ctrl+tap still clicks).
-  Pressing the pad still clicks, and the pointer still moves. Touchpads on USB, Bluetooth and I2C
+  Pressing the pad still clicks, and the pointer still moves.
+  While a touch could still be a tap (down under 200 ms, moved under
+  18 pixels) the pointer stays put, and the movement held back is sent
+  once it can't be: a tapping finger's wobble doesn't move it off what
+  it taps.
+  Touchpads on USB, Bluetooth and I2C
   (laptops' built-in ones) all arrive the same way.
 
   Devices plugged in while Photon runs are picked up within a second.
@@ -270,7 +275,7 @@ defmodule Lepton.Photon.Input do
   # A touchpad's finger: where it was is kept from frame to frame.
   # (a finger put down starts from where it lands: no jump)
   def decode(@ev_key, @btn_touch, value, %{kind: :touchpad}, acc) do
-    acc = acc |> Map.put(:touch, value != 0) |> Map.delete(:last)
+    acc = acc |> Map.put(:touch, value != 0) |> Map.drop([:last, :held])
     # A touch starts a possible tap: when, how far it has moved, how many fingers.
     acc = if value != 0, do: Map.put(acc, :tap, %{t0: acc[:time], moved: 0, fingers: max(acc[:fingers] || 1, 1), pressed: false}), else: Map.put(acc, :lifted, true)
     {[], acc}
@@ -294,7 +299,8 @@ defmodule Lepton.Photon.Input do
   # The pad pressed (a clickpad) or its button: with two fingers on it, the right button.
   def decode(@ev_key, @btn_left, value, %{kind: :touchpad}, acc) when value in [0, 1] do
     as = if value == 1, do: (if (acc[:fingers] || 1) >= 2, do: @btn_right, else: @btn_left), else: acc[:pressed_as] || @btn_left
-    {[{:button, as, value == 1}], acc |> Map.put(:pressed_as, as) |> update_tap(&%{&1 | pressed: true})}
+    # (what a touch held back before the press is dropped: it clicks where the pointer is)
+    {[{:button, as, value == 1}], acc |> Map.put(:pressed_as, as) |> Map.delete(:held) |> update_tap(&%{&1 | pressed: true})}
   end
 
   def decode(@ev_key, code, value, _dev, acc) when value in [0, 1] do
@@ -337,15 +343,16 @@ defmodule Lepton.Photon.Input do
 
     # One finger points; two scroll, a wheel step per @scroll_px (a finger
     # moving down is the wheel turning down: Photon makes it natural).
-    {moved, scroll} =
+    {moved, scroll, held} =
       cond do
-        {dx, dy} == {0, 0} -> {[], acc[:scroll] || {0, 0}}
-        (acc[:fingers] || 1) >= 2 -> scroll_steps(acc[:scroll] || {0, 0}, dx, dy)
-        true -> {[{:motion, dx, dy}], {0, 0}}
+        {dx, dy} == {0, 0} -> {[], acc[:scroll] || {0, 0}, acc[:held]}
+        (acc[:fingers] || 1) >= 2 -> Tuple.insert_at(scroll_steps(acc[:scroll] || {0, 0}, dx, dy), 2, nil)
+        true -> point(acc, dx, dy)
       end
 
     {taps, acc} = if acc[:lifted], do: tap(acc), else: {[], acc}
     keep = Map.take(acc, [:fingers, :tap, :pressed_as, :time])
+    keep = if held && acc[:touch] != false, do: Map.put(keep, :held, held), else: keep
     {moved ++ events ++ taps, Map.merge(keep, %{touch: Map.get(acc, :touch, true), last: if(x, do: {x, y}), scroll: scroll})}
   end
 
@@ -361,6 +368,22 @@ defmodule Lepton.Photon.Input do
 
   defp update_tap(%{tap: %{} = t} = acc, f), do: %{acc | tap: f.(t)}
   defp update_tap(acc, _f), do: acc
+
+  # One finger points. While the touch could still be a tap (down less
+  # than @tap_ms, moved no more than @tap_px) its movement is held back:
+  # a finger tapping wobbles, and the pointer would slip off what it
+  # taps. A tap then clicks where the pointer was; a touch that turns
+  # out to be a movement sends what was held at once, so none is lost.
+  defp point(acc, dx, dy) do
+    {hx, hy} = acc[:held] || {0, 0}
+    {dx, dy} = {hx + dx, hy + dy}
+    if holding?(acc), do: {[], {0, 0}, {dx, dy}}, else: {[{:motion, dx, dy}], {0, 0}, nil}
+  end
+
+  defp holding?(%{tap: %{t0: t0, moved: moved, pressed: false}, time: t}) when is_integer(t0) and is_integer(t),
+    do: t - t0 < @tap_ms and moved <= @tap_px
+
+  defp holding?(_acc), do: false
 
   # Whole wheel steps out of what two fingers moved; the rest is kept for
   # the next frame. Mostly vertical scrolls vertically, else sideways.

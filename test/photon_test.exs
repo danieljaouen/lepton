@@ -208,6 +208,29 @@ defmodule Lepton.PhotonTest do
     {[{:motion, _, _}], acc} = feed.([{3050, 3, 0, 300}, {3050, 0, 0, 0}], acc)
     assert {[], acc} = feed.(up.(3100, 0x145), acc)
 
+    # A tapping finger wobbles: the pointer stays put (nothing to slip off
+    # the tab's ×) and the tap clicks where it is.
+    {[], acc} = feed.(down.(3200, 0x145, 100, 100), acc)
+    assert {[], acc} = feed.([{3230, 3, 0, 102}, {3230, 3, 1, 99}, {3230, 0, 0, 0}], acc)
+    assert {[], acc} = feed.([{3260, 3, 0, 103}, {3260, 0, 0, 0}], acc)
+    {taps, acc} = feed.(up.(3290, 0x145), acc)
+    assert taps == click.(0x110)
+    # A movement starting slowly loses nothing: what was held comes with
+    # the first frame past the tap's limit (here 5 + 26 units: 18.6 px).
+    {[], acc} = feed.(down.(3400, 0x145, 100, 100), acc)
+    {[], acc} = feed.([{3420, 3, 0, 105}, {3420, 0, 0, 0}], acc)
+    {[{:motion, dx, +0.0}], acc} = feed.([{3440, 3, 0, 131}, {3440, 0, 0, 0}], acc)
+    assert_in_delta dx, 18.6, 0.001
+    {[{:motion, dx, _}], acc} = feed.([{3460, 3, 0, 135}, {3460, 0, 0, 0}], acc)
+    assert_in_delta dx, 2.4, 0.001
+    assert {[], acc} = feed.(up.(3480, 0x145), acc)
+    # Or once the touch is too long to be a tap.
+    {[], acc} = feed.(down.(3500, 0x145, 100, 100), acc)
+    {[], acc} = feed.([{3550, 3, 0, 105}, {3550, 0, 0, 0}], acc)
+    {[{:motion, dx, _}], acc} = feed.([{3750, 3, 0, 106}, {3750, 0, 0, 0}], acc)
+    assert_in_delta dx, 3.6, 0.001
+    assert {[], acc} = feed.(up.(3800, 0x145), acc)
+
     # Two fingers: a tap is a right click; three, a middle click.
     {[], acc} = feed.(down.(4000, 0x14D, 100, 100), acc)
     {taps, acc} = feed.(up.(4090, 0x14D), acc)
