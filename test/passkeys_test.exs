@@ -285,14 +285,6 @@ defmodule Lepton.PasskeysTest do
     assert as[4]["name"] == "alice"
     assert_received {:asked, :register}
     assert_received {:asked, :sign_in}
-
-    # The log: each request, and its answer; no secrets.
-    log = Enum.join(Lepton.Passkeys.Log.lines(path), "\n")
-    assert log =~ "the virtual key is ready: " <> node
-    assert log =~ "makeCredential rp=example.com user=alice algs=-7 exclude=0 rk=true"
-    assert log =~ ~r/  makeCredential: ok \(\d+ bytes\) after \d+ ms/
-    assert log =~ "getAssertion rp=example.com allow=0"
-    refute log =~ "passkey_key"
     Device.stop(dev)
     assert Enum.any?(1..30, fn _ -> Process.sleep(100); not File.exists?(node) end), "the device stayed"
   end
@@ -317,39 +309,5 @@ defmodule Lepton.PasskeysTest do
     Vault.lock("root", path)
     assert {:ok, _} = call(1, blink, ctx(path, :deny))
     refute_received {:asked, _}
-  end
-
-  test "the log: requests and answers in words, no secrets; kept short; cleared" do
-    alias Lepton.Passkeys.Log
-    params = CBOR.encode(%{1 => cdh(), 2 => %{"id" => "x.com", "name" => "X"}, 3 => %{"id" => {:bytes, "u"}, "name" => "bob"}, 4 => [%{"alg" => -8, "type" => "public-key"}, %{"alg" => -7, "type" => "public-key"}], 5 => [%{"id" => {:bytes, "c"}}], 6 => %{"credProtect" => 2, "hmac-secret" => true}, 7 => %{"rk" => true}, 8 => {:bytes, "t"}, 9 => 1})
-    line = Log.request(1, params)
-    assert line == "makeCredential rp=x.com user=bob algs=-8,-7 exclude=1 ext=credProtect,hmac-secret rk=true pinUvAuthParam (protocol 1)"
-    assert Log.request(2, CBOR.encode(%{1 => "x.com", 2 => cdh(), 3 => [%{}, %{}], 5 => %{"up" => false}})) == "getAssertion rp=x.com allow=2 up=false"
-    assert Log.request(4, "") == "getInfo"
-    assert Log.request(0x0B, "") == "selection"
-    assert Log.request(1, "\xff\xff") =~ "not CBOR"
-    assert Log.answer(<<0, 1, 2, 3>>) == "ok (3 bytes)"
-    assert Log.answer(<<0x2E>>) == "no credentials (0x2E)"
-    assert Log.answer(<<0x99>>) == "status 0x99 (0x99)"
-
-    path = Path.join(tmp_dir("passkeys-log"), ".vault/vault")
-    assert Log.lines(path) == []
-    :ok = Log.add(path, "first")
-    assert [l] = Log.lines(path)
-    assert l =~ ~r/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d first$/
-    assert Bitwise.band(File.stat!(Log.path(path)).mode, 0o777) == 0o600
-    big = String.duplicate("y", 1000)
-    for _ <- 1..300, do: Log.add(path, big)
-    assert File.stat!(Log.path(path)).size <= 256 * 1024
-    assert Enum.all?(Log.lines(path), &String.ends_with?(&1, big))
-    assert length(Log.lines(path, 5)) == 5
-
-    # `vault passkeys`
-    env = %{"VAULT_FILE" => path}
-    {out, 0} = sh("vault passkeys", env: env)
-    assert out =~ "Virtual security key:" and out =~ "the last 40"
-    {_, 0} = sh("vault passkeys clear", env: env)
-    {out, 0} = sh("vault passkeys", env: env)
-    assert out =~ "Nothing logged yet"
   end
 end

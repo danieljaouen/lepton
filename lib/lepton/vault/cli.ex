@@ -3,7 +3,7 @@ defmodule Lepton.Vault.CLI do
 
   alias Lepton.{Ctx, IO, Style, Vault}
 
-  @usage "vault [status] | init | unlock [-t MIN] | lock | list [-t TAG] [QUERY] | show [-r] ITEM | get ITEM [FIELD] | copy ITEM [FIELD] | otp ITEM | add [-k KIND] [-g] [-n LEN] [-p] TITLE [FIELD=VALUE...] | edit [-g] [-p] ITEM [FIELD=VALUE...] | rm ITEM | generate [-n LEN] [-S] [-c] | audit | passwd | upgrade | import FILE | export [--csv] | passkeys [clear] | gui"
+  @usage "vault [status] | init | unlock [-t MIN] | lock | list [-t TAG] [QUERY] | show [-r] ITEM | get ITEM [FIELD] | copy ITEM [FIELD] | otp ITEM | add [-k KIND] [-g] [-n LEN] [-p] TITLE [FIELD=VALUE...] | edit [-g] [-p] ITEM [FIELD=VALUE...] | rm ITEM | generate [-n LEN] [-S] [-c] | audit | passwd | upgrade | import FILE | export [--csv] | gui"
 
   def usage, do: @usage
 
@@ -32,8 +32,6 @@ defmodule Lepton.Vault.CLI do
       ["upgrade"] -> upgrade(ctx, path)
       ["import", file] -> import(ctx, path, file)
       ["export" | rest] -> export(ctx, path, rest)
-      ["passkeys"] -> passkeys(ctx, path)
-      ["passkeys", "clear"] -> (Lepton.Passkeys.Log.clear(path); 0)
       ["gui"] -> gui(ctx)
       _ -> fail(ctx, "usage: " <> @usage, 2)
     end
@@ -425,34 +423,6 @@ defmodule Lepton.Vault.CLI do
       IO.write(ctx, if("--csv" in rest, do: Vault.to_csv(items), else: Vault.to_json(items)))
       0
     end)
-  end
-
-  # The virtual security key, and the log of what Firefox asked it.
-  defp passkeys(ctx, path) do
-    user = Lepton.Users.lookup(ctx.user)
-
-    key =
-      with %{uid: uid} <- user,
-           true <- Process.whereis(Lepton.Passkeys.Registry) != nil,
-           [{pid, _}] <- Registry.lookup(Lepton.Passkeys.Registry, uid) do
-        Lepton.Passkeys.Device.hidraw(pid)
-      else
-        _ -> nil
-      end
-
-    IO.puts(ctx, if(key, do: "Virtual security key: #{key}", else: "Virtual security key: not running (Firefox starts it)"))
-    log = Lepton.Passkeys.Log.path(path)
-
-    case Lepton.Passkeys.Log.lines(path, 40) do
-      [] ->
-        IO.puts(ctx, "Nothing logged yet (#{log}).")
-
-      lines ->
-        IO.puts(ctx, "What Firefox asked it, and its answers (the last #{length(lines)}; all in #{log}):")
-        Enum.each(lines, &IO.puts(ctx, &1))
-    end
-
-    0
   end
 
   defp gui(ctx) do

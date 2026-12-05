@@ -152,10 +152,7 @@ for a passkey you made on your phone), Firefox says so. There is no
 prompt, and the site may say only that it failed. Signing in another
 way, such as an authenticator app, gets you past that.
 
-If a site says "something went wrong" when you make or use a passkey,
-run `vault passkeys`. It shows what the site asked Lepton's key and how
-the key answered (no secrets), which is what a bug report needs. Some
-sites, such as Google, decide by the browser that it can't use
+Some sites, such as Google, decide by the browser that it can't use
 passkeys. Firefox on Linux has no passkey store of its own, so they
 don't offer one. Most of these sites let you add a "security key" for
 two-step verification instead, and that works.

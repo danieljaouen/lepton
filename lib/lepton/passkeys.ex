@@ -35,7 +35,6 @@ defmodule Lepton.Passkeys do
   to see the key answer, is answered at once: nothing asked, nothing kept.
 
   The signature counter stays 0, as passkeys' do (they may be copied).
-  What the key is asked, and answers, is logged (`Lepton.Passkeys.Log`).
   """
 
   alias Lepton.{CBOR, Vault}
