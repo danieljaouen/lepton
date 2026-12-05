@@ -484,6 +484,44 @@ defmodule Lepton.Commands.Network do
     end)
   end
 
+  defcmd "dns", "the DNS servers the system asks: DHCP's, or your own (kept across reboots)",
+    usage: "dns [set SERVER... | dhcp]" do
+    alias Lepton.Net.DNS
+
+    case args do
+      [] ->
+        dns_show(ctx, DNS.current())
+
+      ["show"] ->
+        dns_show(ctx, DNS.current())
+
+      ["set" | servers] when servers != [] ->
+        case Enum.reject(servers, &DNS.parse/1) do
+          [] ->
+            if Lepton.Users.root?(ctx), do: dns_show(ctx, DNS.set(Enum.map(servers, &DNS.parse/1))), else: Lepton.Users.denied(ctx, "dns set")
+
+          bad ->
+            IO.err(ctx, "dns: not an IP address: #{Enum.join(bad, ", ")} (servers are given by address: dns set 1.1.1.1 9.9.9.9)")
+            1
+        end
+
+      [back] when back in ["dhcp", "auto", "reset"] ->
+        if Lepton.Users.root?(ctx), do: dns_show(ctx, DNS.use_dhcp()), else: Lepton.Users.denied(ctx, "dns dhcp")
+
+      _ ->
+        IO.err(ctx, "usage: dns [set SERVER... | dhcp]")
+        2
+    end
+  end
+
+  defp dns_show(ctx, cur) do
+    servers = if cur.servers == [], do: "(none yet)", else: Enum.map_join(cur.servers, " ", &Lepton.Net.DNS.format/1)
+    from = if cur.source == :custom, do: "yours (dns set; dns dhcp goes back to DHCP's)", else: "from DHCP"
+    IO.puts(ctx, "servers: #{servers}\n         #{from}")
+    if cur.search != [], do: IO.puts(ctx, "search:  #{Enum.join(cur.search, " ")}")
+    0
+  end
+
   defcmd "nslookup", "query DNS", usage: "nslookup NAME", aliases: ["host"] do
     case args do
       [name | _] ->

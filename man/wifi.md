@@ -15,7 +15,10 @@ Looking and scanning are for everyone; connecting and forgetting take
   are asked for the passphrase if you leave it out (Enter for an open
   network); a saved network needs none.
 - `forget [SSID]`: forget a saved network (all of them with no SSID).
-- `setup`: choose a network from a list and connect, interactively.
+- `setup`: choose a network from a list of those around (arrow keys or
+  its number, then Enter; `r` scans again; "Other network" to type a
+  name) and connect, interactively. Lepton asks the same at startup when
+  nothing is saved.
 
 ## EXAMPLES
 

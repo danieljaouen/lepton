@@ -5,7 +5,8 @@ defmodule Lepton.Net do
     * `Lepton.Net.Netlink` - rtnetlink (`AF_NETLINK`) messages to bring links
       up, add addresses and routes (what `ip link/addr/route` do)
     * `Lepton.Net.DHCP` - a DHCPv4 client over UDP
-    * DNS via Erlang's resolver, configured from the DHCP lease
+    * DNS via Erlang's resolver: DHCP's servers, or your own
+      (`Lepton.Net.DNS`)
 
   At boot `start_background/0` configures every ethernet interface with
   DHCP without delaying the login prompt.
@@ -32,6 +33,8 @@ defmodule Lepton.Net do
       # Let unprivileged-style ICMP echo sockets work for `ping`.
       File.write("/proc/sys/net/ipv4/ping_group_range", "0 2147483647")
       Netlink.link_up("lo")
+      # (servers of your own, at once: before any network is up)
+      Lepton.Net.DNS.apply()
       wait_for_ethernet(30)
 
       for iface <- ethernet_interfaces() do
@@ -65,22 +68,10 @@ defmodule Lepton.Net do
          {:ok, lease} <- DHCP.request(iface),
          :ok <- Netlink.add_address(iface, lease.ip, lease.prefix),
          :ok <- if(lease.router, do: Netlink.add_default_route(iface, lease.router), else: :ok) do
-      configure_dns(lease.dns, lease.domain)
       record(iface, lease)
+      Lepton.Net.DNS.apply()
       {:ok, lease}
     end
-  end
-
-  def configure_dns(servers, domain) do
-    resolv =
-      (if domain, do: "search #{domain}\n", else: "") <>
-        Enum.map_join(servers, "", &"nameserver #{format_ip(&1)}\n")
-
-    File.write("/etc/resolv.conf", resolv)
-    :inet_db.set_lookup([:file, :dns])
-    for ns <- servers, do: :inet_db.add_ns(ns)
-    if domain, do: :inet_db.add_search(String.to_charlist(domain))
-    :ok
   end
 
   def format_ip(nil), do: "-"

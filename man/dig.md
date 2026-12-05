@@ -52,4 +52,4 @@ dig cloudflare.com HTTPS +short
 
 ## SEE ALSO
 
-nslookup(1), whois(1), ping(1), ip(1)
+dns(1), nslookup(1), whois(1), ping(1), ip(1)

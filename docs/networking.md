@@ -13,7 +13,7 @@ network card is virtio, configured this way automatically.
 
 Everything is done from Elixir: links, addresses and routes are set over
 rtnetlink through `:socket`, the DHCP client is written in Elixir, DNS
-uses Erlang's resolver, and TLS uses `:ssl` with the bundled CA
+uses Erlang's resolver (see [DNS servers](#dns-servers)), and TLS uses `:ssl` with the bundled CA
 certificates.
 
 ## Looking around
@@ -66,6 +66,27 @@ On a network that only reaches the internet through a proxy, set it
 with `sudo proxy set http://proxy:3128`: see [proxies](proxy.html). `nc`
 connects to any TCP port (`nc -z host 22` checks it's open).
 
+## DNS servers
+
+Names are looked up in `/etc/hosts` first, then by asking DNS servers:
+the ones DHCP gives as each network comes up (usually your router), or
+servers of your own:
+
+```sh
+dns                            # the servers in use, and where they come from
+sudo dns set 1.1.1.1 1.0.0.1   # yours, in this order (IPv6 addresses too)
+sudo dns dhcp                  # back to DHCP's
+```
+
+Servers you set are used by everything: Lepton's own commands through
+Erlang's resolver, and native programs (Firefox, nmap), `dig` and
+`nslookup` through `/etc/resolv.conf`. They're kept across reboots and
+reconnects, until `dns dhcp`; DHCP's search domain is kept with them.
+Don't edit `/etc/resolv.conf` itself: Lepton writes it again at every
+boot and whenever a network comes up. To give one name an address of
+your own, add it to `/etc/hosts` (kept on an installed system). To ask
+another server just once: `dig @9.9.9.9 example.com`.
+
 ## Remote machines
 
 `ssh` logs in to other machines and runs commands on them, with keys from
@@ -96,7 +117,11 @@ Saved networks are kept in `/var/lib/lepton/wpa_supplicant.conf` (in
 wpa_supplicant's format) with each passphrase stored only as its WPA PSK.
 An installed system keeps them and reconnects at boot. With Wi-Fi hardware
 and nothing saved, Lepton asks for a network at startup (`sudo wifi setup`
-asks again). Saved networks are system settings: changing them takes
+asks again): it scans and lists the networks around, strongest first,
+with their signal and security. Pick one with the arrow keys (or its
+number) and Enter, and type its passphrase (none for an open network);
+`r` scans again, "Other network" lets you type a name (a hidden
+network), Esc skips. When the scan finds nothing, you type the name. Saved networks are system settings: changing them takes
 [sudo](users.html).
 
 ### On the classic desktop
@@ -140,4 +165,4 @@ as soon as they're plugged in. See [USB, hubs and displays](usb.html).
 `wifi` reports when no adapter is present. Enterprise (802.1X) and
 WPA3-only networks aren't supported, and neither are hidden networks.
 
-<!-- commands: ip ifconfig ss dhclient ping traceroute nslookup dig whois curl wget www httpd wifi -->
+<!-- commands: ip ifconfig ss dhclient dns ping traceroute nslookup dig whois curl wget www httpd wifi -->
