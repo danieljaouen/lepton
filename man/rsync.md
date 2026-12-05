@@ -6,7 +6,11 @@ skipped; a changed file is updated by sending just its differences, so
 syncing a big directory again is quick.
 
 SOURCE and DEST are local paths or, for another machine, `[USER@]HOST:PATH`
-reached over SSH (with your keys, as `ssh` uses them). The other machine
+reached over SSH (with your keys and `~/.ssh/config`, as `ssh` uses
+them). In the remote PATH, a leading `~` and the wildcards `*`, `?` and
+`[...]` are expanded by the other machine (`neo:~/Downloads/*.HEIC`,
+quoted so the local shell leaves the `*`); any other character, a space
+too, is part of the name. The other machine
 needs `rsync`: Linux and macOS have it, and so does Lepton, so a Mac can
 sync to Lepton too, through its SSH server (`sshd`).
 
@@ -70,6 +74,8 @@ old, 12 if the connection broke, 23 if some files were not transferred,
     rsync -av ~/notes/ /media/USB/notes/          # back up to a USB drive
     rsync -av --delete src/ me@server:src/       # mirror to another machine
     rsync -avz me@mac:Projects/app/ ~/app/        # fetch from a Mac
+    rsync neo:~/Downloads/photo.HEIC ~/Pictures/  # neo's ~, from ~/.ssh/config
+    rsync 'neo:~/Downloads/*.HEIC' ~/Pictures/    # a wildcard, matched on neo
     rsync -avn --delete src/ backup/              # see what would change
 
 From a Mac, to Lepton (with `sshd` enabled):
@@ -78,4 +84,4 @@ From a Mac, to Lepton (with `sshd` enabled):
 
 ## SEE ALSO
 
-cp(1), ssh(1), sshd(1), https://trylepton.app/docs/rsync.html
+cp(1), scp(1), ssh(1), sshd(1), https://trylepton.app/docs/rsync.html

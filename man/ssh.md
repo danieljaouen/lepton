@@ -19,7 +19,8 @@ window resizes. Type `~.` at the start of a line to disconnect.
 
 - `-p PORT`: connect to PORT (default 22).
 - `-i KEY`: try the private key in file KEY (may be repeated).
-- `-l USER`: log in as USER (or write `USER@HOST`).
+- `-l USER`: log in as USER (or write `USER@HOST`). With neither, nor a
+  `User` in `~/.ssh/config`, your own user name.
 - `-o StrictHostKeyChecking=VALUE`: `ask` (the default), `accept-new`
   or `no` (add new hosts without asking) or `yes` (refuse unknown
   hosts).
@@ -63,4 +64,4 @@ The exit status of the remote command, or 255 if the connection failed.
 
 ## SEE ALSO
 
-ssh-keygen(1), ssh-keyscan(1), sshd(1), rsync(1), proxy(1), nc(1), git(1), gh(1)
+ssh-keygen(1), ssh-keyscan(1), sshd(1), scp(1), rsync(1), proxy(1), nc(1), git(1), gh(1)

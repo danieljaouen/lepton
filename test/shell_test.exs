@@ -75,7 +75,11 @@ defmodule Lepton.ShellTest do
       {out, 0} = sh("echo ~", cwd: dir, home: "/home/x")
       assert out == "/home/x\n"
       # (only at a word's start, or after = or :; git's HEAD~1 is itself)
-      assert {"/home/x/a HEAD~1 a~b X=/home/x/y /p:/home/x/z\n", 0} = sh("echo ~/a HEAD~1 a~b X=~/y /p:~/z", cwd: dir, home: "/home/x")
+      assert {"/home/x/a HEAD~1 a~b X=/home/x/y /p:~/z\n", 0} = sh("echo ~/a HEAD~1 a~b X=~/y /p:~/z", cwd: dir, home: "/home/x")
+      # As bash: after = and : only in an assignment (NAME=...); host:~ is the other machine's (rsync, scp).
+      assert {"neo:~/x user@host:~ P=a:/home/x/b --prefix=~/z ~/e:~/f /home/x/e:~/f a=x=~/j 1a=~/h\n", 0} =
+               sh("echo neo:~/x user@host:~ P=a:~/b --prefix=~/z '~/e:~/f' ~/e:~/f a=x=~/j 1a=~/h", cwd: dir, home: "/home/x")
+      assert {"a:/home/x/i /home/x/k\n", 0} = sh("A=a:~/i; B=~/k; echo $A $B", cwd: dir, home: "/home/x")
     end
 
     test "globbing: classes, dot files, paths kept as written, quoted characters literal, **" do

@@ -4,7 +4,8 @@ Mount DIR of another machine on MOUNTPOINT, over SSH: its files then
 appear under MOUNTPOINT, for every program (`ls`, `le`, `cp`, Firefox).
 Reading and writing them goes over SFTP, on the SSH connection `ssh`
 would make, with your keys, `~/.ssh/config`, known hosts, jump hosts and
-proxies. DIR is relative to your home there (all of it when left out).
+proxies. DIR is relative to your home there (all of it when left out;
+`~` and `~/DIR` mean the same).
 
 MOUNTPOINT must be an existing directory you may write to (in your home,
 say). The files appear as yours. `sshfs` returns once mounted, and a
@@ -40,4 +41,4 @@ attributes).
 
 ## SEE ALSO
 
-fusermount(1), ssh(1), rsync(1), https://trylepton.app/docs/ssh.html#mounting-another-machine-sshfs
+fusermount(1), ssh(1), scp(1), rsync(1), https://trylepton.app/docs/ssh.html#mounting-another-machine-sshfs

@@ -39,6 +39,18 @@ rsync -av -e 'ssh -p 2222' ~/app/ me@server:app/
 It speaks rsync's own protocol (version 27), so the other end can be
 Linux's rsync, macOS's (openrsync, or Homebrew's rsync 3), or Lepton.
 
+`host` can be a `Host` of your `~/.ssh/config`: its `HostName`, `User`,
+`Port`, `IdentityFile` and `ProxyJump` apply, as for `ssh` (with no user
+anywhere, your own name). In the remote path, `~` and wildcards are the
+other machine's, expanded there (quote a wildcard so this shell leaves
+it alone); spaces and other characters are part of the name:
+
+```sh
+rsync neo:~/Downloads/touchbar.HEIC ~/Pictures/   # neo's home
+rsync 'neo:~/Downloads/*.HEIC' ~/Pictures/        # every match on neo
+rsync 'neo:Downloads/my photo.jpg' ~/Pictures/
+```
+
 ## From your Mac to Lepton
 
 With Lepton's [SSH server](ssh.html#logging-in-to-lepton) enabled, your

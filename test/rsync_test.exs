@@ -151,7 +151,7 @@ defmodule Lepton.RsyncTest do
       assert {_, 1} = sh("rsync onlyone")
       assert Rsync.locate("me@mac:dir/") == {:remote, "me@mac", "dir/"}
       assert Rsync.locate("/abs:path") == {:local, "/abs:path"}
-      assert Rsync.server_command(%Rsync.Opts{recursive: true, times: true, delete: true}, true, ["a b"]) == "rsync --server --sender -tr --delete . 'a b'"
+      assert Rsync.server_command(%Rsync.Opts{recursive: true, times: true, delete: true}, true, ["a b"]) == "rsync --server --sender -tr --delete . a\\ b"
     end
   end
 
@@ -191,6 +191,30 @@ defmodule Lepton.RsyncTest do
       {_, 0} = sh("rsync -a #{e} alice@127.0.0.1:copy/ #{b}/back/", home: client)
       assert File.read!(Path.join(b, "back/sub/new.txt")) == "made on the server"
       assert snapshot(Path.join(b, "back")) == snapshot(Path.join(home, "copy"))
+    end
+
+    test "host:~/path and globs expand on the other machine; ~/.ssh/config's alias, port and options apply",
+         %{b: b, home: home, client: client, port: port} do
+      File.mkdir_p!(Path.join(home, "Downloads"))
+      File.write!(Path.join(home, "Downloads/touchbar.HEIC"), "heic")
+      File.write!(Path.join(home, "Downloads/other.HEIC"), "other")
+      File.write!(Path.join(home, "Downloads/with space.txt"), "spaced")
+      # No User line: the login name is the local user's, as OpenSSH.
+      File.write!(Path.join(client, ".ssh/config"), "Host neo\n  HostName 127.0.0.1\n  Port #{port}\n  StrictHostKeyChecking no\n")
+      pics = Path.join(client, "Pictures")
+      File.mkdir_p!(pics)
+
+      # The shell leaves host:~ alone (as bash): the other machine's home, not this one's.
+      assert {_, 0} = sh("rsync neo:~/Downloads/touchbar.HEIC ~/Pictures/", home: client, user: "alice")
+      assert File.read!(Path.join(pics, "touchbar.HEIC")) == "heic"
+      assert {_, 0} = sh("rsync 'neo:~/Downloads/*.HEIC' #{pics}/globbed/", home: client, user: "alice")
+      assert File.ls!(Path.join(pics, "globbed")) |> Enum.sort() == ["other.HEIC", "touchbar.HEIC"]
+      # A space (or other shell character) is part of the name, not a split.
+      assert {_, 0} = sh("rsync 'neo:Downloads/with space.txt' #{pics}/", home: client, user: "alice")
+      assert File.read!(Path.join(pics, "with space.txt")) == "spaced"
+      # Pushing: host:~/dir is the other machine's too.
+      assert {_, 0} = sh("rsync #{b}/src/a.txt neo:~/Downloads/", home: client, user: "alice")
+      assert File.read!(Path.join(home, "Downloads/a.txt")) == "hello\n"
     end
   end
 

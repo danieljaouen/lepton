@@ -268,7 +268,9 @@ defmodule Lepton.SSH do
   @doc """
   Connect to `target` (`[user@]host`, a `~/.ssh/config` alias or address).
 
-  Options: `:home`, `:port`, `:user`, `:identity` (key files, before the
+  Options: `:home`, `:port`, `:user`, `:local_user` (the login name
+  when neither `target`, `:user` nor the config gives one: the local
+  user's, as OpenSSH), `:identity` (key files, before the
   configured ones), `:strict` (overrides `StrictHostKeyChecking`), `:on_unknown` (`fn host, key -> boolean`, asked about an
   unknown host key), `:timeout`, `:jump` (`ssh -J`: hosts to go through),
   `:proxy_command`, `:env` (for `all_proxy`). Returns `{:ok, conn,
@@ -284,7 +286,8 @@ defmodule Lepton.SSH do
     {user, host} = split_target(target)
     cfg = config(host, home)
     cfg = %{cfg | proxy_jump: opts[:jump] || cfg.proxy_jump, proxy_command: opts[:proxy_command] || cfg.proxy_command}
-    user = user || opts[:user] || cfg.user || "root"
+    # (as OpenSSH: user@host, -l, the config's User, else your own name)
+    user = user || opts[:user] || cfg.user || opts[:local_user] || "root"
     port = opts[:port] || cfg.port
     files = (opts[:identity] || []) ++ cfg.identity_files
     loaded = for f <- Enum.uniq(files), File.exists?(f), do: {f, load_key(f)}

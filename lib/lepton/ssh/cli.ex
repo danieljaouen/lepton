@@ -27,6 +27,7 @@ defmodule Lepton.SSH.CLI do
     copts = [
       home: Ctx.home(ctx),
       user: List.last(o["-l"] || [nil]),
+      local_user: ctx.user,
       port: o["-p"] && String.to_integer(List.last(o["-p"])),
       identity: Enum.map(o["-i"] || [], &Ctx.path(ctx, &1)),
       on_unknown: if(ctx.tty, do: &confirm_host(ctx, &1, &2))
@@ -103,7 +104,9 @@ defmodule Lepton.SSH.CLI do
   end
 
   # Asked from the connection process while the key exchange waits.
-  defp confirm_host(ctx, name, key) do
+  @doc false
+  # Asked about an unknown host key (ssh, scp): yes adds it to known_hosts.
+  def confirm_host(ctx, name, key) do
     IO.write(ctx.stderr, """
     The authenticity of host '#{name}' can't be established.
     #{SSH.kind(key)} key fingerprint is #{SSH.fingerprint(key)}.

@@ -114,7 +114,12 @@ defmodule Lepton.SSHFS do
   def connect(target, path, opts) do
     with {:ok, conn, _cfg} <- SSH.connect(target, opts),
          {:ok, sftp} <- start_sftp(conn),
-         base = if(path == "", do: ".", else: path),
+         # (host:~/dir: SFTP's relative paths start at the home folder)
+         base = (case path do
+                   p when p in ["", "~", "~/"] -> "."
+                   "~/" <> rest -> rest
+                   p -> p
+                 end),
          {:ok, %{type: :directory}} <- stat(sftp, base) |> dir_check(base) do
       {:ok, %__MODULE__{sftp: sftp, conn: conn, base: String.trim_trailing(base, "/"), uid: opts[:uid] || 0, gid: opts[:gid] || 0}}
     end

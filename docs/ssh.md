@@ -143,12 +143,29 @@ ssh -o ProxyCommand='nc -X connect -x proxy.example.com:3128 %h %p' server.examp
 
 SSH also goes through the system's [proxy](proxy.html) chain, or the
 `all_proxy` variable, when one is set. `ProxyJump none` or
-`ProxyCommand none` in a `Host` block turns them off for that host. git
-and rsync over SSH take the same ways, and host keys are always checked
+`ProxyCommand none` in a `Host` block turns them off for that host. git,
+rsync and scp over SSH take the same ways, and host keys are always checked
 under the server's own name.
 
 Lepton's own SSH server can be a jump host: `ssh -J alice@lepton
 server` from another computer goes on through it.
+
+## Copying files (scp)
+
+`scp` copies files to and from another machine over SFTP, on the same
+SSH connection (`~/.ssh/config`'s hosts, keys, jump hosts and proxies).
+A remote path is relative to your home there, and `~` and wildcards are
+the other machine's:
+
+```sh
+scp neo:~/Downloads/touchbar.HEIC ~/Pictures/
+scp 'neo:~/Downloads/*.HEIC' ~/Pictures/     # quoted: matched on neo
+scp -r ~/notes me@server:backup/
+scp -P 2222 report.pdf me@server.example.com:
+```
+
+For a folder you copy again and again, [rsync](rsync.html) sends only
+what changed.
 
 ## Mounting another machine (sshfs)
 
@@ -231,8 +248,8 @@ address `svc logs sshd` shows.
 
 Logging in with a password (in both directions: keys only),
 passphrase-protected keys, `ssh-agent`, agent forwarding, `-L`/`-R`/`-D`
-port forwarding from Lepton's `ssh`, and `scp`/`sftp` commands on Lepton
-(from another computer to Lepton they work; on Lepton, use
-[rsync](rsync.html) or `sshfs`).
+port forwarding from Lepton's `ssh`, and an interactive `sftp` command
+on Lepton (from another computer to Lepton it works; on Lepton, use
+`scp`, [rsync](rsync.html) or `sshfs`).
 
-<!-- commands: ssh ssh-keygen ssh-keyscan sshd sshfs fusermount nc -->
+<!-- commands: ssh ssh-keygen ssh-keyscan sshd scp sshfs fusermount nc -->

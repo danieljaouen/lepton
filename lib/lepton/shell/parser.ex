@@ -67,11 +67,13 @@ defmodule Lepton.Shell.Parser do
         lex(rest, [], [op | acc])
 
       nil ->
-        # A ~ is the home directory only at a word's start, or after = or
-        # : (FOO=~/x, PATH=a:~/b); elsewhere (git's HEAD~1) it's itself.
+        # A ~ is the home directory only at a word's start, or, in a word
+        # that is an assignment, after its = and after a : in the value
+        # (FOO=~/x, PATH=a:~/b), as in bash; elsewhere it's itself: git's
+        # HEAD~1, and rsync's and scp's host:~/file, for the other host.
         {part, rest} =
           case {chars, word} do
-            {[?~ | r], [_ | _]} -> if tilde_after?(hd(word)), do: word_part(chars), else: {{:lit, "~"}, r}
+            {[?~ | r], [_ | _]} -> if tilde_after?(word), do: word_part(chars), else: {{:lit, "~"}, r}
             _ -> word_part(chars)
           end
 
@@ -79,8 +81,20 @@ defmodule Lepton.Shell.Parser do
     end
   end
 
-  defp tilde_after?({:lit, s}), do: String.ends_with?(s, ["=", ":"])
-  defp tilde_after?(_), do: false
+  # `word` so far, last part first.
+  defp tilde_after?([{:lit, s} | _] = word) when s in ["=", ":"] do
+    parts = Enum.reverse(word)
+    lead = parts |> Enum.take_while(&match?({:lit, _}, &1)) |> Enum.map_join(fn {:lit, t} -> t end)
+
+    case Regex.run(~r/^[A-Za-z_][A-Za-z0-9_]*=/, lead) do
+      # (= : the assignment's own, the first; a later one is the value's)
+      [name_eq] when s == "=" -> lead == name_eq and length(parts) == String.length(lead)
+      [_] -> true
+      nil -> false
+    end
+  end
+
+  defp tilde_after?(_word), do: false
 
   defp push_word([], acc), do: acc
   defp push_word(word, acc), do: [{:word, merge(Enum.reverse(word))} | acc]

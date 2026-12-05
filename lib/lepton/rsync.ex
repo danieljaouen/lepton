@@ -221,10 +221,33 @@ defmodule Lepton.Rsync do
     )
   end
 
-  defp shell_quote(""), do: "."
+  # A path for the other machine's shell, as rsync 3.2.4 and later send
+  # it: each special character escaped, except a leading ~ (or ~user) and
+  # the wildcards * ? [ ], which that shell expands there: host:~/Pictures,
+  # host:'~/Downloads/*.HEIC'. A space or quote stays part of the name.
+  @doc false
+  def shell_quote(""), do: "."
 
-  defp shell_quote(p) do
-    if Regex.match?(~r/^[A-Za-z0-9_\/.,:+=@%~-]+$/, p), do: p, else: "'" <> String.replace(p, "'", "'\\''") <> "'"
+  def shell_quote(p) do
+    {tilde, rest} =
+      case Regex.run(~r/^~[A-Za-z0-9_.-]*(?=\/|$)/, p) do
+        [t] -> {t, binary_part(p, byte_size(t), byte_size(p) - byte_size(t))}
+        nil -> {"", p}
+      end
+
+    tilde <> escape(rest, tilde == "")
+  end
+
+  defp escape(text, first?) do
+    for {c, i} <- Enum.with_index(String.codepoints(text)), into: "" do
+      cond do
+        c == "\n" -> "'\n'"
+        # (zsh's =cmd at a word's start)
+        c == "=" and i == 0 and first? -> "\\="
+        c =~ ~r/^[A-Za-z0-9_\/.,:+=@%~*?\[\]-]$/u or byte_size(c) > 1 -> c
+        true -> "\\" <> c
+      end
+    end
   end
 
   defp as_client(wire, o, ctx, role) do
@@ -334,6 +357,7 @@ defmodule Lepton.Rsync do
              home: Ctx.home(ctx),
              port: sopts[:port],
              user: sopts[:user],
+             local_user: ctx.user,
              identity: identity,
              strict: sopts[:strict],
              jump: sopts[:jump],

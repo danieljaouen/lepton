@@ -851,7 +851,7 @@ defmodule Lepton.Commands.Network do
 
           true ->
             sopts =
-              [home: Ctx.home(ctx), env: ctx.env, uid: account.uid, gid: account.gid,
+              [home: Ctx.home(ctx), env: ctx.env, local_user: ctx.user, uid: account.uid, gid: account.gid,
                on_unknown: if(ctx.tty, do: &sshfs_confirm(ctx, &1, &2))] ++
                 if(opts["p"], do: [port: String.to_integer(opts["p"])], else: []) ++
                 if(settings["port"], do: [port: String.to_integer(settings["port"])], else: []) ++
@@ -930,6 +930,11 @@ defmodule Lepton.Commands.Network do
   defcmd "rsync", "copy and synchronise files, locally or with another machine over SSH, sending only what changed",
     usage: "rsync [-avrlptnczuh] [--delete] [--exclude PATTERN] [-e 'ssh OPTIONS'] SOURCE... DEST" do
     Lepton.Rsync.run(args, ctx)
+  end
+
+  defcmd "scp", "copy files to and from another machine over SSH (SFTP)",
+    usage: "scp [-rpq] [-P PORT] [-i KEY] [-J JUMP] [-o OPTION] SOURCE... TARGET" do
+    Lepton.Scp.run(args, ctx)
   end
 
   defcmd "ssh-keyscan", "print a host's SSH public keys (known_hosts lines)", usage: "ssh-keyscan [-p PORT] [-t TYPES] HOST..." do

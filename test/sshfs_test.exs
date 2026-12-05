@@ -63,6 +63,16 @@ defmodule Lepton.SSHFSTest do
     SSH.close(conn)
   end
 
+  test "host:~ and host:~/dir are the other machine's home (SFTP has no ~)", ctx do
+    for path <- ["~", "~/"] do
+      {:ok, st} = SSHFS.connect("alice@127.0.0.1", path, opts(ctx))
+      assert st.base == "."
+      SSH.close(st.conn)
+    end
+
+    assert {:error, _} = SSHFS.connect("alice@127.0.0.1", "~/missing", opts(ctx))
+  end
+
   test "the FUSE requests, answered over SFTP", ctx do
     {:ok, st} = SSHFS.connect("alice@127.0.0.1", "", opts(ctx))
 
