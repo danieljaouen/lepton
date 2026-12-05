@@ -391,8 +391,9 @@ defmodule Lepton.Apps do
       |> Enum.reduce_while(:ok, fn {pkg, i}, :ok ->
         say.("[#{i}/#{length(pkgs)}] #{pkg.name} #{pkg.version} (#{mb(pkg.size)})")
 
-        case Alpine.install(pkg, staged) do
+        case unpack(pkg, staged) do
           :ok -> {:cont, :ok}
+          {:error, :enospc} -> {:halt, {:error, "#{pkg.name}: no space left on device (#{name} needs #{mb(installed)}; df shows what's free)"}}
           {:error, reason} -> {:halt, {:error, "#{pkg.name}: #{inspect(reason)}"}}
         end
       end)
@@ -405,6 +406,31 @@ defmodule Lepton.Apps do
       err ->
         File.rm_rf(staged)
         err
+    end
+  end
+
+  # A package unpacked into the staging directory. A write that fails
+  # partway (the disk full) raises in the tar reader: an error here, so
+  # the half-unpacked directory is removed, not left taking the space.
+  # (In a process of its own: the file it was writing closes with it, or
+  # the space would stay taken.)
+  defp unpack(pkg, staged) do
+    {pid, ref} =
+      spawn_monitor(fn ->
+        result =
+          try do
+            Alpine.install(pkg, staged)
+          rescue
+            e in MatchError -> with({:error, _} = err <- e.term, do: err, else: (other -> {:error, other}))
+            e -> {:error, Exception.message(e)}
+          end
+
+        exit({:unpacked, result})
+      end)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:unpacked, result}} -> result
+      {:DOWN, ^ref, :process, ^pid, reason} -> {:error, reason}
     end
   end
 
@@ -588,10 +614,59 @@ defmodule Lepton.Apps do
 
   # (a graphical package installed as an app: the fonts it was given)
   defp setup(name, prefix) do
+    gcc_specs(prefix)
+
     cond do
       get(name)[:gtk] -> setup_gtk(prefix)
       get(name)[:gui] -> fonts_conf(prefix)
       true -> :ok
+    end
+  end
+
+  @doc """
+  An app with GCC and the C library's headers (Rust's cargo, which
+  links with it and brings musl-dev):
+  GCC finds its own parts from where it is, but looks for the C
+  library's headers in `/usr/include`, which Lepton doesn't have (its
+  programs are Elixir); they're in the app's. A `specs` file beside
+  GCC's own (which it reads after its built-in ones) adds the app's
+  `usr/include` where `/usr/include` would be: last, after GCC's and
+  C++'s headers (`-idirafter`). Returns the files written.
+  """
+  def gcc_specs(prefix) do
+    include = Path.join(prefix, "usr/include")
+    gcc = Path.join(prefix, "usr/bin/gcc")
+
+    for dir <- Path.wildcard(Path.join(prefix, "usr/lib/gcc/*/*")),
+        File.exists?(Path.join(dir, "crtbegin.o")),
+        File.dir?(include) and File.exists?(gcc),
+        file = Path.join(dir, "specs"),
+        # (GCC's own, without one written before)
+        _ = File.rm(file),
+        {specs, 0} <- [gcc_dumpspecs(prefix, gcc)],
+        {:ok, text} <- [add_include(specs, include)] do
+      File.write!(file, text)
+      file
+    end
+  end
+
+  defp gcc_dumpspecs(prefix, gcc) do
+    if Lepton.Sys.native?(), do: musl_path(prefix)
+    System.cmd(gcc, ["-dumpspecs"], env: Enum.to_list(env(prefix, %{})), stderr_to_stdout: true)
+  rescue
+    _ -> {"", 1}
+  end
+
+  @doc """
+  GCC's specs (`gcc -dumpspecs`) with `include` searched last by the
+  preprocessor (`-idirafter`, in `cpp_unique_options`: compiling C and
+  C++ as well as `-E`). The default specs file can only define specs in
+  full: `%rename`, which would add to one, is for `-specs=` files.
+  """
+  def add_include(specs, include) do
+    case Regex.run(~r/^\*cpp_unique_options:\n(.*)$/m, specs, return: :index) do
+      [_, {at, len}] -> {:ok, binary_part(specs, 0, at + len) <> " -idirafter " <> include <> binary_part(specs, at + len, byte_size(specs) - at - len)}
+      nil -> :error
     end
   end
 

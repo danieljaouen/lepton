@@ -221,6 +221,31 @@ interfaces to capture on. (Alpine lets members of a `wireshark` group
 capture without root; on Lepton `sudo` is the way.) Run `wireshark &`
 to keep the terminal, or start it from a second one.
 
+### Rust and C
+
+Rust installs as a package too. Install `cargo` (Rust's build tool),
+which brings Rust itself and the C compiler and C library Rust links
+programs with (35 packages, about 212 MB to download, 575 MB
+installed):
+
+```sh
+sudo app install cargo
+cargo new hello && cd hello
+cargo run                            # builds and runs it
+./target/release/hello               # after cargo build --release
+```
+
+Crates come from crates.io as anywhere else, and crates whose build
+scripts compile C (the `cc` crate, most `-sys` crates) work: GCC, in the
+app's folder, is told where the app's C headers are when it's installed
+(Lepton has no `/usr/include` of its own). A crate that needs a C
+library's headers (OpenSSL's, say) needs that library's `-dev` package
+in the same app, which `app install` doesn't add; Rust crates that don't
+need one, such as `rustls` instead of `openssl`, avoid that. The C
+compiler is there for C of your own too: `app run cargo cc hello.c -o
+hello`. A Rust installed before Lepton 1.94 gets this with `sudo app
+reinstall cargo`.
+
 ## What's different from Firefox elsewhere
 
 - **Print** lists Lepton's [printers](printing.html), and prints to them.
