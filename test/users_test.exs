@@ -158,6 +158,11 @@ defmodule Lepton.UsersTest do
     assert {"", err, 1} = run("su www-data -c whoami", user: "alice")
     assert err =~ "www-data is a system account, with no password: sudo -u www-data COMMAND"
 
+    # A system account writes in its own home (Hex in /var/www/.mix), not elsewhere.
+    www = %Ctx{user: "www-data", cwd: "/", env: %{}}
+    assert :ok = Users.check_write(www, "/var/www/.mix/archives")
+    assert {:error, :eacces} = Users.check_write(www, "/etc/passwd-test")
+
     # Mix stopped for want of Hex: what to run, for the account it ran as.
     assert Lepton.MixVM.no_hex("www-data") =~ "sudo -u www-data mix local.hex --force"
     assert Lepton.MixVM.no_hex("alice") == "mix: Hex isn't installed for alice: mix local.hex --force"

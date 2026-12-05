@@ -85,6 +85,20 @@ defmodule Lepton.ServicesTest do
     refute Enum.any?(Services.logs("nobody", 10), &(&1 =~ ~r/nobody\[\d+\]: never/))
   end
 
+  # A WorkingDirectory that's gone (/srv/myapp, before /srv was kept at
+  # boot): said once, failed, not restarted over and over.
+  test "WorkingDirectory missing: the service fails, saying so, and isn't restarted", %{units: units} do
+    unit(units, "nodir", "[Service]\nExecStart=echo never\nWorkingDirectory=/nonexistent/myapp\nRestart=always\nRestartSec=0.1\n")
+    {:ok, _} = Services.start("nodir")
+    assert eventually(fn -> Services.status("nodir").state == :failed end)
+    Process.sleep(500)
+    assert %{state: :failed, restarts: 0} = Services.status("nodir")
+    logs = Services.logs("nodir", 20)
+    assert Enum.count(logs, &(&1 =~ "WorkingDirectory=/nonexistent/myapp: no such directory")) == 1
+    assert Enum.any?(logs, &(&1 =~ "nodir failed: its WorkingDirectory, /nonexistent/myapp, doesn't exist (not restarting)"))
+    refute Enum.any?(logs, &(&1 =~ ~r/nodir\[\d+\]: never/))
+  end
+
   test "start, status, logs, stop - the whole process tree goes", %{units: units} do
     unit(units, "ticker", "[Unit]\nDescription=Ticks\n[Service]\nExecStart=i=0; while true; do echo tick $i; i=$((i+1)); sleep 0.05; done | cat\nEnvironment=X=1\n")
 

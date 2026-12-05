@@ -336,12 +336,20 @@ defmodule Lepton.Services do
       Lepton.Proc.spawn("svc " <> name, [ppid: 1, monitor: true], fn pid ->
         send(dev, {:owner, pid})
 
-        status =
-          if account,
-            do: Lepton.Shell.run_string(cmd, cwd: cwd, env: env, stdin: nil, stdout: dev, stderr: dev, rc: false, user: user),
-            else: (Lepton.IO.write(dev, "svc: #{name}: User=#{user}: no such account\n"); 1)
+        cond do
+          account == nil ->
+            Lepton.IO.write(dev, "svc: #{name}: User=#{user}: no such account\n")
+            exit({:shutdown, {:status, 1}})
 
-        exit({:shutdown, {:status, status}})
+          # (its programs couldn't start there: "spawn: could not cd", over and over)
+          unit.working_directory != nil and not File.dir?(cwd) ->
+            Lepton.IO.write(dev, "svc: #{name}: WorkingDirectory=#{cwd}: no such directory\n")
+            exit({:shutdown, {:no_dir, cwd}})
+
+          true ->
+            status = Lepton.Shell.run_string(cmd, cwd: cwd, env: env, stdin: nil, stdout: dev, stderr: dev, rc: false, user: user)
+            exit({:shutdown, {:status, status}})
+        end
       end)
 
     now = System.monotonic_time(:millisecond)
@@ -358,6 +366,7 @@ defmodule Lepton.Services do
     result =
       case reason do
         {:shutdown, {:status, n}} -> {:exited, n}
+        {:shutdown, {:no_dir, dir}} -> {:error, "failed: its WorkingDirectory, #{dir}, doesn't exist (not restarting)"}
         :normal -> {:exited, 0}
         other -> {:killed, other}
       end
@@ -402,6 +411,8 @@ defmodule Lepton.Services do
     end
   end
 
+  # (a missing WorkingDirectory: starting again won't make it)
+  defp restart?(_, {:error, _}), do: false
   defp restart?("always", _), do: true
   defp restart?("on-failure", result), do: result != {:exited, 0}
   defp restart?(_, _), do: false

@@ -120,7 +120,9 @@ only: in `config/runtime.exs`, change the endpoint's
 ## 5. Build and run it as a service
 
 Build the production copy as root, in a directory of its own, for
-example `/srv/myapp`; the service then runs it as `www-data`, an
+example `/srv/myapp` (an installed Lepton keeps `/srv` on its data
+partition, so it's there after a restart; before 1.96.1 it wasn't, and the
+service then failed at boot); the service then runs it as `www-data`, an
 account made for web apps, which you give the directory to:
 
 ```sh
@@ -233,5 +235,6 @@ To make one every night, add a line to root's [crontab](cron.html):
 | a dependency fails with `make` or `cc` | it compiles C code: use a pure-Elixir alternative |
 | `could not find static manifest` (500 errors in production) | run `mix compile` and then `mix assets.deploy` with `MIX_ENV=prod` |
 | the service restarts over and over | `svc logs myapp`: often a missing variable in `Environment=` |
+| `WorkingDirectory=/srv/myapp: no such directory` (or `spawn: could not cd to /srv/myapp`) after a restart | before 1.96.1 `/srv` wasn't kept: update, then clone and build the app again and install Hex for `www-data` (step 5); from then on both stay |
 | `Mix requires the Hex package manager` in `svc logs myapp` | `sudo -u www-data mix local.hex --force`, then `sudo svc restart myapp` |
 | `permission denied` (`eacces`) in `svc logs myapp`, under `_build` or `priv` | the app runs as `www-data`: `sudo chown -R www-data /srv/myapp` after building as root |

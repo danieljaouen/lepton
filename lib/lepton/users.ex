@@ -90,11 +90,13 @@ defmodule Lepton.Users do
   @doc """
   A system account's home (`www-data`'s `/var/www`), for what its
   programs keep there (Mix's archives, Hex's cache): made, and given to
-  it, the first time something runs as it. Accounts with a home already
-  are left alone.
+  it, the first time something runs as it; a system account's home that
+  is root's (a mount point) is given to it. Other homes are left alone.
   """
   def account_home(%{home: home, uid: uid, gid: gid}) do
-    unless File.dir?(home) do
+    # Made, or found root's (/var/www, a mount point of the data partition
+    # on an installed system): given to the account.
+    if not File.dir?(home) or (uid in 1..999 and match?({:ok, %{uid: 0}}, File.stat(home))) do
       File.mkdir_p(home)
       File.chown(home, uid)
       File.chgrp(home, gid)
@@ -290,7 +292,7 @@ defmodule Lepton.Users do
   def check_write(%Ctx{user: "root"}, _path), do: :ok
 
   def check_write(ctx, path) do
-    user = get(ctx.user)
+    user = lookup(ctx.user)
     allowed = [user && user.home, "/tmp", "/var/tmp", "/dev/null"] |> Enum.reject(&is_nil/1)
 
     cond do

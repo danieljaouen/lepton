@@ -100,6 +100,11 @@ unit (or use a port above, `-p 8080`).
   marks it `failed`, and `Restart=` decides whether it comes back. The
   restarts stop after 5 starts in 10 seconds, as in systemd; a manual
   `svc start` resets that.
+- A `WorkingDirectory=` that doesn't exist fails the service once, saying
+  so in its log (`WorkingDirectory=/srv/myapp: no such directory`), and
+  it isn't restarted: starting again wouldn't make the folder. On an
+  installed system `/srv`, `/var/www`, `/home` and `/root` are kept across restarts;
+  other folders outside them reset at boot.
 - Output goes to `/var/lib/lepton/log/NAME.log` (rotated at 1 MiB), so
   on an installed system the log survives reboots.
 - Enabled services start at boot, once the data partition is mounted;

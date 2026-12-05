@@ -39,9 +39,11 @@ fail, use [services](services.html).
 
 The live ISO runs entirely from RAM: nothing you do is kept. An
 [installed](getting-started.html#install-to-a-disk) system keeps `/home`
-(your files), `/root` and `/var/lib/lepton` (accounts, packages, services,
-logs and settings) on its data partition, and `/var/log` (see
-[logs](#logs)); everything else resets at boot.
+(your files), `/root`, `/srv` (what you serve: web apps, sites),
+`/var/www` (the `www-data` account's home) and `/var/lib/lepton`
+(accounts, packages, services, logs and settings) on its data partition,
+and `/var/log` (see [logs](#logs)); everything else resets at boot
+(before 1.96.1, `/srv` and `/var/www` did too).
 
 `/etc` is both: the release's, with your changes over it. A file you
 edit or add there (`/etc/nginx/nginx.conf`, a package's settings) is

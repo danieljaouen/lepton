@@ -9,6 +9,8 @@ defmodule Lepton.Persist do
     * `/root`            <- `/persist/root`   (root's home)
     * `/home`            <- `/persist/home`   (users' homes, from the installer)
     * `/var/lib/lepton`  <- `/persist/lepton` (accounts, Wi-Fi, packages, flags)
+    * `/srv`             <- `/persist/srv`    (what's served: web apps, sites)
+    * `/var/www`         <- `/persist/www`    (www-data's home: Mix's Hex for web apps)
 
   and `/etc` gets the changes kept in `/persist/etc` layered over it
   (`Lepton.Persist.Etc`).
@@ -70,8 +72,12 @@ defmodule Lepton.Persist do
             if first, do: File.cp_r!("/root", "/persist/root")
             File.mkdir_p!("/persist/lepton")
             File.mkdir_p!("/persist/home")
+            File.mkdir_p!("/persist/srv")
+            File.mkdir_p!("/persist/www")
             bind("/persist/root", "/root")
             bind("/persist/home", "/home")
+            bind("/persist/srv", "/srv")
+            bind("/persist/www", "/var/www")
             bind("/persist/lepton", @state)
             # /etc: the release's, with your changes over it (Lepton.Persist.Etc)
             if not Sys.cmdline_flag?("lepton.etc=reset"), do: Lepton.Persist.Etc.mount()
