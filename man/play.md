@@ -23,6 +23,10 @@ marks several to play just those. This is the desktop's Media Player.
 - `--no-video` (`-n`): the sound only, no window.
 - `--start TIME` (`-s`): start TIME into the first file: seconds,
   `M:SS` or `H:MM:SS`.
+- `--repeat` (`-r`): repeat the list: after the last file, the first
+  again (a single file: again and again), until `q`.
+- `--repeat-one`: repeat each file: it plays from its start again when
+  it ends, until `n`, `p` or `q`.
 
 ## KEYS
 
@@ -32,6 +36,8 @@ In the terminal and in the window:
 - Left, Right: 5 seconds back or on; Up, Down: a minute.
 - `9`, `0` (or `-`, `+`): the volume (the system's); `m`: mute.
 - `n`, `p`: the next or previous file (terminal).
+- `r`: repeat the list (`[repeat]`), then the file playing (`[repeat
+  one]`), then off again.
 - `q`, Esc: stop (in the window: close it).
 
 In the window, also: `f` or a double click fills the screen (Esc
@@ -46,6 +52,8 @@ around it.)
     play ~/Music/album
     play --start 1:30 talk.webm
     play --no-video concert.mkv
+    play --repeat ~/Music/album
+    play --repeat-one lullaby.mp3
     play https://example.com/stream.m3u8
 
 ## EXIT STATUS

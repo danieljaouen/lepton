@@ -6,8 +6,8 @@ defmodule Lepton.Commands.Media do
   alias Lepton.Player.CLI
 
   defcmd "play", "the media player: videos (in a window, on the desktop) and music, files or addresses (needs the ffmpeg app)",
-    usage: "play [--no-video] [--start TIME] [FILE|URL...]" do
-    case play_opts(args, %{video: true, start: nil, items: []}) do
+    usage: "play [--no-video] [--start TIME] [--repeat | --repeat-one] [FILE|URL...]" do
+    case play_opts(args, %{video: true, start: nil, repeat: :off, items: []}) do
       {:error, msg} ->
         IO.err(ctx, "play: " <> msg)
         2
@@ -16,7 +16,7 @@ defmodule Lepton.Commands.Media do
         # (the desktop's Media Player: offered FFmpeg first, if it lacks it;
         # without, WAV files still play)
         ensure_ffmpeg(ctx, "The media player plays videos and music with FFmpeg")
-        CLI.choose(ctx, start_dir(ctx), video: o.video)
+        CLI.choose(ctx, start_dir(ctx), video: o.video, repeat: o.repeat)
 
       o ->
         items = Enum.flat_map(o.items, &expand(ctx, &1))
@@ -27,11 +27,11 @@ defmodule Lepton.Commands.Media do
             1
 
           # WAV files only: Lepton plays them itself, without FFmpeg (as `play` always has).
-          o.start == nil and Enum.all?(items, &(String.downcase(Path.extname(&1)) == ".wav" and not (&1 =~ ~r{^[a-z]+://}i))) ->
+          o.start == nil and o.repeat == :off and Enum.all?(items, &(String.downcase(Path.extname(&1)) == ".wav" and not (&1 =~ ~r{^[a-z]+://}i))) ->
             Lepton.Commands.Desktop.play_wavs(ctx, items)
 
           true ->
-            if ensure_ffmpeg(ctx, "play plays these with FFmpeg"), do: CLI.run(ctx, items, video: o.video, start: o.start), else: 1
+            if ensure_ffmpeg(ctx, "play plays these with FFmpeg"), do: CLI.run(ctx, items, video: o.video, start: o.start, repeat: o.repeat), else: 1
         end
     end
   end
@@ -46,6 +46,8 @@ defmodule Lepton.Commands.Media do
     end
   end
 
+  defp play_opts([r | rest], o) when r in ["--repeat", "-r"], do: play_opts(rest, %{o | repeat: :all})
+  defp play_opts(["--repeat-one" | rest], o), do: play_opts(rest, %{o | repeat: :one})
   defp play_opts(["--" | rest], o), do: %{o | items: o.items ++ rest}
   defp play_opts(["-" <> _ = flag | _], _o) when flag != "-", do: {:error, "unknown option #{flag}"}
   defp play_opts([item | rest], o), do: play_opts(rest, %{o | items: o.items ++ [item]})

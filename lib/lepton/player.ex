@@ -18,7 +18,13 @@ defmodule Lepton.Player do
   Whoever starts it gets `{:player, pid, status}` messages as things
   change (`subscribe/1` adds others); `status/1` is the same map:
   `%{state: :playing | :paused | :ended | :error, position, duration,
-  title, now_playing, live, video, error}`.
+  title, now_playing, live, video, error, repeat}`.
+
+  Repeat (`:off`, `:all`, `:one`; `set_repeat/2`, `cycle_repeat/1`):
+  with `:one` the file plays again from its start when it ends (a video
+  in the same window), and never ends; `:all` is for whoever plays a
+  list (`Lepton.Player.CLI` goes on to the next, and from the last to the
+  first). A stream (radio) isn't repeated.
   """
 
   use GenServer, restart: :temporary
@@ -38,7 +44,7 @@ defmodule Lepton.Player do
   no position), `:icy` (read it as a radio stream), `:start` (seconds),
   `:window` (open a video window, if it has pictures: `env` with
   `WAYLAND_DISPLAY`), `:env`, `:info` (what ffprobe said, if known),
-  `:paused`.
+  `:paused`, `:repeat` (`:off`, `:all` or `:one`).
   """
   def start(url, opts \\ []), do: GenServer.start(__MODULE__, {url, opts, self()})
 
@@ -49,6 +55,14 @@ defmodule Lepton.Player do
   def resume(pid), do: GenServer.cast(pid, :resume)
   @doc "Seek by `delta` seconds (or to `{:to, seconds}`)."
   def seek(pid, delta), do: GenServer.cast(pid, {:seek, delta})
+  @doc "Repeat `:off`, `:all` (the list) or `:one` (this file)."
+  def set_repeat(pid, mode) when mode in [:off, :all, :one], do: GenServer.cast(pid, {:repeat, mode})
+  @doc "Repeat off, then all, then one, then off again."
+  def cycle_repeat(pid), do: GenServer.cast(pid, :cycle_repeat)
+  @doc "The mode after `mode`: off, all, one, off."
+  def next_repeat(:off), do: :all
+  def next_repeat(:all), do: :one
+  def next_repeat(_), do: :off
   def stop(pid), do: if(Process.alive?(pid), do: GenServer.stop(pid, :normal), else: :ok)
 
   @doc "Position as `m:ss` (or `h:mm:ss`)."
@@ -80,6 +94,7 @@ defmodule Lepton.Player do
       now_playing: nil,
       station: nil,
       state: :paused,
+      repeat: opts[:repeat] || :off,
       base: opts[:start] || 0.0,
       played: 0.0,
       audio: nil,
@@ -122,6 +137,8 @@ defmodule Lepton.Player do
   def handle_cast(:pause, st), do: {:noreply, st}
   def handle_cast(:resume, %{state: :playing} = st), do: {:noreply, st}
   def handle_cast(:resume, st), do: {:noreply, st |> restart_if_ended() |> play()}
+  def handle_cast({:repeat, mode}, st), do: {:noreply, notify(%{st | repeat: mode})}
+  def handle_cast(:cycle_repeat, st), do: {:noreply, notify(%{st | repeat: next_repeat(st.repeat)})}
   def handle_cast({:seek, _}, %{live: true} = st), do: {:noreply, st}
 
   def handle_cast({:seek, delta}, st) do
@@ -158,6 +175,10 @@ defmodule Lepton.Player do
 
       match?({:error, _}, result) ->
         {:noreply, st |> halt() |> Map.merge(%{state: :error, error: elem(result, 1)}) |> notify()}
+
+      # (repeating this file: from its start again, the picture too)
+      st.repeat == :one and not st.live ->
+        {:noreply, st |> halt() |> Map.merge(%{base: 0.0, played: 0.0}) |> play()}
 
       true ->
         {:noreply, st |> halt() |> Map.put(:state, :ended) |> notify()}
@@ -348,7 +369,8 @@ defmodule Lepton.Player do
       window: st.window != nil,
       closed: st.closed,
       error: st.error || st.sound_error,
-      url: st.url
+      url: st.url,
+      repeat: st.repeat
     }
   end
 

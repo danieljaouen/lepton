@@ -23,7 +23,8 @@ defmodule Lepton.Player.Window do
 
   Keys: Space (or a click on the picture) pauses, Left/Right seek 5
   seconds, Up/Down a minute, `9`/`0` (or `-`/`+`) the volume, `m` mutes,
-  `f` (or a double click) fills the screen, `q` or Esc closes.
+  `r` repeats (off, the list, this video: shown in the bar), `f` (or a
+  double click) fills the screen, `q` or Esc closes.
   """
 
   use GenServer, restart: :temporary
@@ -289,6 +290,7 @@ defmodule Lepton.Player.Window do
       k when k in ["0", "+", "="] -> {:volume, 5}
       k when k in ["9", "-"] -> {:volume, -5}
       "m" -> :mute
+      "r" -> {:player, :cycle_repeat, []}
       "f" -> :fullscreen
       k when k in ["q", "ESC"] -> :close
       _ -> nil
@@ -369,6 +371,7 @@ defmodule Lepton.Player.Window do
     {x0, x1} = progress_line(st)
     vol = Sound.status()
     vol_text = if vol.muted, do: "muted", else: "#{vol.volume}%"
+    vol_text = (%{all: "repeat  ", one: "repeat one  "}[s[:repeat]] || "") <> vol_text
 
     c =
       if s.live || s.duration == nil do

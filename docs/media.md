@@ -64,6 +64,7 @@ The keys, in the terminal and in the window:
 | Up, Down | a minute on or back |
 | `9`, `0` | the volume down or up (`m` mutes) |
 | `n`, `p` | the next or previous file (terminal) |
+| `r` | repeat: the list, then this file, then off again |
 | `f`, double click | fill the screen (window; Esc returns) |
 | `q`, Esc | stop (in the window: close it) |
 
@@ -77,6 +78,14 @@ When a video ends, its window stays, on its last picture: Space (or a
 click) plays it again; closing the window ends it, and `play` goes on to
 the next file. `open video.mp4` opens a video (or music) in the Media
 Player too.
+
+**Repeat.** `r` repeats the list (`[repeat]` on the status line,
+`repeat` in a video's bar): after the last file, the first plays again
+(a single file: it again and again; a video goes on without waiting for
+its window to be closed). `r` again repeats the one file playing
+(`[repeat one]`): from its start each time it ends, a video in the same
+window. `r` once more turns it off. To start that way: `play --repeat
+FILES...` or `play --repeat-one FILE`. Internet radio isn't repeated.
 
 ## Internet radio: radio
 

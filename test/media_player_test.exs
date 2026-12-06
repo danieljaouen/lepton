@@ -29,6 +29,28 @@ defmodule Lepton.MediaPlayerTest do
     assert Window.initial_size(nil) == {640, 390}
   end
 
+  test "repeat: off, the list, one file; r changes it, in the terminal and the window" do
+    assert Enum.map([:off, :all, :one], &Player.next_repeat/1) == [:all, :one, :off]
+    {:ok, p} = Player.start("/nonexistent.wav", paused: true, repeat: :all)
+    assert Player.status(p).repeat == :all
+    assert CLI.key(p, "r") == :continue
+    assert eventually(fn -> Player.status(p).repeat == :one end)
+    Player.set_repeat(p, :off)
+    assert eventually(fn -> Player.status(p).repeat == :off end)
+    Player.stop(p)
+    assert Window.action("r") == {:player, :cycle_repeat, []}
+
+    # The list: after the last, the first again (and before the first, the last); without, the end.
+    assert {CLI.after_(2, 3, :all), CLI.after_(2, 3, :off), CLI.after_(2, 3, :one), CLI.after_(0, 3, :all)} == {0, 3, 3, 1}
+    assert {CLI.before(0, 3, :all), CLI.before(0, 3, :off), CLI.before(2, 3, :all)} == {2, 0, 1}
+
+    s = %{state: :playing, title: "Song", now_playing: nil, position: 30.0, duration: 120.0, live: false, error: nil}
+    assert CLI.line(Map.put(s, :repeat, :all), 1, 3, 100) =~ "▶ [2/3] [repeat] Song"
+    assert CLI.line(Map.put(s, :repeat, :one), 0, 1, 100) =~ "▶ [repeat one] Song"
+    refute CLI.line(Map.put(s, :repeat, :off), 0, 1, 100) =~ "repeat"
+    assert {_, 2} = sh("play --repeat-one --nope x 2>&1")
+  end
+
   test "the window: a click pauses, a double click fills the screen; a first click is never a double one" do
     now = System.monotonic_time(:millisecond)
     # (the clock starts far below 0: a first click measured from 0 looked like a double one)
@@ -341,6 +363,12 @@ defmodule Lepton.MediaPlayerTest do
       at = Player.status(p).position
       Process.sleep(500)
       assert Player.status(p).position == at and at >= 1.0
+      Player.stop(p)
+
+      # Repeating it: from the start again at its end, never :ended.
+      {:ok, p} = Player.start(file, info: info, env: %{"HOME" => dir}, start: 2.0, repeat: :one)
+      assert_receive {:player, ^p, %{state: :playing, position: pos}} when pos < 1.0, 15_000
+      refute_received {:player, ^p, %{state: :ended}}
       Player.stop(p)
     end
   end
