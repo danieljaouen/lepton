@@ -20,15 +20,23 @@ symbolic link leading out of it is refused (403). Ports below 1024 (80,
 as a service it can run as the `www-data` account (`User=www-data`, see
 svc(1)).
 
+The URL and each header line may be up to 64 KiB, and the headers
+256 KiB in all (beyond: `414` or `431`), sent within 20 seconds (`408`);
+the body is passed on as it comes (up to `-b`; `413`), and one two
+servers could read two ways is refused (`400`). At most 1024
+connections are open at once (`503`).
+
 ## OPTIONS
 
 - `-p PORT`: HTTP on PORT (8080).
 - `-s PORT`: HTTPS on PORT too.
 - `-x APP_URL`: pass requests to the app at APP_URL (`http://HOST:PORT`).
+- `-b MAX_BODY`: the largest request body passed on to the app, as
+  `100M` (bytes, or K, M, G); larger ones get `413`. No limit by default.
 - `-c CERT -k KEY`: the certificate for names `cert` has none for.
 - `-r`: send plain HTTP to HTTPS (except Let's Encrypt's challenges).
 - `-f CONFIG`: sites from CONFIG (TOML: `port`, `tls_port`,
-  `redirect_https`, and `[site.NAME]` tables with `host` and `root` or
+  `redirect_https`, `max_body`, `max_connections`, and `[site.NAME]` tables with `host` and `root` or
   `proxy`, optionally `cert` and `key`).
 
 Ports below 1024 need root.

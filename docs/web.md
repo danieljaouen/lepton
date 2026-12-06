@@ -288,6 +288,8 @@ subdomains) and either `root` (files) or `proxy` (an app); `cert` and
 port = 80
 tls_port = 443
 redirect_https = true
+max_body = "100M"       # the largest request body for an app (-b; default: no limit)
+max_connections = 1024   # open at once (the default)
 
 [site.myapp]
 host = "myapp.example.com"
@@ -305,6 +307,25 @@ root = "/srv/www"
 Options on the command line add a site for any name, after these.
 
 ## Limits
+
+Request sizes: the URL (its path and query) and each header line up to
+64 KiB, and 256 KiB of headers in all; beyond, `httpd` answers `414 URI
+Too Long` or `431 Request Header Fields Too Large` (and `400 Bad
+Request` to what isn't HTTP), and says so in its log. Nothing is cut
+short. A request's body (an upload) is passed on to the app as it comes,
+never kept by `httpd`; `-b 100M` (`max_body =`) sets the largest it
+passes on (beyond: `413 Content Too Large`), and the app may have its
+own limit (Phoenix's `Plug.Parsers` takes 8 MB unless its `:length`
+says otherwise). File sites take no uploads (`405`).
+
+Against abuse: a body that two servers could read two ways (both
+`Content-Length` and chunked, two lengths, an unknown
+`Transfer-Encoding`: how requests are smuggled past a proxy) is refused
+(`400`), or, with chunks, passed on without its `Content-Length`. A
+client has 20 seconds for a request's headers (beyond: `408`) and 30
+for each piece of its body, and at most `max_connections` (1024) are
+open at once (beyond: `503`). There are no per-address limits: behind a
+Cloudflare Tunnel every request comes from `cloudflared`.
 
 HTTP/1.1 only (no HTTP/2 or 3), one request per connection to the app,
 no compression, caching, rate limits or access control; Let's Encrypt's

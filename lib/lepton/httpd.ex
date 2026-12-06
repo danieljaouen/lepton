@@ -22,7 +22,11 @@ defmodule Lepton.HTTPD do
 
   # reader: whose rights files are served with (the context of who started
   # it; nil: the system's, as root's)
-  defstruct port: 8080, tls_port: nil, redirect_https: false, sites: [], log: nil, cert: nil, key: nil, reader: nil
+  # max_body: the largest request body passed on to an app (bytes; nil:
+  # no limit), max_connections: open at once (beyond: 503), conns: their
+  # count, head_time: ms for the request's headers, all of them (beyond: 408).
+  defstruct port: 8080, tls_port: nil, redirect_https: false, sites: [], log: nil, cert: nil, key: nil, reader: nil,
+            max_body: nil, max_connections: 1024, conns: nil, head_time: 20_000
 
   @types %{
     ".html" => "text/html; charset=utf-8", ".htm" => "text/html; charset=utf-8", ".css" => "text/css", ".js" => "text/javascript",
@@ -58,7 +62,8 @@ defmodule Lepton.HTTPD do
           %{host: s["host"] || "*", root: s["root"] && Path.expand(s["root"]), proxy: s["proxy"], cert: s["cert"], key: s["key"]}
         end
 
-      {:ok, %__MODULE__{port: int(t["port"], 8080), tls_port: t["tls_port"] && int(t["tls_port"], 443), redirect_https: t["redirect_https"] == true, sites: sites}}
+      {:ok, %__MODULE__{port: int(t["port"], 8080), tls_port: t["tls_port"] && int(t["tls_port"], 443), redirect_https: t["redirect_https"] == true, sites: sites,
+                        max_body: t["max_body"] && size(t["max_body"]), max_connections: int(t["max_connections"], 1024)}}
     end
   end
 
@@ -66,12 +71,24 @@ defmodule Lepton.HTTPD do
   defp int(v, d) when is_binary(v), do: (case Integer.parse(v) do {n, _} -> n; :error -> d end)
   defp int(_, d), do: d
 
+  @doc "A size: bytes, or with K, M or G (KiB, MiB, GiB): \"100M\". nil if it isn't one."
+  def size(n) when is_integer(n) and n >= 0, do: n
+
+  def size(text) when is_binary(text) do
+    case Regex.run(~r/^\s*(\d+)\s*([KMG]?)i?B?\s*$/i, text) do
+      [_, n, unit] -> String.to_integer(n) * %{"" => 1, "K" => 1024, "M" => 1024 ** 2, "G" => 1024 ** 3}[String.upcase(unit)]
+      nil -> nil
+    end
+  end
+
+  def size(_), do: nil
+
   # -- running ------------------------------------------------------------------------------------
 
   @doc "Start the listeners: `{:ok, %{http: port, https: port}}` (the ports really bound)."
   def start(%__MODULE__{} = cfg) do
     log = cfg.log || fn _ -> :ok end
-    cfg = %{cfg | log: log}
+    cfg = %{cfg | log: log, conns: :atomics.new(1, [])}
 
     with {:ok, http} <- listen_tcp(cfg.port),
          {:ok, tls} <- if(cfg.tls_port, do: listen_tls(cfg), else: {:ok, nil}) do
@@ -84,8 +101,18 @@ defmodule Lepton.HTTPD do
     end
   end
 
+  # The longest request target or header line taken, and the most header
+  # bytes in all (beyond: 414, 431). The sockets take lines up to
+  # @max_head, so that a longer one is still read and answered (Erlang's
+  # default closed the connection, with no answer, at 9 KiB; over TLS a
+  # line beyond the socket's limit closes it still).
+  @max_line 65_536
+  @max_head 262_144
+  # (each read of a body: a client sending nothing for this long is dropped)
+  @body_time 30_000
+
   defp listen_tcp(port) do
-    :gen_tcp.listen(port, [:binary, active: false, packet: :raw, reuseaddr: true, exit_on_close: false, backlog: 128])
+    :gen_tcp.listen(port, [:binary, active: false, packet: :raw, reuseaddr: true, exit_on_close: false, backlog: 128, packet_size: @max_head])
   end
 
   defp listen_tls(cfg) do
@@ -110,7 +137,7 @@ defmodule Lepton.HTTPD do
           [] -> local_cert(cfg)
         end
 
-    :ssl.listen(cfg.tls_port, [:binary, active: false, packet: :raw, reuseaddr: true, versions: [:"tlsv1.3", :"tlsv1.2"],
+    :ssl.listen(cfg.tls_port, [:binary, active: false, packet: :raw, packet_size: @max_head, reuseaddr: true, versions: [:"tlsv1.3", :"tlsv1.2"],
       alpn_preferred_protocols: ["http/1.1"], sni_fun: sni] ++ fallback)
   end
 
@@ -184,9 +211,25 @@ defmodule Lepton.HTTPD do
 
     case result do
       {:ok, sock} ->
-        pid = spawn(fn -> receive do: (:go -> connection({mod, sock}, cfg, tls?)) end)
-        mod.controlling_process(sock, pid)
-        send(pid, :go)
+        if :atomics.add_get(cfg.conns, 1, 1) > cfg.max_connections do
+          # (too many at once: slow clients holding them, say)
+          :atomics.sub(cfg.conns, 1, 1)
+          if mod == :gen_tcp, do: :gen_tcp.send(sock, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+          mod.close(sock)
+        else
+          pid =
+            spawn(fn ->
+              try do
+                receive do: (:go -> connection({mod, sock}, cfg, tls?))
+              after
+                :atomics.sub(cfg.conns, 1, 1)
+              end
+            end)
+
+          mod.controlling_process(sock, pid)
+          send(pid, :go)
+        end
+
         accept(mod, listen, cfg, tls?)
 
       {:error, :closed} ->
@@ -209,19 +252,47 @@ defmodule Lepton.HTTPD do
   defp connection(conn, cfg, tls?), do: requests(conn, cfg, tls?)
 
   defp requests(conn, cfg, tls?) do
-    case read_request(conn) do
+    case read_request(conn, cfg) do
       {:ok, req} ->
         case handle(conn, req, cfg, tls?) do
           :keep_alive -> requests(conn, cfg, tls?)
           :close -> close(conn)
         end
 
+      {:error, status} when is_integer(status) ->
+        refuse(conn, cfg, status)
+
       _ ->
         close(conn)
     end
   end
 
-  defp read_request(conn) do
+  # A request too large (or not HTTP) answered, not just closed: what the
+  # client sent still is read (a while), so that it gets the answer.
+  defp refuse(conn, cfg, status) do
+    why = %{408 => "the headers took over #{div(cfg.head_time, 1000)}s", 400 => "not an HTTP request", 414 => "request line over #{div(@max_line, 1024)} KiB", 431 => "a header line over #{div(@max_line, 1024)} KiB, or headers over #{div(@max_head, 1024)} KiB in all"}[status]
+    body = "#{status} #{reason(status)}: #{why}\n"
+    setopts(conn, packet: :raw)
+    send_data(conn, [head(status, [{"Content-Type", "text/plain; charset=utf-8"}, {"Content-Length", to_string(byte_size(body))}, {"Connection", "close"}]), body])
+    {ip, _} = peer(conn)
+    cfg.log.("#{ip} - #{status} (#{why})")
+    linger(conn)
+    close(conn)
+  end
+
+  defp linger(conn) do
+    with {:gen_tcp, sock} <- conn, do: :gen_tcp.shutdown(sock, :write)
+    setopts(conn, packet: :raw)
+    drain(conn, System.monotonic_time(:millisecond) + 2000, 4_194_304)
+  end
+
+  defp drain(conn, deadline, left) do
+    wait = deadline - System.monotonic_time(:millisecond)
+
+    with true <- wait > 0 and left > 0, {:ok, data} <- recv(conn, 0, wait), do: drain(conn, deadline, left - byte_size(data))
+  end
+
+  defp read_request(conn, cfg) do
     setopts(conn, packet: :http_bin)
 
     case recv(conn, 0, 60_000) do
@@ -234,26 +305,80 @@ defmodule Lepton.HTTPD do
             other -> to_string(other)
           end
 
-        with {:ok, headers} <- read_headers(conn, []) do
+        # (the headers, all of them, within head_time: a client sending them
+        # a byte at a time doesn't hold the connection for long)
+        with true <- byte_size(path) <= @max_line || {:error, 414},
+             {:ok, headers} <- read_headers(conn, [], 0, System.monotonic_time(:millisecond) + cfg.head_time) do
           setopts(conn, packet: :raw)
           map = Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)
           {:ok, %{method: to_string(method), path: path, version: version, headers: headers, h: map}}
         end
 
-      _ ->
-        :error
-    end
-  end
-
-  defp read_headers(conn, acc) do
-    case recv(conn, 0, 30_000) do
-      {:ok, {:http_header, _, name, _, value}} -> read_headers(conn, [{to_string(name), value} | acc])
-      {:ok, :http_eoh} -> {:ok, Enum.reverse(acc)}
+      {:error, :emsgsize} -> {:error, 414}
+      {:ok, {:http_error, _}} -> {:error, 400}
       _ -> :error
     end
   end
 
+  defp read_headers(conn, acc, size, deadline) do
+    case recv(conn, 0, max(deadline - System.monotonic_time(:millisecond), 0)) do
+      {:ok, {:http_header, _, name, _, value}} ->
+        name = to_string(name)
+        line = byte_size(name) + byte_size(value) + 4
+        if line > @max_line or size + line > @max_head, do: {:error, 431}, else: read_headers(conn, [{name, value} | acc], size + line, deadline)
+
+      {:error, :timeout} -> {:error, 408}
+
+      {:ok, :http_eoh} -> {:ok, Enum.reverse(acc)}
+      {:error, :emsgsize} -> {:error, 431}
+      {:ok, {:http_error, _}} -> {:error, 400}
+      _ -> :error
+    end
+  end
+
+  # The body's framing checked first: one that two servers could read two
+  # ways (Content-Length and chunked, or two lengths) is how requests are
+  # smuggled past a proxy.
   defp handle(conn, req, cfg, tls?) do
+    case framing(req) do
+      {:error, why} ->
+        respond(conn, req, cfg, 400, [{"Connection", "close"}], "400 Bad Request: #{why}\n")
+        :close
+
+      body ->
+        req = Map.put(req, :body, body)
+
+        # A body nothing read (a file site's, an upload refused): the
+        # connection closed after the answer (what the client still sends
+        # read a while, so that it gets the answer), rather than the body
+        # read as the next request.
+        case route(conn, req, cfg, tls?) do
+          :proxied -> :close
+          other when body == :none -> other
+          _ -> linger(conn); :close
+        end
+    end
+  end
+
+  @doc false
+  # :none, {:length, n}, :chunked, or {:error, why}.
+  def framing(req) do
+    values = fn name -> for {k, v} <- req.headers, String.downcase(k) == name, part <- String.split(v, ","), do: part |> String.trim() |> String.downcase() end
+    te = values.("transfer-encoding")
+    cl = values.("content-length")
+
+    cond do
+      te != [] and List.last(te) == "chunked" and Enum.count(te, &(&1 == "chunked")) == 1 -> :chunked
+      te != [] -> {:error, "Transfer-Encoding must end with chunked"}
+      cl == [] -> :none
+      length(Enum.uniq(cl)) > 1 -> {:error, "conflicting Content-Length"}
+      not Regex.match?(~r/^\d{1,15}$/, hd(cl)) -> {:error, "bad Content-Length"}
+      String.to_integer(hd(cl)) == 0 -> :none
+      true -> {:length, String.to_integer(hd(cl))}
+    end
+  end
+
+  defp route(conn, req, cfg, tls?) do
     host = (req.h["host"] || "") |> String.split(":") |> hd() |> String.downcase()
     site = site(cfg, host)
 
@@ -272,7 +397,7 @@ defmodule Lepton.HTTPD do
 
       site.proxy ->
         proxy(conn, req, site, cfg, tls?)
-        :close
+        :proxied
 
       site.root ->
         static(conn, req, site.root, cfg)
@@ -422,6 +547,17 @@ defmodule Lepton.HTTPD do
   @hop ~w(connection keep-alive proxy-connection te trailer upgrade proxy-authorization)
 
   defp proxy(conn, req, site, cfg, tls?) do
+    case req.body do
+      {:length, n} when cfg.max_body != nil and n > cfg.max_body -> too_large(conn, req, cfg)
+      _ -> proxy_to(conn, req, site, cfg, tls?)
+    end
+  end
+
+  defp too_large(conn, req, cfg) do
+    respond(conn, req, cfg, 413, [{"Connection", "close"}], "413 Content Too Large: over #{cfg.max_body} bytes\n")
+  end
+
+  defp proxy_to(conn, req, site, cfg, tls?) do
     uri = URI.parse(site.proxy)
     websocket? = String.downcase(req.h["upgrade"] || "") == "websocket"
 
@@ -429,7 +565,9 @@ defmodule Lepton.HTTPD do
       {:ok, up} ->
         {client_ip, _} = peer(conn)
         forwarded_for = Enum.join(Enum.reject([req.h["x-forwarded-for"], client_ip], &is_nil/1), ", ")
-        kept = Enum.reject(req.headers, fn {k, _} -> String.downcase(k) in @hop or String.downcase(k) |> String.starts_with?("x-forwarded-") end)
+        # (with chunks, any Content-Length goes: the app reads the body as httpd does)
+        drop = if req.body == :chunked, do: ["content-length" | @hop], else: @hop
+        kept = Enum.reject(req.headers, fn {k, _} -> String.downcase(k) in drop or String.downcase(k) |> String.starts_with?("x-forwarded-") end)
         # (what a proxy in front said, as a Cloudflare Tunnel's https: else this connection)
         fwd = forwarded(conn, req)
         proto = fwd[:proto] || if(tls?, do: "https", else: "http")
@@ -444,34 +582,45 @@ defmodule Lepton.HTTPD do
         :gen_tcp.send(up, ["#{req.method} #{prefix}#{req.path} HTTP/1.1\r\n", Enum.map(kept ++ extra, fn {k, v} -> "#{k}: #{v}\r\n" end), "\r\n"])
 
         # The request's body, as it came (length or chunks).
-        cond do
-          String.downcase(req.h["transfer-encoding"] || "") == "chunked" -> relay_chunks(conn, up)
-          len = req.h["content-length"] -> relay_bytes(conn, up, String.to_integer(len))
-          true -> :ok
-        end
+        sent =
+          case req.body do
+            :chunked -> relay_chunks(conn, up, cfg.max_body)
+            {:length, n} -> relay_bytes(conn, up, n)
+            :none -> :ok
+          end
 
-        case read_head(up, "") do
-          {:ok, head, rest} ->
-            status = head |> String.split(" ", parts: 3) |> Enum.at(1, "502") |> String.to_integer()
-            log(cfg, conn, req, status)
-
-            if status == 101 do
-              send_data(conn, [head, rest])
-              splice(conn, {:gen_tcp, up})
-            else
-              # One request per upstream connection: tell the client so too.
-              send_data(conn, [close_head(head), rest])
-              copy_until_closed({:gen_tcp, up}, conn)
-              :gen_tcp.close(up)
-            end
-
-          :error ->
-            :gen_tcp.close(up)
-            respond(conn, req, cfg, 502, [{"Content-Type", "text/plain"}], "the app didn't answer\n")
+        case sent do
+          :ok -> answer(conn, req, cfg, up)
+          {:error, :too_large} -> :gen_tcp.close(up); too_large(conn, req, cfg)
+          {:error, :bad_chunk} -> :gen_tcp.close(up); respond(conn, req, cfg, 400, [{"Connection", "close"}], "400 Bad Request: bad chunk\n")
+          _ -> :gen_tcp.close(up)
         end
 
       {:error, reason} ->
         respond(conn, req, cfg, 502, [{"Content-Type", "text/plain"}], "the app at #{site.proxy} isn't answering (#{:inet.format_error(reason)})\n")
+    end
+  end
+
+  # The app's answer, passed back.
+  defp answer(conn, req, cfg, up) do
+    case read_head(up, "") do
+      {:ok, head, rest} ->
+        status = head |> String.split(" ", parts: 3) |> Enum.at(1, "502") |> String.to_integer()
+        log(cfg, conn, req, status)
+
+        if status == 101 do
+          send_data(conn, [head, rest])
+          splice(conn, {:gen_tcp, up})
+        else
+          # One request per upstream connection: tell the client so too.
+          send_data(conn, [close_head(head), rest])
+          copy_until_closed({:gen_tcp, up}, conn)
+          :gen_tcp.close(up)
+        end
+
+      :error ->
+        :gen_tcp.close(up)
+        respond(conn, req, cfg, 502, [{"Content-Type", "text/plain"}], "the app didn't answer\n")
     end
   end
 
@@ -496,31 +645,30 @@ defmodule Lepton.HTTPD do
   defp relay_bytes(_conn, _up, 0), do: :ok
 
   defp relay_bytes(conn, up, n) do
-    case recv(conn, min(n, 65_536), 60_000) do
+    case recv(conn, min(n, 65_536), @body_time) do
       {:ok, data} -> :gen_tcp.send(up, data); relay_bytes(conn, up, n - byte_size(data))
       _ -> :error
     end
   end
 
-  # Chunks are passed on as they are (sizes and all).
-  defp relay_chunks(conn, up) do
+  # Chunks are passed on as they are (sizes and all), up to `max` bytes in all.
+  defp relay_chunks(conn, up, max, total \\ 0) do
     setopts(conn, packet: :line)
+    line = recv(conn, 0, @body_time)
+    setopts(conn, packet: :raw)
 
-    case recv(conn, 0, 60_000) do
-      {:ok, line} ->
-        :gen_tcp.send(up, line)
-        {size, _} = Integer.parse(String.trim(line), 16)
-        setopts(conn, packet: :raw)
-
-        if size == 0 do
-          trailers(conn, up)
-        else
-          relay_bytes(conn, up, size + 2)
-          relay_chunks(conn, up)
-        end
-
-      _ ->
-        :error
+    with {:ok, line} <- line,
+         {size, rest} when size >= 0 and (rest == "" or binary_part(rest, 0, 1) == ";") <- Integer.parse(String.trim(line), 16) do
+      cond do
+        size == 0 -> :gen_tcp.send(up, line); trailers(conn, up); :ok
+        max != nil and total + size > max -> {:error, :too_large}
+        true ->
+          :gen_tcp.send(up, line)
+          with :ok <- relay_bytes(conn, up, size + 2), do: relay_chunks(conn, up, max, total + size)
+      end
+    else
+      {:error, _} -> :error
+      _ -> {:error, :bad_chunk}
     end
   end
 
@@ -575,7 +723,9 @@ defmodule Lepton.HTTPD do
   # -- responses -----------------------------------------------------------------------------------
 
   @reasons %{101 => "Switching Protocols", 200 => "OK", 301 => "Moved Permanently", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found",
-             405 => "Method Not Allowed", 502 => "Bad Gateway"}
+             405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 414 => "URI Too Long", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway", 503 => "Service Unavailable"}
+
+  defp reason(status), do: @reasons[status] || ""
 
   defp head(status, headers) do
     ["HTTP/1.1 #{status} #{@reasons[status] || ""}\r\n", "Server: Lepton httpd\r\n", Enum.map(headers, fn {k, v} -> "#{k}: #{v}\r\n" end), "\r\n"]

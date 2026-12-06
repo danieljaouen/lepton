@@ -34,8 +34,8 @@ defmodule Lepton.Commands.Services do
   end
 
   defcmd "httpd", "web server: files, and HTTPS in front of web apps (Phoenix), WebSockets too",
-    usage: "httpd [-p PORT] [-s TLS_PORT] [-x APP_URL] [-c CERT -k KEY] [-r] [-f CONFIG] [DIR]" do
-    {opts, rest} = Lepton.Args.getopt(args, "p:s:x:c:k:rf:")
+    usage: "httpd [-p PORT] [-s TLS_PORT] [-x APP_URL] [-b MAX_BODY] [-c CERT -k KEY] [-r] [-f CONFIG] [DIR]" do
+    {opts, rest} = Lepton.Args.getopt(args, "p:s:x:b:c:k:rf:")
     httpd(ctx, opts, rest)
   end
 
@@ -395,6 +395,7 @@ defmodule Lepton.Commands.Services do
     cfg = %{cfg | port: Lepton.Args.int(opts, "p", cfg.port), redirect_https: cfg.redirect_https || opts["r"] == true}
     cfg = if opts["s"], do: %{cfg | tls_port: Lepton.Args.int(opts, "s", 8443)}, else: cfg
     cfg = %{cfg | cert: opts["c"] && Ctx.path(ctx, opts["c"]), key: opts["k"] && Ctx.path(ctx, opts["k"])}
+    cfg = if opts["b"], do: %{cfg | max_body: Lepton.HTTPD.size(opts["b"]) || :bad}, else: cfg
 
     site =
       cond do
@@ -407,6 +408,7 @@ defmodule Lepton.Commands.Services do
       site && site.root && not File.dir?(site.root) -> {:error, "#{site.root}: no such directory"}
       site && site.proxy && URI.parse(site.proxy).scheme != "http" -> {:error, "#{site.proxy}: the app's address is http://HOST:PORT"}
       (cfg.cert == nil) != (cfg.key == nil) -> {:error, "-c CERT and -k KEY go together"}
+      cfg.max_body == :bad -> {:error, "-b #{opts["b"]}: a size, as 100M (bytes, or K, M, G)"}
       true -> {:ok, %{cfg | sites: cfg.sites ++ List.wrap(site)}}
     end
   end

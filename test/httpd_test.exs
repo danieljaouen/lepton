@@ -246,6 +246,98 @@ defmodule Lepton.HTTPDTest do
     assert out =~ "HTTP/1.1 404"
   end
 
+  # Lines up to 64 KiB (big cookies, long query strings); beyond, an
+  # answer, where the connection used to close at 9 KiB with none.
+  test "large requests: 64 KiB lines taken; longer ones, too many headers and non-HTTP answered 414, 431, 400" do
+    {:ok, "big.test"} = Certs.self_signed(["big.test"])
+    root = tmp_dir("wwwbig")
+    File.write!(Path.join(root, "index.html"), "ok")
+    {:ok, log} = Agent.start_link(fn -> [] end)
+    %{http: http, https: https} = start(%HTTPD{tls_port: 0, sites: [site(root: root)], log: fn l -> Agent.update(log, &[l | &1]) end})
+    tls = [verify: :verify_none, server_name_indication: ~c"big.test"]
+    raw = fn port, opts, req ->
+      {:ok, s} = connect(port, opts)
+      send_(s, req)
+      read_all(s, "") |> String.split("\r\n") |> hd()
+    end
+    big = fn n -> String.duplicate("a", n) end
+
+    for {port, opts} <- [{http, []}, {https, [tls: tls]}] do
+      assert {200, _, "ok"} = get(port, "/?q=" <> big.(60_000), [{"Cookie", "c=" <> big.(60_000)}], opts)
+      assert raw.(port, opts, "GET /?q=#{big.(70_000)} HTTP/1.1\r\nHost: x\r\n\r\n") == "HTTP/1.1 414 URI Too Long"
+      assert raw.(port, opts, "GET / HTTP/1.1\r\nHost: x\r\nCookie: #{big.(70_000)}\r\n\r\n") == "HTTP/1.1 431 Request Header Fields Too Large"
+      many = Enum.map_join(1..10, fn i -> "X-#{i}: #{big.(30_000)}\r\n" end)
+      assert raw.(port, opts, "GET / HTTP/1.1\r\nHost: x\r\n#{many}\r\n") == "HTTP/1.1 431 Request Header Fields Too Large"
+    end
+
+    # (beyond what the socket takes, over HTTP: answered all the same)
+    assert raw.(http, [], "GET / HTTP/1.1\r\nHost: x\r\nCookie: #{big.(300_000)}\r\n\r\n") == "HTTP/1.1 431 Request Header Fields Too Large"
+    assert raw.(http, [], "\x16\x03\x01 not http at all\r\n\r\n") == "HTTP/1.1 400 Bad Request"
+    assert Enum.any?(Agent.get(log, & &1), &(&1 =~ "414 (request line over 64 KiB)"))
+  end
+
+  # Bodies two servers could read two ways (how requests are smuggled past
+  # a proxy), a limit on them, bodies nothing reads, slow and many clients.
+  test "bodies and clients: framing checked, Content-Length dropped with chunks, -b's 413, unread bodies, 408, 503" do
+    app = fake_app()
+    root = tmp_dir("wwwbodies")
+    File.write!(Path.join(root, "index.html"), "ok")
+    %{http: port} = start(%HTTPD{sites: [site(host: "app.test", proxy: app), site(root: root)], max_body: 10})
+    raw = fn req ->
+      {:ok, s} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      :gen_tcp.send(s, req)
+      read_all(s, "")
+    end
+    status = fn resp -> resp |> String.split("\r\n") |> hd() end
+    post = fn headers, body -> raw.("POST /f HTTP/1.1\r\nHost: app.test\r\n#{headers}\r\n" <> body) end
+
+    # Chunks win, and the app never sees the Content-Length that disagrees.
+    resp = post.("Content-Length: 3\r\nTransfer-Encoding: chunked\r\n", "5\r\nhello\r\n0\r\n\r\n")
+    assert status.(resp) == "HTTP/1.1 200 OK"
+    seen = resp |> String.split("\r\n\r\n", parts: 2) |> List.last() |> JSON.decode!()
+    assert seen["body"] == "hello"
+    refute Map.has_key?(seen["headers"], "content-length")
+
+    # Framing two servers could read two ways: refused.
+    assert post.("Content-Length: 5\r\nContent-Length: 6\r\n", "hello!") =~ "400 Bad Request: conflicting Content-Length"
+    assert post.("Content-Length: 5, 6\r\n", "hello!") =~ "conflicting Content-Length"
+    assert post.("Content-Length: +5\r\n", "hello") =~ "bad Content-Length"
+    assert post.("Transfer-Encoding: gzip\r\n", "x") =~ "Transfer-Encoding must end with chunked"
+    assert post.("Transfer-Encoding: chunked\r\n", "zz\r\nhello\r\n0\r\n\r\n") =~ "400 Bad Request: bad chunk"
+
+    # The limit on bodies (-b, max_body): by length, before the app; by chunks, as they come.
+    assert status.(post.("Content-Length: 5\r\n", "hello")) == "HTTP/1.1 200 OK"
+    assert post.("Content-Length: 11\r\n", "hello world") =~ "413 Content Too Large"
+    assert post.("Transfer-Encoding: chunked\r\n", "6\r\nhello \r\n5\r\nworld\r\n0\r\n\r\n") =~ "413 Content Too Large"
+
+    # A file site: an upload refused (and answered); a GET's body never read as the next request.
+    assert status.(raw.("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello")) == "HTTP/1.1 405 Method Not Allowed"
+    resp = raw.("GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 40\r\n\r\nGET /index.html HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert length(String.split(resp, "HTTP/1.1 200 OK")) == 2
+
+    # Slow headers: 408 (head_time; 20 s by default). Too many at once: 503.
+    %{http: slow} = start(%HTTPD{sites: [site(root: root)], head_time: 300, max_connections: 2})
+    {:ok, s} = :gen_tcp.connect(~c"127.0.0.1", slow, [:binary, active: false])
+    :gen_tcp.send(s, "GET / HTTP/1.1\r\nHost: x\r\n")
+    Process.sleep(500)
+    :gen_tcp.send(s, "X-Late: y\r\n\r\n")
+    assert read_all(s, "") =~ "408 Request Timeout"
+    {:ok, a} = :gen_tcp.connect(~c"127.0.0.1", slow, [:binary, active: false])
+    {:ok, b} = :gen_tcp.connect(~c"127.0.0.1", slow, [:binary, active: false])
+    Process.sleep(100)
+    {:ok, c} = :gen_tcp.connect(~c"127.0.0.1", slow, [:binary, active: false])
+    assert read_all(c, "") =~ "503 Service Unavailable"
+    :gen_tcp.close(a)
+    :gen_tcp.close(b)
+    Process.sleep(100)
+    assert {200, _, "ok"} = get(slow, "/")
+
+    # The sizes -b and max_body take.
+    assert {HTTPD.size("100M"), HTTPD.size("64k"), HTTPD.size("2GiB"), HTTPD.size(5), HTTPD.size("lots")} == {104_857_600, 65_536, 2_147_483_648, 5, nil}
+    assert {out, 1} = sh("httpd -b lots 2>&1")
+    assert out =~ "-b lots: a size"
+  end
+
   # As browsers offer it (x25519mlkem768 first): ML-KEM needs OpenSSL 3.5,
   # in Lepton's runtime since 1.12.0. TLS 1.2 has no post-quantum groups.
   test "HTTPS key exchange is post-quantum: x25519mlkem768" do
