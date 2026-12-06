@@ -339,8 +339,19 @@ defmodule Lepton.Cron do
   end
 
   defp start(job, account, log, opts) do
-    home = if opts[:home], do: opts[:home].(account), else: account.home
     log.("(#{account.name}) CMD (#{job.command})")
+    {_pid, beam} = Lepton.Proc.spawn(job.command, [], fn _ -> run(job, account, log, opts) end)
+    beam
+  end
+
+  @doc """
+  Run `job` now, as `account`, as a scheduled run does (`crontab -t`):
+  in their home, with cron's environment and the job's input. `log` gets
+  what the job printed and a failure's status; with `MAILTO` the output
+  is mailed. Returns the job's exit status.
+  """
+  def run(job, account, log, opts \\ []) do
+    home = if opts[:home], do: opts[:home].(account), else: account.home
 
     env =
       Map.merge(
@@ -349,26 +360,49 @@ defmodule Lepton.Cron do
         job.env
       )
 
-    {_pid, beam} =
-      Lepton.Proc.spawn(job.command, [], fn _ ->
-        {:ok, stdin} = StringIO.open(job.input || "")
-        {:ok, out} = StringIO.open("")
-        cwd = if File.dir?(home), do: home, else: "/"
+    {:ok, stdin} = StringIO.open(job.input || "")
+    {:ok, out} = StringIO.open("")
+    cwd = if File.dir?(home), do: home, else: "/"
 
-        status =
-          try do
-            Lepton.Shell.run_string(job.command, cwd: cwd, env: env, stdin: stdin, stdout: out, stderr: out, user: account.name)
-          catch
-            _, _ -> 255
-          end
+    status =
+      try do
+        Lepton.Shell.run_string(job.command, cwd: cwd, env: env, stdin: stdin, stdout: out, stderr: out, user: account.name)
+      catch
+        _, _ -> 255
+      end
 
-        {_, text} = StringIO.contents(out)
-        for line <- String.split(text, "\n", trim: true), do: log.("(#{account.name}) #{line}")
-        if status != 0, do: log.("(#{account.name}) exited with status #{status}: #{job.command}")
-        mail_output(job, account, env, text, status, log)
-      end)
+    {_, text} = StringIO.contents(out)
+    for line <- String.split(text, "\n", trim: true), do: log.("(#{account.name}) #{line}")
+    if status != 0, do: log.("(#{account.name}) exited with status #{status}: #{job.command}")
+    mail_output(job, account, env, text, status, log)
+    status
+  end
 
-    beam
+  @doc """
+  The jobs that run as `user`, in the order `crontab -t` numbers them:
+  their crontab's, then the `/etc/crontab` lines that name them.
+  `[{source, line, job}]`: source `:crontab` or `:system`, line as written.
+  """
+  def jobs_for(user) do
+    own =
+      with text when is_binary(text) <- read(user),
+           {:ok, jobs} <- parse(text) do
+        lines = String.split(text, "\n")
+        for job <- jobs, do: {:crontab, String.trim(Enum.at(lines, job.line - 1)), job}
+      else
+        _ -> []
+      end
+
+    system =
+      with {:ok, text} <- File.read(Application.get_env(:lepton, :system_crontab, @system)),
+           {:ok, jobs} <- parse_system(text) do
+        lines = String.split(text, "\n")
+        for {^user, job} <- jobs, do: {:system, String.trim(Enum.at(lines, job.line - 1)), job}
+      else
+        _ -> []
+      end
+
+    own ++ system
   end
 
   # MAILTO=ADDRESS[,ADDRESS]: a job that printed anything mails it there

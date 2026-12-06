@@ -8,6 +8,9 @@ set times, as you, in your home directory. Each user has their own.
   shown by line and you can edit it again.
 - `crontab -l`: print it.
 - `crontab -r`: remove it.
+- `crontab -t`: number the jobs that run as you (your crontab's, then
+  the lines of `/etc/crontab` that name you). `crontab -t N` runs job N
+  now, as cron would (see TESTING A JOB).
 - `crontab FILE`: install FILE as your crontab, replacing the old one.
   `crontab -` reads it from standard input.
 
@@ -61,9 +64,21 @@ logs cron`; with `MAILTO` set, a job that printed anything also mails
 it there (subject `Cron <USER@HOST> COMMAND`), through your mail
 settings (sendmail(1)). A job that prints nothing sends nothing.
 
+## TESTING A JOB
+
+`crontab -t N` runs a job straight away, the way a scheduled run does:
+as you, in your home directory, with the environment above and the
+job's `%` input, without your `~/.zshrc`. What it prints is shown on the
+terminal (not in the cron log), then `exited with status S` if it
+failed; crontab exits with the job's status. With `MAILTO` set, the
+output is mailed too, so this tests your mail settings as well. A
+`@reboot` job can be tested this way without rebooting.
+
 ## OPTIONS
 
-- `-u USER`: manage USER's crontab (root only).
+- `-t [N]`: list the jobs, numbered; with N, run job N now.
+- `-u USER`: manage USER's crontab (root only); with `-t`, list or run
+  USER's jobs, as USER.
 
 ## FILES
 
@@ -73,6 +88,8 @@ settings (sendmail(1)). A job that prints nothing sends nothing.
 
     crontab -e
     crontab -l
+    crontab -t          # number your jobs
+    crontab -t 2        # run the second one now
     echo '0 * * * * date >> ~/hourly.log' | crontab -
     svc logs cron -f
 

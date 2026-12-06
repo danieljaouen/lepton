@@ -78,8 +78,8 @@ defmodule Lepton.Commands.Services do
     Lepton.Postgres.Psql.run(args, ctx)
   end
 
-  defcmd "crontab", "your table of commands to run at set times (cron): list, edit, install or remove it",
-    usage: "crontab [-u USER] -l | -e | -r | FILE | -" do
+  defcmd "crontab", "your table of commands to run at set times (cron): list, edit, install or remove it, or test a job now",
+    usage: "crontab [-u USER] -l | -e | -r | -t [N] | FILE | -" do
     crontab(args, ctx)
   end
 
@@ -553,14 +553,14 @@ defmodule Lepton.Commands.Services do
 
   # -- crontab --------------------------------------------------------------------------------
 
-  @crontab_usage "usage: crontab [-u USER] -l | -e | -r | FILE | -"
+  @crontab_usage "usage: crontab [-u USER] -l | -e | -r | -t [N] | FILE | -"
 
   @template """
   # Your crontab: commands to run at set times, in local time (see `date`).
   # Each line: minute hour day-of-month month day-of-week command
   #   *  any     1,15  a list     1-5  a range     */10  every tenth
   # or @reboot, @hourly, @daily, @weekly, @monthly, @yearly, then the command.
-  # What a job prints goes to the cron log: svc logs cron
+  # What a job prints goes to the cron log: svc logs cron. Test one now: crontab -t
   #
   # m  h  dom mon dow  command
   # */5 *  *   *   *   date >> ~/heartbeat.log
@@ -568,7 +568,7 @@ defmodule Lepton.Commands.Services do
   """
 
   defp crontab(args, ctx) do
-    {opts, operands} = Lepton.Args.getopt(args, "u:lerih")
+    {opts, operands} = Lepton.Args.getopt(args, "u:lerith")
     user = opts["u"] || ctx.user
 
     cond do
@@ -595,6 +595,9 @@ defmodule Lepton.Commands.Services do
       opts["e"] ->
         edit_crontab(ctx, user)
 
+      opts["t"] ->
+        test_cron_job(ctx, user, operands)
+
       match?([_], operands) ->
         text =
           case operands do
@@ -608,6 +611,43 @@ defmodule Lepton.Commands.Services do
         end
 
       true ->
+        IO.err(ctx, @crontab_usage)
+        1
+    end
+  end
+
+  # -t: number the jobs that run as `user`; -t N: run job N now, as cron would.
+  defp test_cron_job(ctx, user, operands) do
+    jobs = Lepton.Cron.jobs_for(user)
+
+    case {operands, jobs} do
+      {_, []} ->
+        IO.err(ctx, "crontab: no jobs for #{user}")
+        1
+
+      {[], _} ->
+        width = jobs |> length() |> Integer.to_string() |> String.length()
+
+        for {{source, line, _}, n} <- Enum.with_index(jobs, 1) do
+          note = if source == :system, do: "   (/etc/crontab)", else: ""
+          IO.puts(ctx, "#{String.pad_leading(Integer.to_string(n), width)}  #{line}#{note}")
+        end
+
+        0
+
+      {[n], _} ->
+        with {i, ""} when i >= 1 <- Integer.parse(n),
+             {_, _, job} <- Enum.at(jobs, i - 1) do
+          prefix = "(#{user}) "
+          IO.puts(ctx, "running: #{job.command}")
+          Lepton.Cron.run(job, Lepton.Users.get(user), &IO.puts(ctx, String.replace_prefix(&1, prefix, "")))
+        else
+          _ ->
+            IO.err(ctx, "crontab: no job #{n} (crontab -t lists them)")
+            1
+        end
+
+      _ ->
         IO.err(ctx, @crontab_usage)
         1
     end

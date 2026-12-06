@@ -80,6 +80,33 @@ defmodule Lepton.CronTest do
       assert {"", 1} = sh("crontab -e", user: "alice")
     end
 
+    test "-t lists the jobs that run as you, and -t N runs one now as cron would" do
+      system = Path.join(tmp_dir("cronsys"), "crontab")
+      File.write!(system, "17 * * * * root logrotate /etc/logrotate.conf\n@reboot alice echo booted\n")
+      Application.put_env(:lepton, :system_crontab, system)
+      on_exit(fn -> Application.delete_env(:lepton, :system_crontab) end)
+
+      # (root's only job is in /etc/crontab: listed; someone with none gets an error)
+      assert {"1  17 * * * * root logrotate /etc/logrotate.conf   (/etc/crontab)\n", 0} = sh("crontab -t")
+      File.write!(system, "@reboot alice echo booted\n")
+      assert {"", 1} = sh("crontab -t")
+      :ok = Cron.install("alice", "# notes\nGREETING=hi\n0 3 * * * echo $GREETING $USER $HOME; true\n@hourly cat%fed in\n*/5 * * * * exit 4\n")
+
+      assert {listing, 0} = sh("crontab -t", user: "alice")
+      assert listing ==
+               "1  0 3 * * * echo $GREETING $USER $HOME; true\n2  @hourly cat%fed in\n3  */5 * * * * exit 4\n" <>
+                 "4  @reboot alice echo booted   (/etc/crontab)\n"
+
+      assert {"running: echo $GREETING $USER $HOME; true\nhi alice /home/alice\n", 0} = sh("crontab -t 1", user: "alice")
+      assert {"running: cat\nfed in\n", 0} = sh("crontab -t 2", user: "alice")
+      assert {"running: exit 4\nexited with status 4: exit 4\n", 4} = sh("crontab -t 3", user: "alice")
+      assert {"running: echo booted\nbooted\n", 0} = sh("crontab -t 4", user: "alice")
+      assert {"", 1} = sh("crontab -t 5", user: "alice")
+      assert {"", 1} = sh("crontab -t x", user: "alice")
+      # root tests someone else's with -u
+      assert {"running: cat\nfed in\n", 0} = sh("crontab -u alice -t 2")
+    end
+
     test "only root may manage someone else's" do
       assert {"", 1} = sh("crontab -u root -l", user: "alice")
       assert {"", 0} = sh("crontab -u alice -", stdin: elem(StringIO.open("@daily true\n"), 1))

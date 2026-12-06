@@ -16,6 +16,7 @@ their home directory.
 crontab -e        # edit yours (in le); it's checked when you save
 crontab -l        # show it
 crontab -r        # remove it
+crontab -t        # number your jobs; crontab -t 2 runs the second now
 svc logs cron     # what ran, and what the jobs printed
 ```
 
@@ -68,6 +69,27 @@ svc logs cron -f    # follow it
 Nov 20 03:00:00 cron[105]: (alice) CMD (rsync -a ~/notes/ /media/BACKUP/notes/)
 Nov 20 03:00:01 cron[105]: (alice) exited with status 23: rsync -a ~/notes/ /media/BACKUP/notes/
 ```
+
+## Testing a job
+
+To see a job work without waiting for its time, number your jobs with
+`crontab -t` and run one with `crontab -t N`:
+
+```text
+$ crontab -t
+1  0 3 * * 1-5 rsync -a ~/notes/ /media/BACKUP/notes/
+2  @reboot date >> ~/boots.log
+$ crontab -t 1
+running: rsync -a ~/notes/ /media/BACKUP/notes/
+```
+
+It runs the way cron would: as you, in your home directory, with cron's
+environment and not your `~/.zshrc`, so a job that works here works on
+schedule. What it prints is shown on the terminal, followed by its exit
+status if it failed, and with `MAILTO` set it's mailed too. The lines
+of `/etc/crontab` that run as you are listed after your own (root sees
+logrotate there); root tests another user's jobs with `crontab -u USER
+-t N`.
 
 ## Mail: MAILTO
 
