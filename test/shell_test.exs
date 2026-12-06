@@ -306,6 +306,34 @@ defmodule Lepton.ShellTest do
       assert complete("l ./su", dir) == {:ok, "l ./sub/"}
     end
 
+    test "nothing starting with it: names containing it, in any case, the word replaced" do
+      dir = tmp_dir("complete-fuzzy")
+      File.mkdir_p!(Path.join(dir, "proj/lib/word_quiz_web"))
+      File.mkdir_p!(Path.join(dir, "proj/lib/word_quiz"))
+      File.write!(Path.join(dir, "proj/lib/word_quiz.ex"), "")
+      File.write!(Path.join(dir, "proj/README.md"), "")
+      File.write!(Path.join(dir, "proj/My Notes.txt"), "")
+      File.write!(Path.join(dir, "proj/.secret_web"), "")
+
+      # the example: ../word-quiz/lib/web, Tab
+      assert complete("l ../proj/lib/web", Path.join(dir, "proj")) == {:ok, "l ../proj/lib/word_quiz_web/"}
+      assert complete("l proj/lib/web", dir) == {:ok, "l proj/lib/word_quiz_web/"}
+      # any case; a file gets its space; quoted afresh
+      assert complete("cat proj/readme", dir) == {:ok, "cat proj/README.md "}
+      assert complete("cat proj/notes", dir) == {:ok, ~S"cat proj/My\ Notes.txt "}
+      assert complete(~S|cat "proj/notes|, dir) == {:ok, ~S"cat proj/My\ Notes.txt "}
+      # several: what they share, when it still holds the part typed (quiz)
+      assert complete("l proj/lib/quiz", dir) == {:ok, "l proj/lib/word_quiz"}
+      # a name starting with it still wins: nothing else is offered
+      assert complete("l proj/lib/word_quiz_", dir) == {:ok, "l proj/lib/word_quiz_web/"}
+      # hidden names only when the part starts with a dot; nothing: the word stays
+      assert complete("l proj/zzz", dir) == {:ok, "l proj/zzz"}
+      assert complete("l proj/secret", dir) == {:ok, "l proj/secret"}
+      # commands too: no command starts with "hoami"
+      assert complete("hoami", dir) == {:ok, "whoami "}
+      assert Lepton.Shell.LineEditor.contains?("word_quiz_web", "WEB")
+    end
+
     test "names with spaces and quotes: escaped as typed, or inside the open quote" do
       dir = tmp_dir("complete-spaces")
       File.mkdir_p!(Path.join(dir, "My Documents"))

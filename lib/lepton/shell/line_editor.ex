@@ -451,14 +451,37 @@ defmodule Lepton.Shell.LineEditor do
   defp complete_word(s, prefix_text, word, quote) do
     first_word? = String.trim(prefix_text) == "" or String.ends_with?(String.trim_trailing(prefix_text), ["|", ";", "&&", "||"])
 
-    candidates =
+    kind =
       cond do
-        s.shell.options[:plain] -> path_candidates(s.shell, word)
-        first_word? and not String.contains?(word, "/") -> command_candidates(s.shell, word)
-        String.starts_with?(String.trim(prefix_text), "git") and length(String.split(prefix_text)) == 1 -> git_candidates(word)
-        true -> path_candidates(s.shell, word)
+        s.shell.options[:plain] -> :path
+        first_word? and not String.contains?(word, "/") -> :command
+        String.starts_with?(String.trim(prefix_text), "git") and length(String.split(prefix_text)) == 1 -> :git
+        true -> :path
       end
 
+    candidates = candidates(kind, s.shell, word, &String.starts_with?/2)
+
+    # Nothing starting with it: names with it anywhere, in any case
+    # (`lib/web` is `lib/word_quiz_web/`), the word replaced, not added to.
+    case candidates == [] and kind in [:path, :command] and fuzzy_part(kind, word) != "" and candidates(kind, s.shell, word, &contains?/2) do
+      [_ | _] = fuzzy -> complete_fuzzy(s, prefix_text, word, kind, fuzzy)
+      _ -> complete_prefix(s, word, quote, candidates)
+    end
+  end
+
+  defp candidates(:command, shell, word, match), do: command_candidates(shell, word, match)
+  defp candidates(:git, _shell, word, _match), do: git_candidates(word)
+  defp candidates(:path, shell, word, match), do: path_candidates(shell, word, match)
+
+  @doc false
+  # Does a name contain what was typed, whatever the case?
+  def contains?(name, part), do: String.contains?(String.downcase(name), String.downcase(part))
+
+  # The part of the word names are matched against: a path's last part.
+  defp fuzzy_part(:command, word), do: word
+  defp fuzzy_part(:path, word), do: if(String.ends_with?(word, "/"), do: "", else: Path.basename(word))
+
+  defp complete_prefix(s, word, quote, candidates) do
     # What's added is quoted as the word is: a space after a backslash
     # outside quotes, as it is inside double quotes, closed with the word.
     # (a ~ starting the word is a name, not the home folder)
@@ -477,6 +500,41 @@ defmodule Lepton.Shell.LineEditor do
 
         if String.length(common) > String.length(word) do
           insert(s, added.(common))
+        else
+          if s.tabbed, do: list_candidates(s, many), else: %{s | tabbed: true}
+        end
+    end
+  end
+
+  # The word as typed (quotes and all) replaced by the match, quoted
+  # afresh; with several, by what they share if it still holds the part
+  # typed, else (a second Tab) the list.
+  defp complete_fuzzy(s, prefix_text, word, kind, matches) do
+    plain = s.shell.options[:plain]
+
+    # (~/ typed stays the home folder; a name starting with ~ is escaped)
+    quoted = fn text ->
+      if String.starts_with?(word, "~/") and String.starts_with?(text, "~/"),
+        do: "~" <> quote_text(String.slice(text, 1..-1//1), nil, plain),
+        else: quote_text(text, nil, plain, true)
+    end
+
+    replace = fn text, suffix ->
+      start = String.length(prefix_text)
+      s = %{s | buf: delete_range(s.buf, start, s.pos), pos: start}
+      insert(s, quoted.(text) <> suffix)
+    end
+
+    case matches do
+      [only] ->
+        replace.(only, if(String.ends_with?(only, "/"), do: "", else: " "))
+
+      many ->
+        common = common_prefix(many)
+        last = common |> String.trim_trailing("/") |> Path.basename()
+
+        if String.length(common) > String.length(word) and contains?(last, fuzzy_part(kind, word)) do
+          replace.(common, "")
         else
           if s.tabbed, do: list_candidates(s, many), else: %{s | tabbed: true}
         end
@@ -557,9 +615,9 @@ defmodule Lepton.Shell.LineEditor do
     if String.ends_with?(path, "/"), do: Path.basename(path) <> "/", else: Path.basename(path)
   end
 
-  defp command_candidates(shell, word) do
+  defp command_candidates(shell, word, match) do
     (Map.keys(shell.aliases) ++ Lepton.Shell.Builtins.names() ++ Lepton.Commands.names())
-    |> Enum.filter(&String.starts_with?(&1, word))
+    |> Enum.filter(&match.(&1, word))
     |> Enum.uniq()
     |> Enum.sort()
   end
@@ -567,7 +625,7 @@ defmodule Lepton.Shell.LineEditor do
   @git_cmds ~w(add branch checkout clone commit config diff fetch init log ls-files merge pull push remote reset restore rm show status switch tag)
   defp git_candidates(word), do: Enum.filter(@git_cmds, &String.starts_with?(&1, word))
 
-  defp path_candidates(shell, word) do
+  defp path_candidates(shell, word, match) do
     ctx = shell.ctx
     expanded = Lepton.Ctx.path(ctx, if(word == "", do: ".", else: word))
 
@@ -585,7 +643,7 @@ defmodule Lepton.Shell.LineEditor do
     case File.ls(dir) do
       {:ok, names} ->
         names
-        |> Enum.filter(&String.starts_with?(&1, base))
+        |> Enum.filter(&match.(&1, base))
         |> Enum.reject(&(String.starts_with?(&1, ".") and not String.starts_with?(base, ".")))
         |> Enum.sort()
         |> Enum.map(fn name ->

@@ -23,7 +23,11 @@ The line editor follows oh-my-zsh's emacs bindings (`bindkey -e`):
   to a folder;
 - `M-t` swaps the words before and after the cursor, as in Emacs;
 - `Tab` completes commands and paths, and
-  `C-x C-e` edits the line in `$EDITOR`; names with spaces or quotes
+  `C-x C-e` edits the line in `$EDITOR`. When no name starts with what
+  you typed, Tab takes the names that contain it, in any case, as zsh
+  can be set to: in a Phoenix project, `l lib/web`, Tab, gives
+  `l lib/word_quiz_web/` (several share what they have in common, and a
+  second Tab lists them). Names with spaces or quotes
   complete as the shell reads them: `cat My\ Do`, Tab, gives
   `cat My\ Documents/`, and inside quotes (`cat "My Do`) they stay
   quoted and the quote is closed after a file; so do names with `*`,

@@ -30,7 +30,9 @@ They combine (`lsh -euo pipefail script.sh`), and `+` turns one off.
 
 Emacs-style keys, as in oh-my-zsh: `C-a`/`C-e` start and end of line,
 `C-b`/`C-f` and `M-b`/`M-f` move, `M-t` swaps the words around the cursor, `C-k` and `C-u` kill, `C-w` kills a
-word, `C-y` yanks, `Tab` completes commands and paths (and puts in the
+word, `C-y` yanks, `Tab` completes commands and paths (with nothing
+starting with the word, names containing it, in any case: `lib/web`, Tab,
+is `lib/word_quiz_web/`; and puts in the
 names a pattern matches: `rm *.txt`, Tab), `C-x C-e` edits
 the line in `$EDITOR`, `C-l` clears the screen. Esc, then a key, is that
 key with Alt (`M-`), as in zsh.
