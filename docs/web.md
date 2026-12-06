@@ -309,6 +309,7 @@ tls_port = 443
 redirect_https = true
 max_body = "100M"       # the largest request body for an app (-b; default: no limit)
 max_connections = 1024   # open at once (the default)
+rate_limit = "600/m"     # requests per address (-l; default: none; see Rate limits)
 
 [site.myapp]
 host = "myapp.example.com"
@@ -349,11 +350,53 @@ names a path (or a full URL, whose path is taken: the `Host` header
 picks the site), else `400`. A
 client has 20 seconds for a request's headers (beyond: `408`) and 30
 for each piece of its body, and at most `max_connections` (1024) are
-open at once (beyond: `503`). There are no per-address limits: behind a
-Cloudflare Tunnel every request comes from `cloudflared`.
+open at once (beyond: `503`).
+
+### Rate limits
+
+`-l 120/m` (`rate_limit = "120/m"`) lets each client address make at
+most 120 requests a minute (also `/s` and `/h`; a number alone is a
+minute's); beyond, `429 Too Many Requests`, with `Retry-After` saying
+how many seconds to wait, and the app never sees the request. Off by
+default. The window slides (the minute before counts for as much of it
+as is still within the last 60 seconds), so a client can't send 120 at
+the end of one minute and 120 more at the start of the next. Counts are
+kept in memory (an ETS table) and start again when `httpd` does.
+
+The address is the one the request came from, or, when it came from a
+proxy on this machine or a private network (see [Behind another
+proxy](#in-front-of-an-app)), the one that proxy names:
+`CF-Connecting-IP` (a Cloudflare Tunnel's), else the last public address
+in `X-Forwarded-For`. So behind `cloudflared` each visitor has their
+own count, rather than all sharing `cloudflared`'s, and from anywhere
+else no one can claim another address. An IPv6 address counts by its
+`/64`, which one home or one server has to itself. The log shows the
+same address.
+
+A page brings its CSS, scripts and images with it, each a request:
+leave room for them (or limit the app alone). In the config file a
+site's own `rate_limit` is counted on its own, and `"off"` exempts it:
+
+```toml
+rate_limit = "600/m"      # every site, per address
+
+[site.myapp]
+host = "myapp.example.com"
+proxy = "http://127.0.0.1:4000"
+rate_limit = "120/m"      # this one counted on its own
+
+[site.static]
+host = "static.example.com"
+root = "/srv/static"
+rate_limit = "off"
+```
+
+Let's Encrypt's challenges are never counted.
+
+### What it doesn't do
 
 HTTP/1.1 only (no HTTP/2 or 3), one request per connection to the app,
-no compression, caching, rate limits or access control; Let's Encrypt's
+no compression, caching or access control; Let's Encrypt's
 DNS check only for domains whose DNS is at Cloudflare (otherwise, the
 HTTP check, which needs port 80).
 

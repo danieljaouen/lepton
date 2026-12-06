@@ -151,6 +151,55 @@ defmodule Lepton.HTTPDTest do
 
   # /sub/page/ is sub/page.html (the address stays); hidden files aren't
   # served (a site's .git, .env); a path that's no file's name is 400.
+  test "rate limits: per address (a trusted proxy's CF-Connecting-IP or X-Forwarded-For), per site, 429" do
+    alias Lepton.HTTPD.RateLimit
+
+    assert RateLimit.parse("120/m") == {120, 60_000} and RateLimit.parse("10 / second") == {10, 1000} and RateLimit.parse(30) == {30, 60_000}
+    assert RateLimit.parse("1000/h") == {1000, 3_600_000} and RateLimit.parse("off") == :off and RateLimit.parse("40") == {40, 60_000}
+    assert RateLimit.parse("0/m") == nil and RateLimit.parse("5/week") == nil and RateLimit.parse("lots") == nil
+
+    # A sliding window: the last minute's count, weighed by how much of it is still in the window.
+    t = RateLimit.new()
+    for _ <- 1..3, do: assert(RateLimit.hit(t, :a, {3, 60_000}, 120_000) == :ok)
+    assert RateLimit.hit(t, :a, {3, 60_000}, 150_000) == {:limited, 30}
+    assert RateLimit.hit(t, :b, {3, 60_000}, 150_000) == :ok
+    # (half the next minute gone: 4 x 1/2 + 1 = 3 is fine, a second one isn't)
+    assert RateLimit.hit(t, :a, {3, 60_000}, 210_000) == :ok
+    assert {:limited, _} = RateLimit.hit(t, :a, {3, 60_000}, 210_000)
+    RateLimit.sweep(t, 300_000)
+    assert :ets.tab2list(t) |> Enum.map(fn {{_, _, w}, _} -> w end) |> Enum.uniq() == [3]
+
+    # Whose request: the peer's, or what a proxy on a private network says.
+    assert HTTPD.client_ip({203, 0, 113, 5}, [{"CF-Connecting-IP", "1.2.3.4"}]) == {203, 0, 113, 5}
+    assert HTTPD.client_ip({172, 17, 0, 2}, [{"CF-Connecting-IP", "1.2.3.4"}, {"X-Forwarded-For", "5.6.7.8"}]) == {1, 2, 3, 4}
+    assert HTTPD.client_ip({127, 0, 0, 1}, [{"X-Forwarded-For", "9.9.9.9, 5.6.7.8, 10.0.0.3"}]) == {5, 6, 7, 8}
+    assert HTTPD.client_ip({127, 0, 0, 1}, [{"X-Forwarded-For", "nonsense"}, {"CF-Connecting-IP", "also"}]) == {127, 0, 0, 1}
+    assert HTTPD.client_ip({127, 0, 0, 1}, [{"CF-Connecting-IP", "2001:db8::1"}]) == {0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}
+
+    root = tmp_dir("wwwlimit")
+    File.write!(Path.join(root, "index.html"), "ok")
+    %{http: port} = start(%HTTPD{rate_limit: {2, 60_000}, sites: [site(host: "free.test", root: root, rate_limit: :off), site(host: "own.test", root: root, rate_limit: {1, 1000}), site(root: root)]})
+    from = fn ip, host -> get(port, "/", [{"Host", host}, {"CF-Connecting-IP", ip}]) end
+
+    assert {200, _, "ok"} = from.("198.51.100.1", "x.test")
+    assert {200, _, "ok"} = from.("198.51.100.1", "x.test")
+    assert {429, %{"retry-after" => after_}, body} = from.("198.51.100.1", "x.test")
+    assert String.to_integer(after_) in 1..60 and body =~ "over 2 a minute from your address"
+    # (someone else, behind the same proxy: their own count; a site with "off": none)
+    assert {200, _, _} = from.("198.51.100.2", "x.test")
+    for _ <- 1..4, do: assert({200, _, _} = from.("198.51.100.1", "free.test"))
+    # (a site's own limit, counted on its own)
+    assert {200, _, _} = from.("198.51.100.1", "own.test")
+    assert {429, _, _} = from.("198.51.100.1", "own.test")
+
+    # The config file, and what isn't a limit.
+    conf = Path.join(tmp_dir("limitconf"), "httpd.toml")
+    File.write!(conf, "rate_limit = \"300/m\"\n[site.a]\nhost = \"a.test\"\nroot = \"/tmp\"\nrate_limit = \"off\"\n")
+    assert {:ok, %HTTPD{rate_limit: {300, 60_000}, sites: [%{rate_limit: :off}]}} = HTTPD.config(conf)
+    File.write!(conf, "rate_limit = \"lots\"\n")
+    assert {:error, "rate_limit = \"lots\": " <> _} = HTTPD.config(conf)
+  end
+
   test "files: clean URLs, hidden files, bad paths" do
     root = tmp_dir("wwwclean")
     File.mkdir_p!(Path.join(root, "sub/both"))
@@ -426,6 +475,8 @@ defmodule Lepton.HTTPDTest do
     assert {HTTPD.size("100M"), HTTPD.size("64k"), HTTPD.size("2GiB"), HTTPD.size(5), HTTPD.size("lots")} == {104_857_600, 65_536, 2_147_483_648, 5, nil}
     assert {out, 1} = sh("httpd -b lots 2>&1")
     assert out =~ "-b lots: a size"
+    assert {out, 1} = sh("httpd -l lots 2>&1")
+    assert out =~ "-l lots: requests per second, minute or hour"
   end
 
   # As browsers offer it (x25519mlkem768 first): ML-KEM needs OpenSSL 3.5,

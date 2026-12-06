@@ -39,11 +39,18 @@ most 1024 connections are open at once (`503`).
 - `-x APP_URL`: pass requests to the app at APP_URL (`http://HOST:PORT`).
 - `-b MAX_BODY`: the largest request body passed on to the app, as
   `100M` (bytes, or K, M, G); larger ones get `413`. No limit by default.
+- `-l RATE`: at most RATE requests per client address, as `120/m` (or
+  `/s`, `/h`; a number alone is per minute); beyond, `429` with
+  `Retry-After`. Behind a proxy on this machine or a private network
+  (cloudflared) the address is its `CF-Connecting-IP`, else the last
+  public one in `X-Forwarded-For`. No limit by default.
 - `-c CERT -k KEY`: the certificate for names `cert` has none for.
 - `-r`: send plain HTTP to HTTPS (except Let's Encrypt's challenges).
 - `-f CONFIG`: sites from CONFIG (TOML: `port`, `tls_port`,
-  `redirect_https`, `max_body`, `max_connections`, and `[site.NAME]` tables with `host` and `root` or
-  `proxy`, optionally `cert` and `key`).
+  `redirect_https`, `max_body`, `max_connections`, `rate_limit`, and
+  `[site.NAME]` tables with `host` and `root` or `proxy`, optionally
+  `cert`, `key` and `rate_limit`: a site's own is counted on its own,
+  and `"off"` exempts it).
 
 Ports below 1024 need root.
 
@@ -52,6 +59,7 @@ Ports below 1024 need root.
     httpd ~/public
     httpd -x http://127.0.0.1:4000
     sudo httpd -p 80 -s 443 -r -x http://127.0.0.1:4000
+    httpd -l 120/m -x http://127.0.0.1:4000
     sudo httpd -f /etc/lepton/httpd.toml
 
 ## SEE ALSO

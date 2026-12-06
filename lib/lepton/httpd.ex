@@ -19,14 +19,18 @@ defmodule Lepton.HTTPD do
   """
 
   alias Lepton.Certs
+  alias Lepton.HTTPD.RateLimit
 
   # reader: whose rights files are served with (the context of who started
   # it; nil: the system's, as root's)
   # max_body: the largest request body passed on to an app (bytes; nil:
   # no limit), max_connections: open at once (beyond: 503), conns: their
   # count, head_time: ms for the request's headers, all of them (beyond: 408).
+  # rate_limit: requests per client address ({n, window_ms}, as
+  # RateLimit.parse/1 reads "120/m"; a site's own rate_limit, or :off,
+  # wins), counted in limits (an ETS table).
   defstruct port: 8080, tls_port: nil, redirect_https: false, sites: [], log: nil, cert: nil, key: nil, reader: nil,
-            max_body: nil, max_connections: 1024, conns: nil, head_time: 20_000
+            max_body: nil, max_connections: 1024, conns: nil, head_time: 20_000, rate_limit: nil, limits: nil
 
   @types %{
     ".html" => "text/html; charset=utf-8", ".htm" => "text/html; charset=utf-8", ".css" => "text/css", ".js" => "text/javascript",
@@ -52,18 +56,39 @@ defmodule Lepton.HTTPD do
       [site.files]
       host = "*"
       root = "/srv/www"
+
+  `rate_limit = "120/m"` (at the top, or in a site) limits requests per
+  client address; a site's `"off"` exempts it.
   """
   def config(path) do
-    with {:ok, text} <- File.read(path) do
-      t = Lepton.TOML.parse(text)
-
-      sites =
-        for {_name, s} <- Enum.sort(t["site"] || %{}) do
-          %{host: s["host"] || "*", root: s["root"] && Path.expand(s["root"]), proxy: s["proxy"], cert: s["cert"], key: s["key"]}
-        end
-
+    with {:ok, text} <- File.read(path),
+         t = Lepton.TOML.parse(text),
+         {:ok, limit} <- limit(t["rate_limit"], "rate_limit"),
+         {:ok, sites} <- sites(t["site"] || %{}) do
       {:ok, %__MODULE__{port: int(t["port"], 8080), tls_port: t["tls_port"] && int(t["tls_port"], 443), redirect_https: t["redirect_https"] == true, sites: sites,
-                        max_body: t["max_body"] && size(t["max_body"]), max_connections: int(t["max_connections"], 1024)}}
+                        max_body: t["max_body"] && size(t["max_body"]), max_connections: int(t["max_connections"], 1024), rate_limit: limit}}
+    end
+  end
+
+  defp sites(tables) do
+    Enum.reduce_while(Enum.sort(tables), {:ok, []}, fn {name, s}, {:ok, acc} ->
+      case limit(s["rate_limit"], "site.#{name}.rate_limit") do
+        {:ok, limit} ->
+          site = %{host: s["host"] || "*", root: s["root"] && Path.expand(s["root"]), proxy: s["proxy"], cert: s["cert"], key: s["key"], rate_limit: limit}
+          {:cont, {:ok, acc ++ [site]}}
+
+        error ->
+          {:halt, error}
+      end
+    end)
+  end
+
+  defp limit(nil, _), do: {:ok, nil}
+
+  defp limit(value, name) do
+    case RateLimit.parse(value) do
+      nil -> {:error, "#{name} = #{inspect(value)}: a number of requests per second, minute or hour, as \"120/m\" (or \"off\")"}
+      limit -> {:ok, limit}
     end
   end
 
@@ -90,6 +115,16 @@ defmodule Lepton.HTTPD do
     log = cfg.log || fn _ -> :ok end
     cfg = %{cfg | log: log, conns: :atomics.new(1, [])}
 
+    # (counts per address, when any site has a limit; old ones swept each minute)
+    cfg =
+      if Enum.any?([cfg.rate_limit | Enum.map(cfg.sites, &Map.get(&1, :rate_limit))], &is_tuple/1) do
+        limits = RateLimit.new()
+        spawn_link(fn -> sweep(limits) end)
+        %{cfg | limits: limits}
+      else
+        cfg
+      end
+
     with {:ok, http} <- listen_tcp(cfg.port),
          {:ok, tls} <- if(cfg.tls_port, do: listen_tls(cfg), else: {:ok, nil}) do
       {:ok, http_port} = :inet.port(http)
@@ -99,6 +134,12 @@ defmodule Lepton.HTTPD do
       if tls, do: spawn_link(fn -> accept(:ssl, tls, cfg, true) end)
       {:ok, %{http: http_port, https: https_port}}
     end
+  end
+
+  defp sweep(limits) do
+    Process.sleep(60_000)
+    RateLimit.sweep(limits)
+    sweep(limits)
   end
 
   # The longest request target or header line taken, and the most header
@@ -171,13 +212,20 @@ defmodule Lepton.HTTPD do
     case start(cfg) do
       {:ok, ports} ->
         cfg.log.("httpd: http on port #{ports.http}" <> if(ports.https, do: ", https on port #{ports.https}", else: ""))
-        for s <- cfg.sites, do: cfg.log.("httpd: #{s.host} -> #{s.proxy || s.root}")
+        for s <- cfg.sites, do: cfg.log.("httpd: #{s.host} -> #{s.proxy || s.root}" <> limit_note(cfg, s))
         send(self(), :renew)
         wait(cfg)
 
       {:error, reason} ->
         cfg.log.("httpd: cannot listen: #{inspect(reason)}")
         1
+    end
+  end
+
+  defp limit_note(cfg, site) do
+    case site_limit(cfg, site) do
+      {_, _} = limit -> " (at most #{RateLimit.describe(limit)} per address)"
+      _ -> ""
     end
   end
 
@@ -385,9 +433,17 @@ defmodule Lepton.HTTPD do
     host = (req.h["host"] || "") |> String.split(":") |> hd() |> String.downcase()
     site = site(cfg, host)
 
+    limited = rate_limited(conn, req, cfg, site)
+
     cond do
       String.starts_with?(req.path, "/.well-known/acme-challenge/") and challenge(conn, req, cfg) ->
         :close
+
+      limited ->
+        {seconds, limit} = limited
+        respond(conn, req, cfg, 429, [{"Retry-After", to_string(seconds)}, {"Content-Type", "text/plain"}],
+                "429 Too Many Requests: over #{RateLimit.describe(limit)} from your address; try again in #{seconds}s\n")
+        keep(req)
 
       cfg.redirect_https and not tls? and cfg.tls_port != nil and forwarded(conn, req)[:proto] != "https" ->
         port = if cfg.tls_port == 443, do: "", else: ":#{cfg.tls_port}"
@@ -408,6 +464,63 @@ defmodule Lepton.HTTPD do
       true ->
         respond(conn, req, cfg, 404, [], "")
         :close
+    end
+  end
+
+  # The site's limit, else httpd's (a site's :off exempts it).
+  defp site_limit(cfg, site) do
+    case site && Map.get(site, :rate_limit) do
+      nil -> cfg.rate_limit
+      :off -> nil
+      limit -> limit
+    end
+  end
+
+  # Over the limit: {seconds to wait, the limit}; else nil. Let's
+  # Encrypt's challenges aren't counted. A site with its own limit counts
+  # on its own; the others share httpd's.
+  defp rate_limited(conn, req, cfg, site) do
+    limit = site_limit(cfg, site)
+
+    if limit && cfg.limits && not String.starts_with?(req.path, "/.well-known/acme-challenge/") do
+      scope = if site && is_tuple(Map.get(site, :rate_limit)), do: site.host, else: :all
+
+      case RateLimit.hit(cfg.limits, {scope, address_key(conn_client(conn, req))}, limit) do
+        :ok -> nil
+        {:limited, seconds} -> {seconds, limit}
+      end
+    end
+  end
+
+  # (IPv6: one /64 is one home, or one server, which has billions)
+  defp address_key({a, b, c, d, _, _, _, _}), do: {a, b, c, d}
+  defp address_key(ip), do: ip
+
+  defp conn_client(conn, req) do
+    peername = with {mod, sock} <- conn, do: if(mod == :ssl, do: :ssl.peername(sock), else: :inet.peername(sock))
+
+    case peername do
+      {:ok, {ip, _}} -> client_ip(ip, req.headers)
+      _ -> nil
+    end
+  end
+
+  @doc false
+  # The client's address: the peer's, or, when the peer is a proxy on this
+  # machine or a private network (cloudflared), the one it names: its
+  # CF-Connecting-IP, else the last public address in X-Forwarded-For
+  # (each proxy adds the one it saw at the end; those before are the
+  # client's word).
+  def client_ip(peer, headers) do
+    if private_ip?(peer) do
+      named = fn name -> for({k, v} <- headers, String.downcase(k) == name, part <- String.split(v, ","), do: String.trim(part)) end
+      parse = fn text -> case :inet.parse_strict_address(String.to_charlist(text)) do {:ok, ip} -> ip; _ -> nil end end
+
+      cf = Enum.find_value(named.("cf-connecting-ip"), parse)
+      xff = named.("x-forwarded-for") |> Enum.reverse() |> Enum.map(parse) |> Enum.find(&(&1 && not private_ip?(&1)))
+      cf || xff || peer
+    else
+      peer
     end
   end
 
@@ -788,7 +901,7 @@ defmodule Lepton.HTTPD do
   # -- responses -----------------------------------------------------------------------------------
 
   @reasons %{101 => "Switching Protocols", 200 => "OK", 301 => "Moved Permanently", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found",
-             405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 414 => "URI Too Long", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway", 503 => "Service Unavailable"}
+             405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 414 => "URI Too Long", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway", 503 => "Service Unavailable"}
 
   defp reason(status), do: @reasons[status] || ""
 
@@ -803,8 +916,9 @@ defmodule Lepton.HTTPD do
     log(cfg, conn, req, status)
   end
 
+  # (the client's address: a proxy's, cloudflared's, says whose request it is)
   defp log(cfg, conn, req, status) do
-    {ip, _} = peer(conn)
+    ip = case conn_client(conn, req) do nil -> "-"; ip -> to_string(:inet.ntoa(ip)) end
     cfg.log.("#{ip} \"#{req.method} #{req.path}\" #{status} #{req.h["host"] || "-"}")
   end
 

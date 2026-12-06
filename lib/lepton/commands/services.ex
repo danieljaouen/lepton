@@ -34,8 +34,8 @@ defmodule Lepton.Commands.Services do
   end
 
   defcmd "httpd", "web server: files, and HTTPS in front of web apps (Phoenix), WebSockets too",
-    usage: "httpd [-p PORT] [-s TLS_PORT] [-x APP_URL] [-b MAX_BODY] [-c CERT -k KEY] [-r] [-f CONFIG] [DIR]" do
-    {opts, rest} = Lepton.Args.getopt(args, "p:s:x:b:c:k:rf:")
+    usage: "httpd [-p PORT] [-s TLS_PORT] [-x APP_URL] [-b MAX_BODY] [-l RATE] [-c CERT -k KEY] [-r] [-f CONFIG] [DIR]" do
+    {opts, rest} = Lepton.Args.getopt(args, "p:s:x:b:l:c:k:rf:")
     httpd(ctx, opts, rest)
   end
 
@@ -396,6 +396,7 @@ defmodule Lepton.Commands.Services do
     cfg = if opts["s"], do: %{cfg | tls_port: Lepton.Args.int(opts, "s", 8443)}, else: cfg
     cfg = %{cfg | cert: opts["c"] && Ctx.path(ctx, opts["c"]), key: opts["k"] && Ctx.path(ctx, opts["k"])}
     cfg = if opts["b"], do: %{cfg | max_body: Lepton.HTTPD.size(opts["b"]) || :bad}, else: cfg
+    cfg = if opts["l"], do: %{cfg | rate_limit: Lepton.HTTPD.RateLimit.parse(opts["l"]) || :bad}, else: cfg
 
     site =
       cond do
@@ -409,6 +410,7 @@ defmodule Lepton.Commands.Services do
       site && site.proxy && URI.parse(site.proxy).scheme != "http" -> {:error, "#{site.proxy}: the app's address is http://HOST:PORT"}
       (cfg.cert == nil) != (cfg.key == nil) -> {:error, "-c CERT and -k KEY go together"}
       cfg.max_body == :bad -> {:error, "-b #{opts["b"]}: a size, as 100M (bytes, or K, M, G)"}
+      cfg.rate_limit == :bad -> {:error, "-l #{opts["l"]}: requests per second, minute or hour per address, as 120/m"}
       true -> {:ok, %{cfg | sites: cfg.sites ++ List.wrap(site)}}
     end
   end
