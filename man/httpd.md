@@ -32,6 +32,12 @@ servers could read two ways is refused (`400`), as are chunks or trailers
 looser than RFC 9112 and request targets that aren't a path or URL. At
 most 1024 connections are open at once (`503`).
 
+An address that gets 30 failed requests in a row (`301`s and `4xx`, not
+`429`) is banned for an hour (`403`, with `Retry-After`; `ban_after`,
+`ban_for` in CONFIG); one that works wipes the count out. Addresses on
+this machine and private networks (a proxy in front) are never banned;
+restarting `httpd` lifts every ban.
+
 ## OPTIONS
 
 - `-p PORT`: HTTP on PORT (8080).
@@ -50,7 +56,7 @@ most 1024 connections are open at once (`503`).
 - `-r`: send plain HTTP to HTTPS (except Let's Encrypt's challenges).
 - `-f CONFIG`: sites from CONFIG (TOML: `port`, `tls_port`,
   `redirect_https`, `max_body`, `max_connections`, `rate_limit`,
-  `rate_limit_max`, and
+  `rate_limit_max`, `ban_after`, `ban_for`, and
   `[site.NAME]` tables with `host` and `root` or `proxy`, optionally
   `cert`, `key` and `rate_limit`: a site's own is counted on its own,
   and `"off"` exempts it).

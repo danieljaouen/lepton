@@ -311,6 +311,8 @@ max_body = "100M"       # the largest request body for an app (-b; default: no l
 max_connections = 1024   # open at once (the default)
 rate_limit = "600/m"     # requests per address (-l; default: none; see Rate limits)
 rate_limit_max = 100000  # the most counts kept for it (the default: about 15 MiB)
+ban_after = 30           # failed requests in a row before a ban (0: never; see Bans)
+ban_for = "1h"           # how long a ban lasts
 
 [site.myapp]
 host = "myapp.example.com"
@@ -403,6 +405,34 @@ rate_limit = "off"
 ```
 
 Let's Encrypt's challenges are never counted.
+
+### Bans
+
+A scanner looking for weak spots (`/.env`, `/wp-login.php`,
+`/phpmyadmin`, ...) gets one `404` after another. So `httpd` bans an
+address after **30 failed requests in a row** (redirects, `301`, and
+client errors, `4xx`, but for the rate limit's `429`) for **an hour**:
+its requests get `403 Forbidden`, with `Retry-After`, and never reach
+your files or app. Anything that works (`2xx`, `304`) wipes the count
+out, and a person's pages bring their CSS, scripts and pictures with
+them, which work, so visitors aren't caught. The log says who was
+banned:
+
+```
+httpd: banned 203.0.113.7 for 1h after 30 failed requests in a row (404 last)
+```
+
+The address is the same one the rate limit counts (behind `cloudflared`,
+the visitor's), an IPv6 one by its `/64`. Addresses on this machine and
+private networks are never banned: one of them is the proxy every
+visitor comes through. Bans are kept in memory (at most
+`rate_limit_max` addresses), so restarting `httpd` (`sudo svc restart
+httpd`) lifts them all.
+
+```toml
+ban_after = 30    # failed requests in a row (0: never ban)
+ban_for = "1h"    # how long ("30m", "2h", "1d")
+```
 
 ### What it doesn't do
 

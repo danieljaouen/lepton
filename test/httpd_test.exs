@@ -212,6 +212,57 @@ defmodule Lepton.HTTPDTest do
     assert {:error, "rate_limit = \"lots\": " <> _} = HTTPD.config(conf)
   end
 
+  test "bans: failed requests in a row (301s, 4xx) ban an address for a while; a success wipes them out; private ones never" do
+    alias Lepton.HTTPD.Bans
+
+    root = tmp_dir("wwwbans")
+    File.write!(Path.join(root, "index.html"), "ok")
+    File.mkdir_p!(Path.join(root, "dir"))
+    {:ok, log} = Agent.start_link(fn -> [] end)
+    %{http: port} = start(%HTTPD{ban_after: 3, ban_for: 60_000, sites: [site(root: root)], log: fn l -> Agent.update(log, &[l | &1]) end})
+    from = fn ip, path -> get(port, path, [{"Host", "x"}, {"CF-Connecting-IP", ip}]) end
+
+    # two failures, then a page that works: the count starts again
+    assert {404, _, _} = from.("198.51.100.50", "/.env")
+    assert {301, _, _} = from.("198.51.100.50", "/dir")
+    assert {200, _, "ok"} = from.("198.51.100.50", "/")
+    assert {404, _, _} = from.("198.51.100.50", "/wp-login.php")
+    assert {404, _, _} = from.("198.51.100.50", "/admin")
+    assert {200, _, _} = from.("198.51.100.51", "/")
+    # the third in a row: banned, even for pages that exist
+    assert {404, _, _} = from.("198.51.100.50", "/phpmyadmin")
+    assert {403, %{"retry-after" => s}, body} = from.("198.51.100.50", "/")
+    assert String.to_integer(s) in 1..60 and body =~ "too many failed requests"
+    assert Enum.any?(Agent.get(log, & &1), &(&1 =~ "httpd: banned 198.51.100.50 for 1m after 3 failed requests in a row (404 last)"))
+    # someone else isn't; nor is this machine (a proxy every visitor comes through)
+    assert {200, _, _} = from.("198.51.100.51", "/")
+    for _ <- 1..5, do: assert({404, _, _} = get(port, "/nope", [{"Host", "x"}]))
+    assert {200, _, _} = get(port, "/", [{"Host", "x"}])
+
+    # The table: bans run out; 429 counts for nothing; idle strikes swept.
+    t = Bans.new()
+    assert Bans.count(t, :a, 404, 2, 1000, 10, 0) == :ok
+    assert Bans.count(t, :a, 429, 2, 1000, 10, 1) == :ok
+    assert Bans.count(t, :a, 403, 2, 1000, 10, 2) == :banned
+    assert Bans.banned(t, :a, 500) == 1 and Bans.banned(t, :a, 1002) == nil
+    assert Bans.count(t, :b, 404, 2, 1000, 1, 3) == :ok
+    assert Bans.count(t, :c, 404, 2, 1000, 1, 3) == :ok and :ets.lookup(t, :c) == []
+    Bans.sweep(t, 1000, 5000)
+    assert :ets.tab2list(t) == []
+    assert {Bans.duration("1h"), Bans.duration("30m"), Bans.duration(90), Bans.duration("2d"), Bans.duration("0"), Bans.duration("soon")} ==
+             {3_600_000, 1_800_000, 90_000, 172_800_000, nil, nil}
+
+    conf = Path.join(tmp_dir("banconf"), "httpd.toml")
+    File.write!(conf, "ban_after = 10\nban_for = \"2h\"\n")
+    assert {:ok, %HTTPD{ban_after: 10, ban_for: 7_200_000}} = HTTPD.config(conf)
+    File.write!(conf, "ban_after = 0\n")
+    assert {:ok, %HTTPD{ban_after: 0}} = HTTPD.config(conf)
+    File.write!(conf, "")
+    assert {:ok, %HTTPD{ban_after: 30, ban_for: 3_600_000}} = HTTPD.config(conf)
+    File.write!(conf, "ban_for = \"soon\"\n")
+    assert {:error, "ban_for = \"soon\": " <> _} = HTTPD.config(conf)
+  end
+
   test "files: clean URLs, hidden files, bad paths" do
     root = tmp_dir("wwwclean")
     File.mkdir_p!(Path.join(root, "sub/both"))

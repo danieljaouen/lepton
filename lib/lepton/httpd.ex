@@ -19,7 +19,7 @@ defmodule Lepton.HTTPD do
   """
 
   alias Lepton.Certs
-  alias Lepton.HTTPD.RateLimit
+  alias Lepton.HTTPD.{Bans, RateLimit}
 
   # reader: whose rights files are served with (the context of who started
   # it; nil: the system's, as root's)
@@ -29,9 +29,11 @@ defmodule Lepton.HTTPD do
   # rate_limit: requests per client address ({n, window_ms}, as
   # RateLimit.parse/1 reads "120/m"; a site's own rate_limit, or :off,
   # wins), counted in limits (an ETS table) of at most rate_limit_max counts.
+  # ban_after: failed requests in a row (301s, 4xx) before an address is
+  # refused, for ban_for ms (0: never), kept in bans (Lepton.HTTPD.Bans).
   defstruct port: 8080, tls_port: nil, redirect_https: false, sites: [], log: nil, cert: nil, key: nil, reader: nil,
             max_body: nil, max_connections: 1024, conns: nil, head_time: 20_000, rate_limit: nil, limits: nil,
-            rate_limit_max: 100_000
+            rate_limit_max: 100_000, ban_after: 30, ban_for: 3_600_000, bans: nil
 
   @types %{
     ".html" => "text/html; charset=utf-8", ".htm" => "text/html; charset=utf-8", ".css" => "text/css", ".js" => "text/javascript",
@@ -59,16 +61,33 @@ defmodule Lepton.HTTPD do
       root = "/srv/www"
 
   `rate_limit = "120/m"` (at the top, or in a site) limits requests per
-  client address; a site's `"off"` exempts it.
+  client address; a site's `"off"` exempts it. `ban_after = 30` and
+  `ban_for = "1h"` ban an address after that many failed requests in a
+  row (0: never).
   """
   def config(path) do
     with {:ok, text} <- File.read(path),
          t = Lepton.TOML.parse(text),
          {:ok, limit} <- limit(t["rate_limit"], "rate_limit"),
+         {:ok, ban_after} <- ban_after(t["ban_after"]),
+         {:ok, ban_for} <- ban_for(t["ban_for"]),
          {:ok, sites} <- sites(t["site"] || %{}) do
       {:ok, %__MODULE__{port: int(t["port"], 8080), tls_port: t["tls_port"] && int(t["tls_port"], 443), redirect_https: t["redirect_https"] == true, sites: sites,
                         max_body: t["max_body"] && size(t["max_body"]), max_connections: int(t["max_connections"], 1024), rate_limit: limit,
-                        rate_limit_max: max(int(t["rate_limit_max"], RateLimit.default_max()), 1)}}
+                        rate_limit_max: max(int(t["rate_limit_max"], RateLimit.default_max()), 1), ban_after: ban_after, ban_for: ban_for}}
+    end
+  end
+
+  defp ban_after(nil), do: {:ok, 30}
+  defp ban_after(n) when is_integer(n) and n >= 0, do: {:ok, n}
+  defp ban_after(v), do: {:error, "ban_after = #{inspect(v)}: a number of failed requests in a row (0: never ban)"}
+
+  defp ban_for(nil), do: {:ok, 3_600_000}
+
+  defp ban_for(v) do
+    case Bans.duration(v) do
+      nil -> {:error, "ban_for = #{inspect(v)}: a time, as \"1h\", \"30m\" or \"2d\""}
+      ms -> {:ok, ms}
     end
   end
 
@@ -117,15 +136,12 @@ defmodule Lepton.HTTPD do
     log = cfg.log || fn _ -> :ok end
     cfg = %{cfg | log: log, conns: :atomics.new(1, [])}
 
-    # (counts per address, when any site has a limit; old ones swept each minute)
-    cfg =
-      if Enum.any?([cfg.rate_limit | Enum.map(cfg.sites, &Map.get(&1, :rate_limit))], &is_tuple/1) do
-        limits = RateLimit.new()
-        spawn_link(fn -> sweep(limits) end)
-        %{cfg | limits: limits}
-      else
-        cfg
-      end
+    # (counts per address, when any site has a limit, and the bans; old
+    # ones swept each minute)
+    limits = if Enum.any?([cfg.rate_limit | Enum.map(cfg.sites, &Map.get(&1, :rate_limit))], &is_tuple/1), do: RateLimit.new()
+    bans = if cfg.ban_after > 0, do: Bans.new()
+    if limits || bans, do: spawn_link(fn -> sweep(limits, bans, cfg.ban_for) end)
+    cfg = %{cfg | limits: limits, bans: bans}
 
     with {:ok, http} <- listen_tcp(cfg.port),
          {:ok, tls} <- if(cfg.tls_port, do: listen_tls(cfg), else: {:ok, nil}) do
@@ -138,10 +154,11 @@ defmodule Lepton.HTTPD do
     end
   end
 
-  defp sweep(limits) do
+  defp sweep(limits, bans, ban_for) do
     Process.sleep(60_000)
-    RateLimit.sweep(limits)
-    sweep(limits)
+    if limits, do: RateLimit.sweep(limits)
+    if bans, do: Bans.sweep(bans, ban_for)
+    sweep(limits, bans, ban_for)
   end
 
   # The longest request target or header line taken, and the most header
@@ -215,6 +232,7 @@ defmodule Lepton.HTTPD do
       {:ok, ports} ->
         cfg.log.("httpd: http on port #{ports.http}" <> if(ports.https, do: ", https on port #{ports.https}", else: ""))
         for s <- cfg.sites, do: cfg.log.("httpd: #{s.host} -> #{s.proxy || s.root}" <> limit_note(cfg, s))
+    if cfg.ban_after > 0, do: cfg.log.("httpd: an address is banned for #{Bans.describe(cfg.ban_for)} after #{cfg.ban_after} failed requests in a row (ban_after, ban_for)")
         send(self(), :renew)
         wait(cfg)
 
@@ -326,6 +344,7 @@ defmodule Lepton.HTTPD do
     send_data(conn, [head(status, [{"Content-Type", "text/plain; charset=utf-8"}, {"Content-Length", to_string(byte_size(body))}, {"Connection", "close"}]), body])
     {ip, _} = peer(conn)
     cfg.log.("#{ip} - #{status} (#{why})")
+    with {mod, sock} <- conn, {:ok, {addr, _}} <- (if mod == :ssl, do: :ssl.peername(sock), else: :inet.peername(sock)), do: strike(cfg, addr, status)
     linger(conn)
     close(conn)
   end
@@ -435,11 +454,17 @@ defmodule Lepton.HTTPD do
     host = (req.h["host"] || "") |> String.split(":") |> hd() |> String.downcase()
     site = site(cfg, host)
 
-    limited = rate_limited(conn, req, cfg, site)
+    banned = banned(conn, req, cfg)
+    limited = !banned && rate_limited(conn, req, cfg, site)
 
     cond do
       String.starts_with?(req.path, "/.well-known/acme-challenge/") and challenge(conn, req, cfg) ->
         :close
+
+      banned ->
+        respond(conn, req, cfg, 403, [{"Retry-After", to_string(banned)}],
+                "403 Forbidden: too many failed requests from your address; try again in #{banned}s\n")
+        keep(req)
 
       limited ->
         {seconds, limit} = limited
@@ -501,6 +526,23 @@ defmodule Lepton.HTTPD do
 
           nil
       end
+    end
+  end
+
+  # Seconds the client's ban has left, or nil.
+  defp banned(conn, req, cfg) do
+    with bans when bans != nil <- cfg.bans,
+         ip when ip != nil <- conn_client(conn, req),
+         do: Bans.banned(bans, address_key(ip))
+  end
+
+  # A response counted against (or for) the client's address. Addresses
+  # on this machine or a private network are never banned: one of them is
+  # the proxy in front (cloudflared), which every visitor comes through.
+  defp strike(cfg, ip, status, path \\ "") do
+    if cfg.bans && ip && not private_ip?(ip) && not String.starts_with?(path, "/.well-known/acme-challenge/") do
+      if Bans.count(cfg.bans, address_key(ip), status, cfg.ban_after, cfg.ban_for, cfg.rate_limit_max) == :banned,
+        do: cfg.log.("httpd: banned #{:inet.ntoa(ip)} for #{Bans.describe(cfg.ban_for)} after #{cfg.ban_after} failed requests in a row (#{status} last)")
     end
   end
 
@@ -930,8 +972,10 @@ defmodule Lepton.HTTPD do
 
   # (the client's address: a proxy's, cloudflared's, says whose request it is)
   defp log(cfg, conn, req, status) do
-    ip = case conn_client(conn, req) do nil -> "-"; ip -> to_string(:inet.ntoa(ip)) end
+    client = conn_client(conn, req)
+    ip = case client do nil -> "-"; ip -> to_string(:inet.ntoa(ip)) end
     cfg.log.("#{ip} \"#{req.method} #{req.path}\" #{status} #{req.h["host"] || "-"}")
+    strike(cfg, client, status, req.path)
   end
 
   # A proxy's X-Forwarded-Proto, -Host and -Port, believed when it connects
