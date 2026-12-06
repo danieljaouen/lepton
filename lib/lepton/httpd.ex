@@ -261,7 +261,7 @@ defmodule Lepton.HTTPD do
       String.starts_with?(req.path, "/.well-known/acme-challenge/") and challenge(conn, req, cfg) ->
         :close
 
-      cfg.redirect_https and not tls? and cfg.tls_port != nil ->
+      cfg.redirect_https and not tls? and cfg.tls_port != nil and forwarded(conn, req)[:proto] != "https" ->
         port = if cfg.tls_port == 443, do: "", else: ":#{cfg.tls_port}"
         respond(conn, req, cfg, 301, [{"Location", "https://#{host}#{port}#{req.path}"}], "")
         :close
@@ -430,11 +430,14 @@ defmodule Lepton.HTTPD do
         {client_ip, _} = peer(conn)
         forwarded_for = Enum.join(Enum.reject([req.h["x-forwarded-for"], client_ip], &is_nil/1), ", ")
         kept = Enum.reject(req.headers, fn {k, _} -> String.downcase(k) in @hop or String.downcase(k) |> String.starts_with?("x-forwarded-") end)
-        port = if tls?, do: cfg.tls_port, else: cfg.port
+        # (what a proxy in front said, as a Cloudflare Tunnel's https: else this connection)
+        fwd = forwarded(conn, req)
+        proto = fwd[:proto] || if(tls?, do: "https", else: "http")
+        port = fwd[:port] || if(fwd[:proto], do: if(proto == "https", do: 443, else: 80), else: if(tls?, do: cfg.tls_port, else: cfg.port))
 
         extra =
-          [{"X-Forwarded-For", forwarded_for}, {"X-Forwarded-Proto", if(tls?, do: "https", else: "http")},
-           {"X-Forwarded-Host", req.h["host"] || ""}, {"X-Forwarded-Port", to_string(port)}] ++
+          [{"X-Forwarded-For", forwarded_for}, {"X-Forwarded-Proto", proto},
+           {"X-Forwarded-Host", fwd[:host] || req.h["host"] || ""}, {"X-Forwarded-Port", to_string(port)}] ++
             if(websocket?, do: [{"Connection", "Upgrade"}, {"Upgrade", req.h["upgrade"]}], else: [{"Connection", "close"}])
 
         prefix = if uri.path in [nil, "", "/"], do: "", else: String.trim_trailing(uri.path, "/")
@@ -589,6 +592,33 @@ defmodule Lepton.HTTPD do
     {ip, _} = peer(conn)
     cfg.log.("#{ip} \"#{req.method} #{req.path}\" #{status} #{req.h["host"] || "-"}")
   end
+
+  # A proxy's X-Forwarded-Proto, -Host and -Port, believed when it connects
+  # from this machine or a private network (cloudflared in Docker, at
+  # 172.17.0.1's side; nginx's real_ip does the same): %{proto:, host:,
+  # port:} as far as given, or %{} (anyone else's are replaced).
+  defp forwarded({mod, sock}, req) do
+    peername = if mod == :ssl, do: :ssl.peername(sock), else: :inet.peername(sock)
+
+    with {:ok, {ip, _}} <- peername,
+         true <- private_ip?(ip),
+         proto when proto in ["http", "https"] <- req.h["x-forwarded-proto"] |> to_string() |> String.split(",") |> hd() |> String.trim() |> String.downcase() do
+      port = case Integer.parse(to_string(req.h["x-forwarded-port"])) do {n, ""} -> n; _ -> nil end
+      %{proto: proto, host: req.h["x-forwarded-host"], port: port}
+    else
+      _ -> %{}
+    end
+  end
+
+  @doc false
+  def private_ip?({127, _, _, _}), do: true
+  def private_ip?({10, _, _, _}), do: true
+  def private_ip?({172, b, _, _}) when b in 16..31, do: true
+  def private_ip?({192, 168, _, _}), do: true
+  def private_ip?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  def private_ip?({0, 0, 0, 0, 0, 0xFFFF, ab, cd}), do: private_ip?({div(ab, 256), rem(ab, 256), div(cd, 256), rem(cd, 256)})
+  def private_ip?({a, _, _, _, _, _, _, _}) when Bitwise.band(a, 0xFE00) == 0xFC00, do: true
+  def private_ip?(_), do: false
 
   defp peer({mod, sock}) do
     peername = if mod == :ssl, do: :ssl.peername(sock), else: :inet.peername(sock)

@@ -173,6 +173,17 @@ defmodule Lepton.HTTPDTest do
     assert seen["headers"]["x-forwarded-host"] == "myapp.test"
     assert seen["headers"]["x-forwarded-port"] == "#{port}"
 
+    # Behind a proxy on this machine or the LAN (a Cloudflare Tunnel,
+    # cloudflared in Docker): its https kept, or force_ssl redirects forever.
+    {200, _, body} = get(port, "/", [{"Host", "myapp.test"}, {"X-Forwarded-Proto", "https"}, {"X-Forwarded-For", "203.0.113.5"}])
+    fwd = JSON.decode!(body)["headers"]
+    assert {fwd["x-forwarded-proto"], fwd["x-forwarded-port"], fwd["x-forwarded-host"]} == {"https", "443", "myapp.test"}
+    assert HTTPD.private_ip?({172, 17, 0, 2}) and HTTPD.private_ip?({0, 0, 0, 0, 0, 0xFFFF, 0xC0A8, 0x0101}) and HTTPD.private_ip?({0xFD00, 0, 0, 0, 0, 0, 0, 1})
+    refute HTTPD.private_ip?({203, 0, 113, 5}) or HTTPD.private_ip?({172, 32, 0, 1}) or HTTPD.private_ip?({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1})
+    %{http: redirecting} = start(%HTTPD{redirect_https: true, tls_port: 8443, sites: [site(proxy: app)]})
+    assert {200, _, _} = get(redirecting, "/", [{"Host", "myapp.test"}, {"X-Forwarded-Proto", "https"}])
+    assert {301, _, _} = get(redirecting, "/", [{"Host", "myapp.test"}])
+
     for {enc, payload} <- [{"Content-Length: 11", "hello=world"}, {"Transfer-Encoding: chunked", "5\r\nhello\r\n6\r\n=world\r\n0\r\n\r\n"}] do
       {:ok, s} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
       :gen_tcp.send(s, "POST /form HTTP/1.1\r\nHost: myapp.test\r\n#{enc}\r\n\r\n" <> payload)

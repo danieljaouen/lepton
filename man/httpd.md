@@ -3,7 +3,9 @@
 A web server: it serves the files in DIR (the current directory by
 default), or, with `-x`, passes every request on to the web app at
 APP_URL (a Phoenix app, say), adding `X-Forwarded-For`, `-Proto`,
-`-Host` and `-Port`, and passing WebSockets through. With `-s` it
+`-Host` and `-Port` (keeping a proxy's own `-Proto`, `-Host` and
+`-Port` when it connects from this machine or a private network: a
+Cloudflare Tunnel's), and passing WebSockets through. With `-s` it
 serves HTTPS too, choosing the certificate by the name asked for, from
 those `cert` keeps. It answers Let's Encrypt's challenges, and renews
 Let's Encrypt certificates within 30 days of expiry, twice a day.

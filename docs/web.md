@@ -50,6 +50,17 @@ the headers that tell the app what the browser asked for:
 | `X-Forwarded-Host` | the name asked for (`myapp.example.com`) |
 | `X-Forwarded-Port` | the port asked for (443) |
 
+**Behind another proxy** (a Cloudflare Tunnel, whose `cloudflared`
+passes requests on to `httpd` over plain HTTP; a router's or another
+server's proxy): when the request comes from this machine or a private
+network (`127.*`, `10.*`, `172.16-31.*`, `192.168.*`, `::1`, `fc00::/7`;
+Docker's `172.17.*`), `httpd` keeps that proxy's `X-Forwarded-Proto`,
+`-Host` and `-Port`. So the app hears `https` for what the browser asked
+over HTTPS, and Phoenix's `force_ssl` doesn't send it to HTTPS again,
+and again ("too many redirects"). `-r` doesn't redirect such requests
+either. From anywhere else they're replaced, so no one on the internet
+can pretend.
+
 A **WebSocket** (Phoenix's LiveView and channels) needs nothing more:
 `httpd` passes the upgrade on, and then the connection both ways until
 either side closes it.
