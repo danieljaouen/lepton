@@ -167,7 +167,7 @@ defmodule Lepton.Commands.System do
     days = div(secs, 86_400)
     hm = "#{div(rem(secs, 86_400), 3600)}:#{String.pad_leading(to_string(div(rem(secs, 3600), 60)), 2, "0")}"
     up = if days > 0, do: "#{days} days, #{hm}", else: hm
-    users = Proc.list() |> Enum.count(&(&1.cmd == "-lsh"))
+    users = length(Proc.logins())
     IO.puts(ctx, " #{clock()} up #{up},  #{users} user#{if users == 1, do: "", else: "s"},  load average: #{Sys.loadavg() |> String.replace(" ", ", ")}")
     0
   end
@@ -214,6 +214,47 @@ defmodule Lepton.Commands.System do
     IO.puts(ctx, ctx.user)
     0
   end
+
+  defcmd "who", "show who is logged in: at the console or over SSH, since when, from where",
+    usage: "who [-H] [-q] [-b] [-m | am i]" do
+    {opts, rest} = getopt(args, "Hqbm")
+    zone = Lepton.Time.zone(ctx)
+    logins = Proc.logins()
+    logins = if opts["m"] || rest == ["am", "i"] || rest == ["am", "I"], do: Enum.filter(logins, &(&1.pid == own_login(ctx, logins))), else: logins
+
+    cond do
+      rest not in [[], ["am", "i"], ["am", "I"]] ->
+        IO.err(ctx, "who: usage: who [-H] [-q] [-b] [-m | am i]")
+        2
+
+      opts["q"] ->
+        IO.puts(ctx, Enum.map_join(logins, " ", & &1.user))
+        IO.puts(ctx, "# users=#{length(logins)}")
+        0
+
+      true ->
+        if opts["H"], do: IO.puts(ctx, String.trim_trailing(who_line("NAME", "LINE", "TIME", "COMMENT")))
+        if opts["b"], do: IO.puts(ctx, who_line("", "system boot", when_(System.os_time(:second) - trunc(Sys.uptime_seconds()), zone), ""))
+        for l <- logins, do: IO.puts(ctx, String.trim_trailing(who_line(l.user, l.line, when_(l.at, zone), if(l.from, do: "(#{l.from})", else: ""))))
+        0
+    end
+  end
+
+  defp who_line(name, line, time, comment), do: Enum.join([String.pad_trailing(name, 8), String.pad_trailing(line, 12), String.pad_trailing(time, 16), comment], " ")
+
+  defp when_(unix, zone), do: Calendar.strftime(Lepton.Time.local(unix, zone), "%Y-%m-%d %H:%M")
+
+  # The login this command runs under: the one on its terminal, else (a
+  # tmux pane's) the login shell it descends from.
+  defp own_login(ctx, logins) do
+    on_tty = ctx.tty && Enum.find(logins, &(&1.tty == ctx.tty))
+    pids = MapSet.new(logins, & &1.pid)
+    (on_tty && on_tty.pid) || ancestor_login(Proc.lookup(ctx.pid || Proc.current()), pids, 64)
+  end
+
+  defp ancestor_login(nil, _, _), do: nil
+  defp ancestor_login(_, _, 0), do: nil
+  defp ancestor_login(p, pids, n), do: if(p.pid in pids, do: p.pid, else: ancestor_login(if(p.ppid > 0, do: Proc.lookup(p.ppid)), pids, n - 1))
 
   defcmd "id", "print user and group information", usage: "id [USER]" do
     name = List.first(args) || ctx.user

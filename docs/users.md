@@ -131,4 +131,8 @@ denied", say. Lepton gives such files back once, at the first boot of
 anyone; anyone else must type that user's password. Root has no password,
 so become root with `sudo su -`.
 
-<!-- commands: sudo su passwd useradd userdel whoami id chown -->
+`who` lists who is logged in, at the consoles and over [SSH](ssh.html):
+each login's account, terminal, time and, over SSH, address. `who am i`
+shows your own.
+
+<!-- commands: sudo su passwd useradd userdel whoami who id chown -->

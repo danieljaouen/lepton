@@ -68,9 +68,19 @@ defmodule Lepton.Shell do
   @doc "Run an interactive login shell on `ctx.tty` until it exits."
   def login(ctx) do
     pid = Lepton.Proc.register(self(), "-lsh", tty: ctx.tty)
+    Lepton.Proc.login(pid, ctx.user, line(ctx.tty), ctx.env["SSH_CLIENT"] && hd(String.split(ctx.env["SSH_CLIENT"])))
     ctx = %{ctx | pid: pid}
     shell = new(ctx, interactive: true) |> load_rc() |> load_history()
     repl(shell)
+  end
+
+  # (the terminal's name, as `who` and `ps` show it: ttyAMA0, tty1, pts/0)
+  defp line(nil), do: "?"
+
+  defp line(tty) do
+    Lepton.TTY.name(tty) |> String.replace_prefix("/dev/", "")
+  catch
+    :exit, _ -> "?"
   end
 
   @doc "An interactive (non-login) shell, e.g. inside a multiplexer pane."

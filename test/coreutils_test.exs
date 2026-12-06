@@ -394,6 +394,47 @@ defmodule Lepton.CoreutilsTest do
     assert_receive {:DOWN, ^ref, :process, _, :killed}, 1000
   end
 
+  test "who: the login sessions (console, SSH with its address), -q, -H, -b, am i" do
+    login = fn user, line, from ->
+      me = self()
+      {pid, beam} = Lepton.Proc.spawn("-lsh", fn pid -> send(me, {:up, pid}); Process.sleep(:infinity) end)
+      assert_receive {:up, ^pid}
+      :ok = Lepton.Proc.login(pid, user, line, from)
+      {pid, beam}
+    end
+
+    {alice, a_beam} = login.("alicew", "ttyAMA0", nil)
+    {bob, b_beam} = login.("bobw", "pts/7", "203.0.113.9")
+    on_exit(fn -> Process.exit(a_beam, :kill); Process.exit(b_beam, :kill) end)
+
+    assert {out, 0} = sh("who")
+    assert out =~ ~r/^alicew\s+ttyAMA0\s+\d{4}-\d\d-\d\d \d\d:\d\d$/m
+    assert out =~ ~r/^bobw\s+pts\/7\s+\d{4}-\d\d-\d\d \d\d:\d\d \(203\.0\.113\.9\)$/m
+    assert {out, 0} = sh("who -q")
+    assert out =~ ~r/alicew.*bobw/ and out =~ ~r/^# users=\d+$/m
+    assert {out, 0} = sh("who -H -b")
+    assert out =~ ~r/^NAME\s+LINE\s+TIME\s+COMMENT$/m and out =~ ~r/^\s+system boot\s+\d{4}-/m
+    assert {"who: usage: " <> _, 2} = sh("who you there 2>&1")
+
+    # who am i: the login this command runs under (here, a process of bob's)
+    me = self()
+    Lepton.Proc.spawn("lsh", [ppid: bob], fn _ -> send(me, {:who, sh("who am i")}) end)
+    assert_receive {:who, {out, 0}}, 5000
+    assert out =~ "bobw" and not (out =~ "alicew")
+    assert Enum.any?(Lepton.Proc.logins(), &(&1.pid == alice))
+
+    # Each SSH terminal its own pts number, freed when its session ends.
+    owner = spawn(fn -> Process.sleep(:infinity) end)
+    n = Lepton.Proc.reserve_pts(owner)
+    assert Lepton.Proc.reserve_pts(owner) == n + 1
+    Process.exit(owner, :kill)
+    other = spawn(fn -> Process.sleep(:infinity) end)
+    # (the table hears of the exit by a monitor: give it a moment)
+    Process.sleep(100)
+    assert Lepton.Proc.reserve_pts(other) == n
+    Process.exit(other, :kill)
+  end
+
   test "Linux processes: read from /proc; who may signal which" do
     proc = tmp_dir("proc")
     entry = fn pid, stat, cmdline, uid ->

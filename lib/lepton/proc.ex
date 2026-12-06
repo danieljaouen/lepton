@@ -15,8 +15,9 @@ defmodule Lepton.Proc do
 
   # (`handles`: the signals its program catches, a shell's trap: they come as a
   # message, {:signal, :term | :hup}, and it carries on; an interactive shell's
-  # `cwd` and `fg`, the command it waits for: for tmux to save, Lepton.Mux.Resurrect)
-  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, :cwd, :fg, state: :running, handles: []]
+  # `cwd` and `fg`, the command it waits for: for tmux to save, Lepton.Mux.Resurrect;
+  # a login shell's `login`: %{user:, line:, from:, at:}, what `who` lists, as utmp)
+  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, :cwd, :fg, :login, state: :running, handles: []]
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -47,6 +48,24 @@ defmodule Lepton.Proc do
   def register(beam, cmd, opts \\ []) do
     GenServer.call(__MODULE__, {:register, beam, opts[:ppid] || 1, cmd, opts[:tty]})
   end
+
+  @doc """
+  Note `pid` as a login session (utmp's record): `user` logged in on
+  `line` (`ttyAMA0`, `pts/0`), from `from` (an SSH client's address, or
+  nil), now. It lasts as long as the process.
+  """
+  def login(pid, user, line, from) do
+    GenServer.call(__MODULE__, {:login, pid, %{user: user, line: line, from: from, at: System.os_time(:second)}})
+  end
+
+  @doc "The login sessions (see `login/4`), the earliest first."
+  def logins, do: for(p <- list(), p.login, do: Map.merge(p.login, %{pid: p.pid, tty: p.tty})) |> Enum.sort_by(&{&1.at, &1.pid})
+
+  @doc """
+  A pseudo-terminal's number for an SSH session's terminal (`pts/N`): the
+  lowest free, kept while `owner` lives.
+  """
+  def reserve_pts(owner \\ self()), do: GenServer.call(__MODULE__, {:pts, owner})
 
   def current do
     case lookup_beam(self()) do
@@ -167,7 +186,7 @@ defmodule Lepton.Proc do
     :ets.new(@natives, [:named_table, :public, :set])
     init_entry = %__MODULE__{pid: 1, beam: Process.whereis(:init) || self(), ppid: 0, cmd: "init", tty: nil, started: now()}
     :ets.insert(@table, {1, init_entry})
-    {:ok, %{next: 100}}
+    {:ok, %{next: 100, pts: %{}}}
   end
 
   @impl true
@@ -177,6 +196,21 @@ defmodule Lepton.Proc do
     entry = %__MODULE__{pid: pid, beam: beam, ppid: ppid, cmd: cmd, tty: tty, started: now()}
     :ets.insert(@table, {pid, entry})
     {:reply, pid, %{state | next: pid + 1}}
+  end
+
+  def handle_call({:login, pid, info}, _from, state) do
+    case :ets.lookup(@table, pid) do
+      [{_, e}] -> :ets.insert(@table, {pid, %{e | login: info}})
+      _ -> :ok
+    end
+
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:pts, owner}, _from, state) do
+    used = Map.values(state.pts)
+    n = Enum.find(Stream.iterate(0, &(&1 + 1)), &(&1 not in used))
+    {:reply, n, %{state | pts: Map.put(state.pts, Process.monitor(owner), n)}}
   end
 
   @impl true
@@ -208,9 +242,9 @@ defmodule Lepton.Proc do
   end
 
   @impl true
-  def handle_info({:DOWN, _, :process, beam, _}, state) do
+  def handle_info({:DOWN, ref, :process, beam, _}, state) do
     for {pid, %{beam: ^beam}} <- :ets.tab2list(@table), do: :ets.delete(@table, pid)
-    {:noreply, state}
+    {:noreply, %{state | pts: Map.delete(Map.get(state, :pts, %{}), ref)}}
   end
 
   defp now, do: System.monotonic_time(:millisecond)

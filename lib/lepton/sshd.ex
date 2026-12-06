@@ -359,6 +359,7 @@ defmodule Lepton.SSHD.Channel do
 
   defp start(%{session: nil} = st, conn, ch, want, command) do
     [user: user] = :ssh.connection_info(conn, [:user])
+    client = ssh_client(conn)
     account = Lepton.SSHD.account(user)
     home = if st.opts[:home], do: st.opts[:home].(account), else: account.home
     me = self()
@@ -366,14 +367,16 @@ defmodule Lepton.SSHD.Channel do
     {st, ctx} =
       case st.pty do
         {term, size} ->
-          {:ok, tty} = TTY.start(backend: {Backend, {conn, ch, size}}, name: "ssh", term: term, auto_probe: false)
-          ctx = %Ctx{cwd: home, env: env(account, home, st.env, term, size), stdin: tty, stdout: tty, stderr: tty, tty: tty}
+          # (a pseudo-terminal of its own, /dev/pts/N, as `tty` and `who` say)
+          name = "/dev/pts/#{Lepton.Proc.reserve_pts()}"
+          {:ok, tty} = TTY.start(backend: {Backend, {conn, ch, size}}, name: name, term: term, auto_probe: false)
+          ctx = %Ctx{cwd: home, env: Map.merge(env(account, home, st.env, term, size), client), stdin: tty, stdout: tty, stderr: tty, tty: tty}
           {%{st | tty: tty}, ctx}
 
         nil ->
           {:ok, stdin} = Pipe.open()
           outs = [out(conn, ch, 0), out(conn, ch, 1)]
-          ctx = %Ctx{cwd: home, env: env(account, home, st.env, "dumb", nil), stdin: stdin, stdout: hd(outs), stderr: List.last(outs)}
+          ctx = %Ctx{cwd: home, env: Map.merge(env(account, home, st.env, "dumb", nil), client), stdin: stdin, stdout: hd(outs), stderr: List.last(outs)}
           {%{st | stdin: stdin, outs: outs}, ctx}
       end
 
@@ -425,6 +428,22 @@ defmodule Lepton.SSHD.Channel do
       {:DOWN, ^ref, :process, ^beam, {:shutdown, {:status, status}}} -> status
       {:DOWN, ^ref, :process, ^beam, _} -> 255
     end
+  end
+
+  # SSH_CLIENT ("ADDRESS PORT SERVER_PORT") and SSH_CONNECTION ("ADDRESS
+  # PORT SERVER_ADDRESS SERVER_PORT"), as OpenSSH's sshd sets them: who
+  # shows the address.
+  defp ssh_client(conn) do
+    case :ssh.connection_info(conn, [:peer, :sockname]) do
+      [peer: {_, {ip, port}}, sockname: {sip, sport}] ->
+        a = to_string(:inet.ntoa(ip))
+        %{"SSH_CLIENT" => "#{a} #{port} #{sport}", "SSH_CONNECTION" => "#{a} #{port} #{:inet.ntoa(sip)} #{sport}"}
+
+      _ ->
+        %{}
+    end
+  catch
+    _, _ -> %{}
   end
 
   defp env(account, home, client_env, term, size) do

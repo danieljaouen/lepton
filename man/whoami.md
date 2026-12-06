@@ -5,4 +5,4 @@ Print the name of the user you are acting as: your own, or `root` under
 
 ## SEE ALSO
 
-id(1), sudo(1), su(1)
+id(1), who(1), sudo(1), su(1)

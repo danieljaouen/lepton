@@ -239,7 +239,10 @@ connection "is not using a post-quantum key exchange algorithm".
 - A login gets its own terminal, which follows your window's size:
   `le`, `tmux`, `top` and `sudo` work as on the console. Closing the
   connection ends everything the session started.
-- `svc logs sshd` shows every login and every refused key.
+- `svc logs sshd` shows every login and every refused key; `who` shows
+  who is logged in now, on which terminal (`pts/0`, `pts/1`...) and
+  from which address (`SSH_CLIENT` and `SSH_CONNECTION` say it too, as
+  OpenSSH's do).
 - To copy files, use [rsync](rsync.html), `scp` or `sftp` from the
   other computer: `rsync -av dir/ alice@192.168.1.23:dir/`. Lepton's
   server speaks SFTP, so a Mac's `sshfs` can mount your Lepton home too.

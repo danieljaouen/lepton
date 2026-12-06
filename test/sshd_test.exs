@@ -53,6 +53,7 @@ defmodule Lepton.SSHDTest do
     assert home == Path.join(ctx.homes, "alice") <> "\n"
     assert {"", "oops\n", 3} = run(conn, "echo oops >&2; exit 3")
     assert {"hello from the mac\n", "", 0} = run(conn, "cat", "hello from the mac\n")
+    assert {"127.0.0.1 " <> _, "", 0} = run(conn, "echo $SSH_CLIENT")
     SSH.close(conn)
     assert_receive {:sshd_log, "accepted publickey for alice from 127.0.0.1"}, 2000
   end
@@ -104,9 +105,12 @@ defmodule Lepton.SSHDTest do
     :ok = :ssh_connection.shell(conn, ch)
     # Type once the prompt is up, as a person would.
     assert {:ok, _} = SSH.recv_until(conn, ch, &(&1 =~ "❯" or &1 =~ ">"), 20_000)
-    :ssh_connection.send(conn, ch, "echo T=$TERM; stty size\r")
+    :ssh_connection.send(conn, ch, "echo T=$TERM; tty; who am i; stty size\r")
     assert {:ok, out} = SSH.recv_until(conn, ch, &(&1 =~ "30 100"), 20_000)
     assert out =~ "T=xterm-256color"
+    # (a pseudo-terminal of its own; who knows the login, and where from)
+    assert out =~ ~r{/dev/pts/\d+}
+    assert out =~ ~r"alice\s+pts/\d+\s+\d{4}-\d\d-\d\d \d\d:\d\d \(127\.0\.0\.1\)"
 
     :ssh_connection.window_change(conn, ch, 90, 40)
     Process.sleep(100)
