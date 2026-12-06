@@ -138,6 +138,45 @@ defmodule Lepton.HTTPDTest do
     assert out =~ "port 443:"
   end
 
+  # /sub/page/ is sub/page.html (the address stays); hidden files aren't
+  # served (a site's .git, .env); a path that's no file's name is 400.
+  test "files: clean URLs, hidden files, bad paths" do
+    root = tmp_dir("wwwclean")
+    File.mkdir_p!(Path.join(root, "sub/both"))
+    File.write!(Path.join(root, "sub/page.html"), "page")
+    File.write!(Path.join(root, "sub/both.html"), "both page")
+    File.mkdir_p!(Path.join(root, "sub/indexed"))
+    File.write!(Path.join(root, "sub/indexed/index.html"), "indexed")
+    File.write!(Path.join(root, "sub/indexed.html"), "not this")
+    File.mkdir_p!(Path.join(root, ".git"))
+    File.write!(Path.join(root, ".git/config"), "secret")
+    File.write!(Path.join(root, ".env"), "SECRET=1")
+    File.mkdir_p!(Path.join(root, ".well-known"))
+    File.write!(Path.join(root, ".well-known/security.txt"), "Contact: x")
+    %{http: port} = start(%HTTPD{sites: [site(root: root)]})
+
+    assert {200, %{"content-type" => "text/html; charset=utf-8"}, "page"} = get(port, "/sub/page/")
+    assert {301, %{"location" => "/sub/page/"}, _} = get(port, "/sub/page")
+    assert {200, _, "page"} = get(port, "/sub/page.html")
+    # (a folder without index.html, and a page by its name: the page)
+    assert {200, _, "both page"} = get(port, "/sub/both/")
+    assert {301, %{"location" => "/sub/both/"}, _} = get(port, "/sub/both")
+    # (index.html first, as ever)
+    assert {200, _, "indexed"} = get(port, "/sub/indexed/")
+    assert {404, _, _} = get(port, "/sub/nothing/")
+    assert {404, _, _} = get(port, "/sub/page.html/")
+
+    for p <- ["/.git/config", "/.env", "/.git/", "/sub/../.env", "/%2egit/config", "/.well-known/.hidden"] do
+      assert {code, _, body} = get(port, p)
+      assert code in [403, 404] and not (body =~ "secret" or body =~ "SECRET"), p
+    end
+
+    assert {200, _, "Contact: x"} = get(port, "/.well-known/security.txt")
+    assert {404, _, _} = get(port, "/%zz")
+    assert {400, _, _} = get(port, "/a%00b")
+    assert HTTPD.hidden?([".well-known", "acme-challenge", "t"]) == false and HTTPD.hidden?(["a", ".b"])
+  end
+
   test "files: pages, types, directories, keep-alive, HEAD, and nothing outside the root" do
     root = tmp_dir("www")
     File.mkdir_p!(Path.join(root, "docs"))

@@ -440,18 +440,34 @@ defmodule Lepton.HTTPD do
         respond(conn, req, cfg, 405, [{"Allow", "GET, HEAD"}], "")
         :close
 
+      # (a NUL: no file's name; %zz stays as it is, a name like any other)
+      String.contains?(path, <<0>>) ->
+        respond(conn, req, cfg, 400, [{"Content-Type", "text/plain"}], "bad path\n")
+        :close
+
       ".." in parts ->
         respond(conn, req, cfg, 403, [], "")
         :close
 
+      # Hidden files and folders (.git, .env, .htpasswd) aren't served,
+      # but for /.well-known/ (security.txt, and the like).
+      hidden?(parts) ->
+        respond(conn, req, cfg, 404, [{"Content-Type", "text/plain"}], "not found\n")
+        keep(req)
+
       true ->
         full = Path.join([root | parts])
+        slash? = String.ends_with?(path, "/")
+        # (/sub/page/ is sub/page.html, when there's no sub/page/index.html)
+        page = parts != [] && Path.join([root | Enum.drop(parts, -1)] ++ [List.last(parts) <> ".html"])
 
         file =
           cond do
-            File.dir?(full) and not String.ends_with?(path, "/") -> :redirect
+            File.dir?(full) and not slash? -> :redirect
             File.regular?(Path.join(full, "index.html")) -> Path.join(full, "index.html")
-            File.regular?(full) -> full
+            File.regular?(full) and not slash? -> full
+            page && File.regular?(page) && slash? -> page
+            page && File.regular?(page) -> :redirect
             true -> nil
           end
 
@@ -473,6 +489,11 @@ defmodule Lepton.HTTPD do
         end
     end
   end
+
+  @doc false
+  def hidden?(["." <> _ = first | rest]), do: not (first == ".well-known" and not hidden?(rest))
+  def hidden?([_ | rest]), do: hidden?(rest)
+  def hidden?([]), do: false
 
   @doc """
   May `file` be served from the site whose folder is `root`? Only if,

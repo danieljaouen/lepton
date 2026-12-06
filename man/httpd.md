@@ -15,7 +15,10 @@ httpd` serves `~/public` (root's) on port 8080.
 
 Files are served with the rights of the account that started it (the
 password hashes never, but to root), and only from inside DIR: a
-symbolic link leading out of it is refused (403). Ports below 1024 (80,
+symbolic link leading out of it is refused (403). `/sub/page/` serves
+`sub/page.html` when there's no `sub/page/index.html` (the address
+stays). Hidden files (`.git`, `.env`) aren't served, but for
+`/.well-known/`, and folders aren't listed. Ports below 1024 (80,
 443) need root: `sudo httpd -p 80`. The app behind `-x` runs as itself;
 as a service it can run as the `www-data` account (`User=www-data`, see
 svc(1)).

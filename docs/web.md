@@ -30,6 +30,20 @@ hashes, unless that's root), and ports below 1024 (80 and 443) take
 `sudo`, as on other systems. As a [service](services.html#httpd), `sudo svc start httpd`
 serves `~/public` (root's) on port 8080.
 
+**Clean addresses.** `/sub/page/` serves `sub/page.html` when there's
+no `sub/page/index.html`, and the address stays `/sub/page/`
+(`/sub/page` is sent there, so each page has one address;
+`/sub/page.html` still works). A link in that page that doesn't start
+with `/` is read from `/sub/page/`, as from a folder: `other.html` there
+is `/sub/page/other.html`. Write links from the top (`/sub/other/`), or
+`../other/`.
+
+**What isn't served:** anything outside DIR (`..`, even written as
+`%2e%2e`, is refused, and so is a link out of it); hidden files and
+folders, whose names start with a dot (`.git`, `.env`: `404`), but for
+`/.well-known/`; and folders' lists of files: a folder without
+`index.html` (or a page by its name) is `404`.
+
 ## In front of an app
 
 `httpd` runs in Lepton itself, as root, as nginx's main process does
