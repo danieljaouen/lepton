@@ -43,11 +43,14 @@ most 1024 connections are open at once (`503`).
   `/s`, `/h`; a number alone is per minute); beyond, `429` with
   `Retry-After`. Behind a proxy on this machine or a private network
   (cloudflared) the address is its `CF-Connecting-IP`, else the last
-  public one in `X-Forwarded-For`. No limit by default.
+  public one in `X-Forwarded-For`. No limit by default. At most
+  `rate_limit_max` (100,000) counts are kept; when full, new addresses
+  are let through uncounted until old counts are swept.
 - `-c CERT -k KEY`: the certificate for names `cert` has none for.
 - `-r`: send plain HTTP to HTTPS (except Let's Encrypt's challenges).
 - `-f CONFIG`: sites from CONFIG (TOML: `port`, `tls_port`,
-  `redirect_https`, `max_body`, `max_connections`, `rate_limit`, and
+  `redirect_https`, `max_body`, `max_connections`, `rate_limit`,
+  `rate_limit_max`, and
   `[site.NAME]` tables with `host` and `root` or `proxy`, optionally
   `cert`, `key` and `rate_limit`: a site's own is counted on its own,
   and `"off"` exempts it).

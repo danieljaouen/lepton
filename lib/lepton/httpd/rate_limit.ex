@@ -11,7 +11,16 @@ defmodule Lepton.HTTPD.RateLimit do
   The key is whatever the caller says (`httpd`'s: the site's scope and the
   client's address, an IPv6 one by its /64, which is one home or server).
   Old windows are swept by `sweep/1`, which `httpd` runs every minute.
+
+  The table holds at most `max` counts (`rate_limit_max`, 100,000 by
+  default: about 15 MiB; an address has one or two). When it's full the
+  old windows are swept at once (at most once a second); if it's still
+  full, an address with no count yet isn't counted (`:full`): let
+  through, rather than refused, so a flood from many addresses can
+  neither grow the table nor lock out everyone else.
   """
+
+  @max 100_000
 
   @windows %{"s" => 1000, "sec" => 1000, "second" => 1000, "m" => 60_000, "min" => 60_000, "minute" => 60_000,
              "h" => 3_600_000, "hour" => 3_600_000}
@@ -42,13 +51,38 @@ defmodule Lepton.HTTPD.RateLimit do
   def new, do: :ets.new(__MODULE__, [:set, :public, write_concurrency: true])
 
   @doc """
-  Count a request for `key` against `limit`: `:ok`, or `{:limited,
-  seconds}` (when to try again, for `Retry-After`).
+  Count a request for `key` against `limit`: `:ok`, `{:limited,
+  seconds}` (when to try again, for `Retry-After`), or `:full` (the table
+  has `max` counts and none for `key`: not counted).
   """
-  def hit(table, key, {n, w}, now \\ System.system_time(:millisecond)) do
-    window = div(now, w)
-    current = :ets.update_counter(table, {key, w, window}, 1, {{key, w, window}, 0})
+  def hit(table, key, limit, now \\ System.system_time(:millisecond), max \\ @max)
 
+  def hit(table, key, {n, w}, now, max) do
+    window = div(now, w)
+
+    case count(table, {key, w, window}, now, max) do
+      :full -> :full
+      current -> judge(table, key, {n, w}, now, window, current)
+    end
+  end
+
+  defp count(table, id, now, max) do
+    cond do
+      :ets.info(table, :size) < max or :ets.member(table, id) -> :ets.update_counter(table, id, 1, {id, 0})
+      once(table, :swept_at, now, 1000) and (sweep(table, now); :ets.info(table, :size) < max) -> :ets.update_counter(table, id, 1, {id, 0})
+      true -> :full
+    end
+  end
+
+  @doc "True at most once every `every` ms for `name` (its time kept in the table)."
+  def once(table, name, now, every) do
+    case :ets.lookup(table, name) do
+      [{_, last}] when now - last < every -> false
+      _ -> :ets.insert(table, {name, now}); true
+    end
+  end
+
+  defp judge(table, key, {n, w}, now, window, current) do
     previous =
       case :ets.lookup(table, {key, w, window - 1}) do
         [{_, count}] -> count
@@ -63,6 +97,9 @@ defmodule Lepton.HTTPD.RateLimit do
       :ok
     end
   end
+
+  @doc "The most counts a table holds by default."
+  def default_max, do: @max
 
   @doc "Drop the windows no count looks at any more."
   def sweep(table, now \\ System.system_time(:millisecond)) do

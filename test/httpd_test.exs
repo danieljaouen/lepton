@@ -169,6 +169,18 @@ defmodule Lepton.HTTPDTest do
     RateLimit.sweep(t, 300_000)
     assert :ets.tab2list(t) |> Enum.map(fn {{_, _, w}, _} -> w end) |> Enum.uniq() == [3]
 
+    # The cap (rate_limit_max): full, a new address isn't counted (let
+    # through); those already counted still are; old windows swept to make room.
+    t = RateLimit.new()
+    for k <- [:a, :b, :c], do: assert(RateLimit.hit(t, k, {1, 60_000}, 60_000, 3) == :ok)
+    assert RateLimit.hit(t, :d, {1, 60_000}, 60_000, 3) == :full
+    assert {:limited, _} = RateLimit.hit(t, :a, {1, 60_000}, 61_000, 3)
+    assert RateLimit.hit(t, :d, {1, 60_000}, 61_500, 3) == :full
+    # (two minutes on: the old counts swept at once, and :d counted)
+    assert RateLimit.hit(t, :d, {1, 60_000}, 181_000, 3) == :ok
+    assert :ets.info(t, :size) <= 3 + 1
+    assert RateLimit.once(t, :said, 0, 60_000) and not RateLimit.once(t, :said, 59_999, 60_000) and RateLimit.once(t, :said, 60_000, 60_000)
+
     # Whose request: the peer's, or what a proxy on a private network says.
     assert HTTPD.client_ip({203, 0, 113, 5}, [{"CF-Connecting-IP", "1.2.3.4"}]) == {203, 0, 113, 5}
     assert HTTPD.client_ip({172, 17, 0, 2}, [{"CF-Connecting-IP", "1.2.3.4"}, {"X-Forwarded-For", "5.6.7.8"}]) == {1, 2, 3, 4}
@@ -194,8 +206,8 @@ defmodule Lepton.HTTPDTest do
 
     # The config file, and what isn't a limit.
     conf = Path.join(tmp_dir("limitconf"), "httpd.toml")
-    File.write!(conf, "rate_limit = \"300/m\"\n[site.a]\nhost = \"a.test\"\nroot = \"/tmp\"\nrate_limit = \"off\"\n")
-    assert {:ok, %HTTPD{rate_limit: {300, 60_000}, sites: [%{rate_limit: :off}]}} = HTTPD.config(conf)
+    File.write!(conf, "rate_limit = \"300/m\"\nrate_limit_max = 5000\n[site.a]\nhost = \"a.test\"\nroot = \"/tmp\"\nrate_limit = \"off\"\n")
+    assert {:ok, %HTTPD{rate_limit: {300, 60_000}, rate_limit_max: 5000, sites: [%{rate_limit: :off}]}} = HTTPD.config(conf)
     File.write!(conf, "rate_limit = \"lots\"\n")
     assert {:error, "rate_limit = \"lots\": " <> _} = HTTPD.config(conf)
   end

@@ -310,6 +310,7 @@ redirect_https = true
 max_body = "100M"       # the largest request body for an app (-b; default: no limit)
 max_connections = 1024   # open at once (the default)
 rate_limit = "600/m"     # requests per address (-l; default: none; see Rate limits)
+rate_limit_max = 100000  # the most counts kept for it (the default: about 15 MiB)
 
 [site.myapp]
 host = "myapp.example.com"
@@ -361,7 +362,17 @@ how many seconds to wait, and the app never sees the request. Off by
 default. The window slides (the minute before counts for as much of it
 as is still within the last 60 seconds), so a client can't send 120 at
 the end of one minute and 120 more at the start of the next. Counts are
-kept in memory (an ETS table) and start again when `httpd` does.
+kept in memory (an ETS table) and start again when `httpd` does; an
+address no longer sending requests is dropped within two windows and a
+minute (about three minutes, for `/m`).
+
+The table holds at most `rate_limit_max` counts (100,000 by default,
+about 15 MiB; an address has one or two). When it's full the old ones
+are swept at once; if it's still full (a flood from that many addresses
+within a few minutes), addresses with no count yet aren't counted until
+there's room: let through rather than refused, so the flood neither
+grows the table nor locks out everyone else. `httpd`'s log says so,
+once a minute.
 
 The address is the one the request came from, or, when it came from a
 proxy on this machine or a private network (see [Behind another

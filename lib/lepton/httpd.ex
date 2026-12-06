@@ -28,9 +28,10 @@ defmodule Lepton.HTTPD do
   # count, head_time: ms for the request's headers, all of them (beyond: 408).
   # rate_limit: requests per client address ({n, window_ms}, as
   # RateLimit.parse/1 reads "120/m"; a site's own rate_limit, or :off,
-  # wins), counted in limits (an ETS table).
+  # wins), counted in limits (an ETS table) of at most rate_limit_max counts.
   defstruct port: 8080, tls_port: nil, redirect_https: false, sites: [], log: nil, cert: nil, key: nil, reader: nil,
-            max_body: nil, max_connections: 1024, conns: nil, head_time: 20_000, rate_limit: nil, limits: nil
+            max_body: nil, max_connections: 1024, conns: nil, head_time: 20_000, rate_limit: nil, limits: nil,
+            rate_limit_max: 100_000
 
   @types %{
     ".html" => "text/html; charset=utf-8", ".htm" => "text/html; charset=utf-8", ".css" => "text/css", ".js" => "text/javascript",
@@ -66,7 +67,8 @@ defmodule Lepton.HTTPD do
          {:ok, limit} <- limit(t["rate_limit"], "rate_limit"),
          {:ok, sites} <- sites(t["site"] || %{}) do
       {:ok, %__MODULE__{port: int(t["port"], 8080), tls_port: t["tls_port"] && int(t["tls_port"], 443), redirect_https: t["redirect_https"] == true, sites: sites,
-                        max_body: t["max_body"] && size(t["max_body"]), max_connections: int(t["max_connections"], 1024), rate_limit: limit}}
+                        max_body: t["max_body"] && size(t["max_body"]), max_connections: int(t["max_connections"], 1024), rate_limit: limit,
+                        rate_limit_max: max(int(t["rate_limit_max"], RateLimit.default_max()), 1)}}
     end
   end
 
@@ -485,9 +487,19 @@ defmodule Lepton.HTTPD do
     if limit && cfg.limits && not String.starts_with?(req.path, "/.well-known/acme-challenge/") do
       scope = if site && is_tuple(Map.get(site, :rate_limit)), do: site.host, else: :all
 
-      case RateLimit.hit(cfg.limits, {scope, address_key(conn_client(conn, req))}, limit) do
+      now = System.system_time(:millisecond)
+
+      case RateLimit.hit(cfg.limits, {scope, address_key(conn_client(conn, req))}, limit, now, cfg.rate_limit_max) do
         :ok -> nil
         {:limited, seconds} -> {seconds, limit}
+
+        # (the table full, of addresses seen within its windows: new ones
+        # let through uncounted; said once a minute)
+        :full ->
+          if RateLimit.once(cfg.limits, :full_said_at, now, 60_000),
+            do: cfg.log.("httpd: rate limits: #{cfg.rate_limit_max} counts kept (rate_limit_max); new addresses not counted until old ones are swept")
+
+          nil
       end
     end
   end
