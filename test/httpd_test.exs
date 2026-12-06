@@ -265,6 +265,40 @@ defmodule Lepton.HTTPDTest do
     assert [{"example.test", {:ok, "example.test"}}] = Certs.renew(400)
   end
 
+  test "Let's Encrypt by DNS-01 through Cloudflare: TXT records added and removed, a wildcard, the token, renewal" do
+    cf = Lepton.FakeCloudflare.start()
+    acme = Lepton.FakeACME.start(0, txt: &Lepton.FakeCloudflare.txt(cf.agent, &1))
+    me = self()
+    opts = [cloudflare_api: cf.api, dns_wait: fn name, _ -> send(me, {:waited, name}); :ok end]
+
+    # The token: checked with Cloudflare, kept for root alone.
+    assert {:error, "Cloudflare: Invalid API Token (1000)"} = Lepton.Certs.Cloudflare.save_token("wrong", opts)
+    assert :ok = Lepton.Certs.Cloudflare.save_token("good-token\n", opts)
+    assert File.read!(Lepton.Certs.Cloudflare.token_path()) == "good-token\n"
+    assert %{mode: mode} = File.stat!(Lepton.Certs.Cloudflare.token_path())
+    assert Bitwise.band(mode, 0o777) == 0o600
+
+    # The name and its wildcard: two TXT records at one name, in the zone above it; gone after.
+    assert {:ok, "example.test"} = Certs.acme(["example.test", "*.example.test"], [directory: acme, dns: "cloudflare", log: &send(me, {:log, &1})] ++ opts)
+    assert_received {:log, "adding the TXT record _acme-challenge.example.test at Cloudflare"}
+    assert_received {:waited, "_acme-challenge.example.test"}
+    assert Lepton.FakeCloudflare.added(cf.agent) == 2
+    assert Lepton.FakeCloudflare.records(cf.agent) == []
+    [c] = Certs.list()
+    assert c.hosts == ["example.test", "*.example.test"]
+    assert Certs.lookup("app.example.test") == {Path.join(Certs.dir(), "example.test.crt"), Path.join(Certs.dir(), "example.test.key")}
+
+    # Renewal the same way (kept with the certificate).
+    assert JSON.decode!(File.read!(Path.join(Certs.dir(), "example.test.acme")))["dns"] == "cloudflare"
+    assert [{"example.test", {:ok, "example.test"}}] = Certs.renew(400, opts)
+    assert Lepton.FakeCloudflare.records(cf.agent) == []
+
+    # A name in no zone the token can see; a wildcard without the DNS check.
+    assert {:error, "no Cloudflare zone for _acme-challenge.other.test that the token can see"} = Certs.acme(["other.test"], [directory: acme, dns: "cloudflare"] ++ opts)
+    assert {:error, "a wildcard name (*.) needs the DNS check: --dns cloudflare"} = Certs.acme(["*.example.test"], directory: acme)
+    assert {_, 2} = sh("cert letsencrypt --dns")
+  end
+
   test "cert: made, listed and removed by root; the CA for anyone" do
     assert {out, 0} = sh("cert local dev.test localhost")
     assert out =~ "dev.test.crt (from Lepton's local CA)"
@@ -308,14 +342,14 @@ defmodule Lepton.FakeACME do
   # Just enough of an ACME server (RFC 8555) to issue a certificate: it
   # checks each request's signature and the HTTP-01 challenge (at httpd).
 
-  def start(httpd_port) do
+  def start(httpd_port, opts \\ []) do
     {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
     {:ok, port} = :inet.port(l)
     base = "http://127.0.0.1:#{port}"
     ca_key = Lepton.Certs.generate_key()
     ca = Lepton.Certs.certificate(ca_key, "Fake ACME CA", [], nil, ca: true)
     {:ok, agent} = Agent.start(fn -> %{jwk: nil, orders: %{}} end)
-    spawn(fn -> loop(l, %{base: base, httpd: httpd_port, ca: {ca, ca_key}, agent: agent}) end)
+    spawn(fn -> loop(l, %{base: base, httpd: httpd_port, ca: {ca, ca_key}, agent: agent, txt: opts[:txt]}) end)
     base <> "/directory"
   end
 
@@ -347,10 +381,22 @@ defmodule Lepton.FakeACME do
           "/order" ->
             domains = for %{"value" => v} <- payload["identifiers"], do: v
             Agent.update(st.agent, &put_in(&1.orders[1], %{domains: domains, cert: nil}))
-            reply(c, 201, [{"Location", b <> "/order/1"}], JSON.encode!(%{"status" => "pending", "authorizations" => Enum.map(domains, &(b <> "/authz/" <> &1)), "finalize" => b <> "/finalize/1"}))
-          "/authz/" <> d ->
-            status = if Agent.get(st.agent, &Map.get(&1, {:valid, d})), do: "valid", else: "pending"
-            reply(c, 200, [], JSON.encode!(%{"status" => status, "identifier" => %{"value" => d}, "challenges" => [%{"type" => "http-01", "token" => "tok" <> String.replace(d, ".", ""), "url" => b <> "/chall/" <> d}]}))
+            reply(c, 201, [{"Location", b <> "/order/1"}], JSON.encode!(%{"status" => "pending", "authorizations" => Enum.map(domains, &(b <> "/authz/" <> String.replace(&1, "*.", "wild-"))), "finalize" => b <> "/finalize/1"}))
+          "/authz/" <> id ->
+            # (a wildcard's identifier is the name under it, as Let's Encrypt has it)
+            d = String.replace(id, "wild-", "")
+            status = if Agent.get(st.agent, &Map.get(&1, {:valid, id})), do: "valid", else: "pending"
+            http = %{"type" => "http-01", "token" => "tok" <> String.replace(d, ".", ""), "url" => b <> "/chall/" <> d}
+            dns = %{"type" => "dns-01", "token" => "dtok" <> String.replace(id, ".", ""), "url" => b <> "/dchall/" <> id}
+            reply(c, 200, [], JSON.encode!(%{"status" => status, "identifier" => %{"value" => d}, "wildcard" => d != id, "challenges" => if(String.starts_with?(id, "wild-"), do: [dns], else: [http, dns])}))
+          "/dchall/" <> id ->
+            # the TXT record at _acme-challenge.NAME, as Let's Encrypt looks it up
+            d = String.replace(id, "wild-", "")
+            jwk = Agent.get(st.agent, & &1.jwk)
+            thumb = Base.url_encode64(:crypto.hash(:sha256, ~s({"crv":"P-256","kty":"EC","x":"#{jwk["x"]}","y":"#{jwk["y"]}"})), padding: false)
+            want = Base.url_encode64(:crypto.hash(:sha256, "dtok" <> String.replace(id, ".", "") <> "." <> thumb), padding: false)
+            if want in st.txt.("_acme-challenge." <> d), do: Agent.update(st.agent, &Map.put(&1, {:valid, id}, true))
+            reply(c, 200, [], "{}")
           "/chall/" <> d ->
             # fetch the key authorization from httpd, as Let's Encrypt does
             token = "tok" <> String.replace(d, ".", "")
@@ -411,5 +457,78 @@ defmodule Lepton.FakeACME do
   defp reply(c, code, headers, body) do
     hs = [{"Replay-Nonce", Base.url_encode64(:crypto.strong_rand_bytes(8), padding: false)}, {"Content-Length", "#{byte_size(body)}"}, {"Connection", "close"} | headers]
     :gen_tcp.send(c, ["HTTP/1.1 #{code} X\r\n", Enum.map(hs, fn {k, v} -> "#{k}: #{v}\r\n" end), "\r\n", body])
+  end
+end
+
+defmodule Lepton.FakeCloudflare do
+  @moduledoc false
+  # Cloudflare's API, as much as the DNS-01 challenge uses: the token's
+  # check, zones by name (example.test only), TXT records added and removed.
+
+  def start do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(l)
+    {:ok, agent} = Agent.start(fn -> %{records: [], added: 0} end)
+    spawn(fn -> loop(l, agent) end)
+    %{api: "http://127.0.0.1:#{port}/client/v4", agent: agent}
+  end
+
+  def records(agent), do: Agent.get(agent, & &1.records)
+  def added(agent), do: Agent.get(agent, & &1.added)
+  def txt(agent, name), do: for(r <- records(agent), r["name"] == name, do: r["content"])
+
+  defp loop(l, agent) do
+    case :gen_tcp.accept(l) do
+      {:ok, c} -> handle(c, agent); :gen_tcp.close(c); loop(l, agent)
+      _ -> :ok
+    end
+  end
+
+  defp handle(c, agent) do
+    {:ok, data} = :gen_tcp.recv(c, 0, 5000)
+    {head, body} = read(c, data)
+    [method, path | _] = String.split(head, " ")
+    good? = head =~ ~r/authorization: Bearer good-token\r\n/i
+    path = String.replace_prefix(path, "/client/v4", "")
+
+    result =
+      cond do
+        not good? -> {:error, 1000, "Invalid API Token"}
+        path == "/user/tokens/verify" -> {:ok, %{"status" => "active"}}
+        path == "/zones?name=example.test" -> {:ok, [%{"id" => "z1", "name" => "example.test"}]}
+        String.starts_with?(path, "/zones?name=") -> {:ok, []}
+        method == "POST" and path == "/zones/z1/dns_records" ->
+          rec = JSON.decode!(body)
+          "TXT" = rec["type"]
+          id = "r#{System.unique_integer([:positive])}"
+          Agent.update(agent, &%{&1 | records: [Map.put(rec, "id", id) | &1.records], added: &1.added + 1})
+          {:ok, %{"id" => id}}
+
+        method == "DELETE" and String.starts_with?(path, "/zones/z1/dns_records/") ->
+          id = String.replace_prefix(path, "/zones/z1/dns_records/", "")
+          Agent.update(agent, &%{&1 | records: Enum.reject(&1.records, fn r -> r["id"] == id end)})
+          {:ok, %{"id" => id}}
+      end
+
+    resp =
+      case result do
+        {:ok, r} -> JSON.encode!(%{"success" => true, "errors" => [], "result" => r})
+        {:error, code, msg} -> JSON.encode!(%{"success" => false, "errors" => [%{"code" => code, "message" => msg}], "result" => nil})
+      end
+
+    :gen_tcp.send(c, ["HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: #{byte_size(resp)}\r\nconnection: close\r\n\r\n", resp])
+  end
+
+  defp read(c, data) do
+    case String.split(data, "\r\n\r\n", parts: 2) do
+      [head, body] ->
+        case Regex.run(~r/content-length: *(\d+)/i, head) do
+          [_, n] -> if byte_size(body) < String.to_integer(n), do: read(c, data <> elem(:gen_tcp.recv(c, 0, 5000), 1)), else: {head, body}
+          nil -> {head, body}
+        end
+
+      _ ->
+        read(c, data <> elem(:gen_tcp.recv(c, 0, 5000), 1))
+    end
   end
 end

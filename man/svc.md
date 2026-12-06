@@ -12,6 +12,9 @@ stopping, enabling, creating and editing them take `sudo`.
 - `svc`, `svc list`: every service, with its state, PID and uptime.
 - `status NAME...`: state, PID, restarts and the last 10 log lines.
 - `start NAME...`, `stop NAME...`, `restart NAME...`: control services.
+  Starting one first starts what it `Requires=` or `Wants=`, and waits
+  for what it is `After=`; stopping one first stops the running services
+  that require it, and a restart starts them again.
   Stopping ends the service and everything it started, and returns once
   its native programs (tor, PostgreSQL) have exited (killed after
   `TimeoutStopSec`): a restart finds their ports free.
@@ -34,10 +37,14 @@ A service is a file `NAME.service` in systemd syntax, in
 `ExecStart` (a shell command line), `Restart` (`no`, `on-failure`,
 `always`), `RestartSec`, `Environment`, `WorkingDirectory`,
 `TimeoutStopSec` and `User` (the account it runs as, such as the system
-account `www-data`; root by default); `[Unit]` has `Description`. A shipped unit with
+account `www-data`; root by default); `[Unit]` has `Description`,
+`After=` (wait for these services, or `network-online.target`, at
+boot), `Requires=` and `Wants=` (start these first). A shipped unit with
 `WantedBy=` in `[Install]` is enabled by default (`cron`, `ntpd` and
 `cups` are), until disabled.
 
+    [Unit]
+    After=network-online.target
     [Service]
     ExecStart=httpd -p 8080 ~/public
     Restart=on-failure

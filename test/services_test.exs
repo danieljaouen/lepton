@@ -155,6 +155,66 @@ defmodule Lepton.ServicesTest do
     assert line =~ "chatty["
   end
 
+  # systemd's ordering: a service run through Docker (cloudflared) waits
+  # for Docker at boot, instead of failing until its start limit.
+  test "order: After=, Requires=, Wants= and network-online.target", %{units: units} do
+    assert {:ok, u} = Unit.parse("t", "/x/t.service", "[Unit]\nAfter=docker.service network-online.target\nAfter=docker.service x.service\nRequires=docker.service\nWants=x\n[Service]\nExecStart=true\n")
+    assert {u.after, u.requires, u.wants, u.ignored} == {["docker", "network-online.target", "x"], ["docker"], ["x"], []}
+
+    assert {:ok, %{after: ["docker"]}} = Unit.parse("cloudflared", "/x/c.service", "[Service]\nExecStart=docker run --rm cloudflare/cloudflared tunnel run\n")
+    assert {:ok, %{after: []}} = Unit.parse("docker", "/x/docker.service", "[Service]\nExecStart=dockerd server\n")
+
+    sleeper = "[Service]\nExecStart=sleep 30\n"
+    unit(units, "base", sleeper)
+    unit(units, "app", "[Unit]\nAfter=base.service\n" <> sleeper)
+    fast = [timeout: 5000, poll: 20]
+
+    # Waits for what it's after, while that is being started (at boot: enabled)...
+    task = Task.async(fn -> Services.start_ordered("app", [starting: MapSet.new(["base", "app"])] ++ fast) end)
+    Process.sleep(300)
+    assert %{state: :inactive} = Services.status("app")
+    assert Enum.any?(Services.logs("app", 5), &(&1 =~ "svc: waiting for base"))
+    {:ok, _} = Services.start("base")
+    assert {:ok, pid} = Task.await(task)
+    assert is_pid(pid) or is_integer(pid)
+    assert %{state: :active} = Services.status("app")
+
+    # ... and stops with what it requires; a restart of that starts it again.
+    unit(units, "app", "[Unit]\nAfter=base.service\nRequires=base.service\n" <> sleeper)
+    assert {_, 0} = sh("svc status app") |> tap(fn {out, _} -> assert out =~ "Requires: base" end)
+    assert {out, 0} = sh("svc restart base")
+    assert out =~ "started base" and out =~ "started app"
+    assert {_, 0} = sh("svc stop base")
+    assert %{state: :inactive} = Services.status("app")
+
+    # Requires= starts it first; one that can't start (or fails) means no start.
+    assert {:ok, _} = Services.start_ordered("app", fast)
+    assert %{state: :active} = Services.status("base")
+    Services.stop("base")
+    unit(units, "needy", "[Unit]\nRequires=nosuch\n" <> sleeper)
+    assert {:error, "not started: nosuch, which it requires, didn't start"} = Services.start_ordered("needy", fast)
+    unit(units, "broken", "[Service]\nExecStart=true\nWorkingDirectory=/nonexistent/x\n")
+    unit(units, "needy", "[Unit]\nAfter=broken.service\nRequires=broken.service\n" <> sleeper)
+    assert {:error, "not started: broken, which it requires, failed"} = Services.start_ordered("needy", fast)
+    assert {out, 1} = sh("svc start needy 2>&1")
+    assert out =~ "not started: broken"
+    # (only After=: it starts anyway, as with a wait that runs out)
+    unit(units, "patient", "[Unit]\nAfter=broken.service late.service\nWants=broken\n" <> sleeper)
+    unit(units, "late", sleeper)
+    assert {:ok, _} = Services.start_ordered("patient", [starting: MapSet.new(["late"]), timeout: 200, poll: 20])
+    assert Enum.any?(Services.logs("patient", 10), &(&1 =~ "late isn't up after 0s; starting anyway"))
+
+    # The network: until it has an address.
+    {:ok, net} = Agent.start_link(fn -> false end)
+    unit(units, "online", "[Unit]\nAfter=network-online.target\n" <> sleeper)
+    task = Task.async(fn -> Services.start_ordered("online", [network?: fn -> Agent.get(net, & &1) end] ++ fast) end)
+    Process.sleep(200)
+    assert %{state: :inactive} = Services.status("online")
+    Agent.update(net, fn _ -> true end)
+    assert {:ok, _} = Task.await(task)
+    assert Enum.any?(Services.logs("online", 5), &(&1 =~ "svc: waiting for the network"))
+  end
+
   test "svc new, cat, enable, boot and disable", %{units: units} do
     assert {out, 0} = sh("svc new greeter 'echo hi; sleep 30'")
     assert out =~ "created"

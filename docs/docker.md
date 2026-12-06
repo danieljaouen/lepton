@@ -66,6 +66,31 @@ sudo svc disable docker              # don't start it at boot
 then runs it (which stops running containers, unless they have a
 restart policy).
 
+### A container as a service
+
+Two ways to have a container come back at every boot:
+
+- Docker's own restart policy: `docker run -d --restart unless-stopped
+  ...` (or `restart: unless-stopped` in a Compose file). Docker starts
+  it again when its service starts.
+- A [service](services.html) of its own, whose command is `docker run`
+  (in the foreground, without `-d`). It waits at boot until Docker
+  answers, as if its unit said `After=docker.service`; add
+  `Requires=docker.service` to stop it with Docker, and to start
+  Docker when it starts:
+
+```ini
+[Unit]
+Description=Cloudflare Tunnel
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+ExecStart=docker run --rm cloudflare/cloudflared:latest tunnel run --token TOKEN
+Restart=always
+RestartSec=5
+```
+
 ## What Lepton does for it
 
 On other Linux systems the distribution's packaging gets the system

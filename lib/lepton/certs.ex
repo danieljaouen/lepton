@@ -322,15 +322,25 @@ defmodule Lepton.Certs do
   @doc """
   A certificate for `domains` from an ACME CA (Let's Encrypt by default):
   the HTTP-01 challenge is answered from `challenge_dir/0`, which httpd
-  serves at `/.well-known/acme-challenge/` on port 80. Options:
-  `:email`, `:directory` (URL), `:log` (a fun for progress). Returns
-  `{:ok, name}` or `{:error, msg}`.
+  serves at `/.well-known/acme-challenge/` on port 80; with `dns:
+  "cloudflare"`, the DNS-01 challenge, by a TXT record made through
+  Cloudflare's API (`Lepton.Certs.Cloudflare`): nothing need reach this
+  machine, and wildcards (`*.example.com`) can be had. Options:
+  `:email`, `:directory` (URL), `:dns`, `:log` (a fun for progress),
+  `:cloudflare_api` and `:dns_wait` (tests). Returns `{:ok, name}` or
+  `{:error, msg}`.
   """
   def acme(domains, opts \\ []) do
     log = opts[:log] || fn _ -> :ok end
     dir_url = opts[:directory] || @letsencrypt
 
     try do
+      cond do
+        opts[:dns] not in [nil, "cloudflare"] -> throw({:acme, "--dns: only cloudflare is supported"})
+        opts[:dns] == nil and Enum.any?(domains, &String.starts_with?(&1, "*.")) -> throw({:acme, "a wildcard name (*.) needs the DNS check: --dns cloudflare"})
+        true -> :ok
+      end
+
       acme!(domains, dir_url, opts[:email], log, opts)
     catch
       {:acme, msg} -> {:error, msg}
@@ -351,32 +361,43 @@ defmodule Lepton.Certs do
     order_url = header(order_resp, "location")
     order = body(order_resp)
 
-    s =
-      Enum.reduce(order["authorizations"], s, fn authz_url, s ->
+    # Each name's challenge made ready (a file httpd serves, or a TXT
+    # record), then answered, then checked; whatever was made is removed after.
+    {s, pending} =
+      Enum.reduce(order["authorizations"], {s, []}, fn authz_url, {s, pending} ->
         {s, a} = post(s, authz_url, nil)
         authz = body(a)
-
-        if authz["status"] == "valid" do
-          s
-        else
-          ch = Enum.find(authz["challenges"], &(&1["type"] == "http-01")) || throw({:acme, "no http-01 challenge for #{authz["identifier"]["value"]}"})
-          token = ch["token"]
-          File.mkdir_p!(challenge_dir())
-          File.write!(Path.join(challenge_dir(), token), token <> "." <> thumbprint(s.account))
-          log.("answering the challenge for #{authz["identifier"]["value"]}")
-          {s, _} = post(s, ch["url"], %{})
-          {s, _} = poll(s, authz_url, ["valid"], ["invalid"], "#{authz["identifier"]["value"]} was not validated")
-          File.rm(Path.join(challenge_dir(), token))
-          s
-        end
+        if authz["status"] == "valid", do: {s, pending}, else: {s, [{authz_url, authz} | pending]}
       end)
+
+    ready = prepare_all(Enum.reverse(pending), s, opts, log)
+
+    s =
+      try do
+        for {_, _, {:dns, name, value, _}} <- ready do
+          log.("waiting for #{name} to show in public DNS")
+          wait = opts[:dns_wait] || (&Lepton.Certs.Cloudflare.await_txt/2)
+          with {:error, msg} <- wait.(name, value), do: throw({:acme, msg})
+        end
+
+        Enum.reduce(ready, s, fn {authz_url, authz, _}, s ->
+          d = authz["identifier"]["value"]
+          ch = Enum.find(authz["challenges"], &(&1["type"] == challenge_type(opts)))
+          log.("answering the challenge for #{d}")
+          {s, _} = post(s, ch["url"], %{})
+          {s, _} = poll(s, authz_url, ["valid"], ["invalid"], "#{d} was not validated")
+          s
+        end)
+      after
+        for {_, _, made} <- ready, do: cleanup(made, opts)
+      end
 
     key = generate_key()
     {s, _} = post(s, order["finalize"], %{"csr" => b64(csr(key, domains))})
     {s, done} = poll(s, order_url, ["valid"], ["invalid"], "the order failed")
     {_s, cert} = post(s, body(done)["certificate"], nil)
     name = file_name(hd(domains))
-    save(name, cert_body(cert), key, %{"domains" => domains, "email" => email, "directory" => dir_url})
+    save(name, cert_body(cert), key, %{"domains" => domains, "email" => email, "directory" => dir_url, "dns" => opts[:dns]})
     log.("certificate saved as #{name}")
     {:ok, name}
   end
@@ -390,9 +411,56 @@ defmodule Lepton.Certs do
         {:ok, der} <- [read_cert(Path.join(dir(), name <> ".crt"))],
         info(der).not_after - now < days * 86_400 do
       meta = JSON.decode!(File.read!(meta_path))
-      {name, acme(meta["domains"], Keyword.merge([email: meta["email"], directory: meta["directory"]], opts))}
+      {name, acme(meta["domains"], Keyword.merge([email: meta["email"], directory: meta["directory"], dns: meta["dns"]], opts))}
     end
   end
+
+  defp challenge_type(opts), do: if(opts[:dns], do: "dns-01", else: "http-01")
+
+  # Every challenge made ready; one failing removes those already made.
+  defp prepare_all(pending, s, opts, log) do
+    pending
+    |> Enum.reduce([], fn p, made ->
+      try do
+        [prepare(p, s, opts, log) | made]
+      catch
+        thrown ->
+          for {_, _, m} <- made, do: cleanup(m, opts)
+          throw(thrown)
+      end
+    end)
+    |> Enum.reverse()
+  end
+
+  # A challenge made ready: {authz_url, authz, what was made}.
+  defp prepare({authz_url, authz}, s, opts, log) do
+    d = authz["identifier"]["value"]
+    type = challenge_type(opts)
+    ch = Enum.find(authz["challenges"], &(&1["type"] == type)) || throw({:acme, "no #{type} challenge for #{d}"})
+    key_auth = ch["token"] <> "." <> thumbprint(s.account)
+
+    case type do
+      "http-01" ->
+        File.mkdir_p!(challenge_dir())
+        file = Path.join(challenge_dir(), ch["token"])
+        File.write!(file, key_auth)
+        {authz_url, authz, {:file, file}}
+
+      "dns-01" ->
+        # (a wildcard's is the name's own: *.example.com checks example.com)
+        name = "_acme-challenge." <> d
+        value = b64(:crypto.hash(:sha256, key_auth))
+        log.("adding the TXT record #{name} at Cloudflare")
+
+        case Lepton.Certs.Cloudflare.add_txt(name, value, opts) do
+          {:ok, record} -> {authz_url, authz, {:dns, name, value, record}}
+          {:error, msg} -> throw({:acme, msg})
+        end
+    end
+  end
+
+  defp cleanup({:file, file}, _opts), do: File.rm(file)
+  defp cleanup({:dns, _name, _value, record}, opts), do: Lepton.Certs.Cloudflare.remove(record, opts)
 
   defp account_key do
     path = Path.join([dir(), "acme", "account.key"])

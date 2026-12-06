@@ -50,6 +50,7 @@ shipped unit with the same name. `ExecStart` is any `lsh` command line.
 ```ini
 [Unit]
 Description=Static web server for ~/public (port 8080)
+After=network-online.target   # wait for a network address (see below)
 
 [Service]
 ExecStart=mkdir -p ~/public && httpd -p 8080 ~/public
@@ -65,6 +66,25 @@ WantedBy=multi-user.target   # in a shipped unit: on by default
 ```
 
 Other keys are ignored, and `svc status` lists them.
+
+### Order: `After=`, `Requires=`, `Wants=`
+
+As in systemd, `[Unit]` says what a service needs and waits for (each
+key takes names, separated by spaces, and may be repeated):
+
+| Key | Meaning |
+| --- | --- |
+| `After=docker.service` | if Docker is being started too (at boot, or by `Requires=`), wait until it is up: running, and for Docker answering on its socket |
+| `After=network-online.target` | wait until the network has an address |
+| `Requires=docker.service` | start Docker first; if it can't start, neither does this. `svc stop docker` stops this first, and `svc restart docker` starts it again after |
+| `Wants=docker.service` | start Docker first, but start anyway if it fails |
+
+A wait gives up after 90 seconds, and the service starts anyway; what
+it waited for is in its log (`svc logs NAME`). A service whose command
+is `docker run ...` waits for Docker as if it said
+`After=docker.service` ([a container as a service](docker.html#a-container-as-a-service)).
+At boot, services that wait for nothing start at once, the others as
+soon as what they wait for is up.
 
 ### Running as another account (`User=`)
 
@@ -146,8 +166,9 @@ curl http://localhost:8080/
 
 ## Limits
 
-Only simple services: no dependencies between services (`After=`,
-`Requires=`), timers, socket activation or resource limits. Everything
-runs as `root`.
+Only simple services: `After=`, `Requires=` and `Wants=` but not
+`Before=`, `BindsTo=` or other dependencies, readiness only for Docker
+(other services are up once started), and no timers (see
+[cron](cron.html)), socket activation or resource limits.
 
 <!-- commands: svc journalctl httpd -->

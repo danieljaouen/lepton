@@ -150,6 +150,8 @@ Then the service, `/root/.config/lepton/services/myapp.service`
 ```ini
 [Unit]
 Description=myapp (Phoenix)
+Wants=postgresql.service
+After=postgresql.service network-online.target
 
 [Service]
 ExecStart=mix phx.server
@@ -180,8 +182,10 @@ files, as apps behind nginx do elsewhere (see [Running as another
 account](services.html#running-as-another-account-user)). The unit file
 holds the app's secrets, and it is root's: keep it that way. Stopping the service (and powering off) stops the app's VM
 gracefully. If it is still running 10 seconds later, it is killed.
-At boot the app may start before PostgreSQL is ready. That's fine: Ecto
-keeps trying to connect until it is.
+`Wants=` and `After=` start PostgreSQL first, and the app once
+PostgreSQL runs and the network has an address (see
+[order](services.html#order-after-requires-wants)). PostgreSQL may
+take a moment more to take connections: Ecto keeps trying until it does.
 
 ## 6. HTTPS in front of it
 

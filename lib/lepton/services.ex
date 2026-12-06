@@ -145,21 +145,156 @@ defmodule Lepton.Services do
   # -- API --------------------------------------------------------------------------------------
 
   def start(name), do: call({:start, name})
-  def stop(name), do: call({:stop, name}, :infinity)
+  @doc "Stop a service, and first the running services that `Requires=` it (as systemd does)."
+  def stop(name) do
+    for d <- dependents(name), do: call({:stop, d}, :infinity)
+    call({:stop, name}, :infinity)
+  end
+
+  @doc "The running services that need `name` (`Requires=`), and those that need them; the farthest first."
+  def dependents(name), do: dependents([name], MapSet.new([name])) |> Enum.reverse()
+
+  defp dependents(names, seen) do
+    running =
+      case list() do
+        l when is_list(l) -> for %{name: n, state: st} <- l, st in [:active, :activating], {:ok, u} <- [Unit.load(n)], do: {n, u}
+        _ -> []
+      end
+
+    direct = for {n, u} <- running, not MapSet.member?(seen, n), Enum.any?(names, &(&1 in u.requires)), do: n
+
+    if direct == [], do: [], else: direct ++ dependents(direct, MapSet.union(seen, MapSet.new(direct)))
+  end
   def status(name), do: call({:status, name})
   def list, do: call(:list)
   def follow(name), do: call({:follow, name, self()})
 
-  @doc "Start every enabled service (at boot)."
+  @doc """
+  Start every enabled service (at boot). Those with nothing to wait for
+  (no `After=`, `Requires=` or `Wants=`) start at once, the others each
+  in its own process, in their order (`start_ordered/2`).
+  """
   def boot do
-    for name <- Enum.sort(enabled()) do
-      case start(name) do
-        {:ok, _} -> :ok
-        {:error, e} -> Lepton.Init.say("svc: #{name}: #{e}")
+    starting = enabled()
+    say = fn name, r -> with {:error, e} <- r, do: Lepton.Init.say("svc: #{name}: #{e}") end
+
+    for name <- Enum.sort(starting) do
+      case Unit.load(name) do
+        {:ok, %{after: [], requires: [], wants: []}} -> say.(name, start(name))
+        {:ok, _} -> spawn(fn -> say.(name, start_ordered(name, starting: starting)) end)
+        {:error, _} = e -> say.(name, e)
       end
     end
 
     :ok
+  end
+
+  @order_timeout 90_000
+
+  @doc """
+  Start `name` in the order its unit asks, as systemd does:
+
+    * `Requires=` and `Wants=` services are started first; one it
+      requires failing means it isn't started;
+    * it waits for each `After=` service being started (`:starting`, at
+      boot the enabled ones; or already starting) to be up: running, and
+      Docker answering on its socket;
+    * `After=network-online.target`: it waits for a network address.
+
+  Each wait gives up after `:timeout` ms (90 s), and the service starts
+  anyway. `:log` gets what it waits for (also in the service's log).
+  Returns what `start/1` does.
+  """
+  def start_ordered(name, opts \\ []), do: start_ordered(name, opts, MapSet.new([name]))
+
+  defp start_ordered(name, opts, seen) do
+    with {:ok, unit} <- Unit.load(name) do
+      pulled = for d <- Enum.uniq(unit.requires ++ unit.wants), not String.contains?(d, "."), not MapSet.member?(seen, d), do: d
+      seen = MapSet.union(seen, MapSet.new(pulled))
+      results = Map.new(pulled, &{&1, start_ordered(&1, opts, seen)})
+      starting = MapSet.union(opts[:starting] || MapSet.new(), MapSet.new(pulled))
+
+      failed_required = Enum.find(unit.requires, &match?({:error, _}, results[&1]))
+
+      if failed_required do
+        order_note(name, "not started: #{failed_required}, which it requires, didn't start", opts)
+        {:error, "not started: #{failed_required}, which it requires, didn't start"}
+      else
+        waited =
+          Enum.reduce_while(unit.after -- [name], :ok, fn dep, :ok ->
+            case {wait_for(dep, name, starting, opts), dep in unit.requires} do
+              {{:failed, _}, true} ->
+                order_note(name, "not started: #{dep}, which it requires, failed", opts)
+                {:halt, {:error, "not started: #{dep}, which it requires, failed"}}
+
+              {{:failed, _}, false} ->
+                order_note(name, "#{dep} failed; starting anyway", opts)
+                {:cont, :ok}
+
+              _ ->
+                {:cont, :ok}
+            end
+          end)
+
+        with :ok <- waited, do: start(name)
+      end
+    end
+  end
+
+  # One After= dependency: :ok, {:failed, dep}, or :ok after a timeout (said).
+  defp wait_for("network-online.target", name, _starting, opts) do
+    online? = opts[:network?] || fn -> Lepton.Net.leases() != %{} end
+
+    unless online?.() do
+      order_note(name, "waiting for the network", opts)
+      if await(fn -> if online?.(), do: :ok end, opts) == :timeout, do: order_note(name, "no network after #{div(timeout(opts), 1000)}s; starting anyway", opts)
+    end
+
+    :ok
+  end
+
+  defp wait_for(dep, name, starting, opts) do
+    cond do
+      String.contains?(dep, ".") -> :ok
+      up?(dep) -> :ok
+      MapSet.member?(starting, dep) or status(dep)[:state] in [:active, :activating] ->
+        order_note(name, "waiting for #{dep}", opts)
+
+        case await(fn -> if up?(dep), do: :ok, else: if(gone?(dep), do: {:failed, dep}) end, opts) do
+          :timeout -> order_note(name, "#{dep} isn't up after #{div(timeout(opts), 1000)}s; starting anyway", opts); :ok
+          other -> other
+        end
+
+      true -> :ok
+    end
+  end
+
+  # Up: running (Docker: answering, which takes it a few seconds), or finished cleanly.
+  defp up?(dep) do
+    case status(dep) do
+      %{state: :active} -> dep != "docker" or Lepton.Docker.running?()
+      %{state: :inactive, result: {:exited, 0}} -> true
+      _ -> false
+    end
+  end
+
+  defp gone?(dep), do: match?(%{state: :failed}, status(dep))
+
+  defp timeout(opts), do: opts[:timeout] || @order_timeout
+
+  defp await(fun, opts), do: await(fun, System.monotonic_time(:millisecond) + timeout(opts), opts)
+
+  defp await(fun, deadline, opts) do
+    cond do
+      r = fun.() -> r
+      System.monotonic_time(:millisecond) > deadline -> :timeout
+      true -> Process.sleep(opts[:poll] || 250); await(fun, deadline, opts)
+    end
+  end
+
+  defp order_note(name, text, opts) do
+    if Process.whereis(__MODULE__), do: GenServer.cast(__MODULE__, {:note, name, text})
+    if opts[:log], do: opts[:log].("#{name}: #{text}")
   end
 
   @doc "Stop every running service (at power-off)."
@@ -254,6 +389,9 @@ defmodule Lepton.Services do
     ref = Process.monitor(pid)
     {:reply, :ok, %{st | followers: Map.put(st.followers, ref, {pid, name})}}
   end
+
+  @impl true
+  def handle_cast({:note, name, text}, st), do: {:noreply, put(st, name, note(service(st, name), text, st))}
 
   @impl true
   def handle_info({:output, name, pid, data}, st) do
@@ -518,10 +656,13 @@ end
 defmodule Lepton.Services.Unit do
   @moduledoc "A parsed `NAME.service` unit file (systemd syntax, the keys in `Lepton.Services`)."
 
-  defstruct [:name, :path, :description, :exec_start, :wanted_by, restart: "no", restart_sec: 1.0, user: nil, working_directory: nil, environment: %{}, timeout_stop_sec: 5.0, ignored: []]
+  defstruct [:name, :path, :description, :exec_start, :wanted_by, after: [], requires: [], wants: [], restart: "no", restart_sec: 1.0, user: nil, working_directory: nil, environment: %{}, timeout_stop_sec: 5.0, ignored: []]
 
   @known %{
     {"Unit", "Description"} => :description,
+    {"Unit", "After"} => :after,
+    {"Unit", "Requires"} => :requires,
+    {"Unit", "Wants"} => :wants,
     {"Service", "ExecStart"} => :exec_start,
     {"Service", "Restart"} => :restart,
     {"Service", "RestartSec"} => :restart_sec,
@@ -574,7 +715,7 @@ defmodule Lepton.Services.Unit do
     |> case do
       {:error, _} = e -> e
       {%{exec_start: nil}, _} -> {:error, "#{Path.basename(path)}: ExecStart= is required"}
-      {unit, _} -> {:ok, unit}
+      {unit, _} -> {:ok, implicit_after(unit)}
     end
   end
 
@@ -587,10 +728,20 @@ defmodule Lepton.Services.Unit do
           :error -> {:error, "#{key}= must be a number of seconds"}
         end)
       :environment -> environment(unit, value)
+      # (lists, repeatable; docker.service is docker, targets keep their names)
+      field when field in [:after, :requires, :wants] -> {:ok, Map.update!(unit, field, &Enum.uniq(&1 ++ Enum.map(String.split(value), fn n -> String.replace_suffix(n, ".service", "") end)))}
       :exec_start when value == "" -> {:error, "ExecStart= is empty"}
       :user when value == "" -> {:error, "User= is empty"}
       field -> {:ok, Map.put(unit, field, value)}
     end
+  end
+
+  # A command run through Docker (docker run ...: cloudflared, say) waits
+  # for Docker, as if its unit said After=docker.service.
+  defp implicit_after(%{name: name, exec_start: cmd} = unit) do
+    if name != "docker" and "docker" not in unit.after and Regex.match?(~r/^\s*(exec\s+|sudo\s+)?docker\s/, cmd),
+      do: %{unit | after: unit.after ++ ["docker"]},
+      else: unit
   end
 
   defp seconds(value) do

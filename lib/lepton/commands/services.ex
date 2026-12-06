@@ -40,7 +40,7 @@ defmodule Lepton.Commands.Services do
   end
 
   defcmd "cert", "TLS certificates for httpd: a local CA, self-signed, Let's Encrypt",
-    usage: "cert list | local HOST... | self-signed HOST... | letsencrypt [-m EMAIL] [--staging] DOMAIN... | renew | import NAME CERT KEY | rm NAME | ca | trust" do
+    usage: "cert list | local HOST... | self-signed HOST... | letsencrypt [-m EMAIL] [--staging] [--dns cloudflare] DOMAIN... | cloudflare [--remove] | renew | import NAME CERT KEY | rm NAME | ca | trust" do
     cert(args, ctx)
   end
 
@@ -120,7 +120,7 @@ defmodule Lepton.Commands.Services do
   defp each(names, fun), do: Enum.reduce(names, 0, fn n, status -> max(fun.(String.replace_suffix(n, ".service", "")), status) end)
 
   defp start(ctx, name) do
-    case Services.start(name) do
+    case Services.start_ordered(name, log: &IO.puts(ctx, "svc: " <> &1)) do
       {:ok, :already_running} ->
         IO.puts(ctx, "#{name} is already running")
         0
@@ -149,10 +149,13 @@ defmodule Lepton.Commands.Services do
     end
   end
 
+  # (and what needs it, stopped with it, started again after it)
   defp restart(ctx, name) do
+    dependents = Services.dependents(name)
+
     case Services.stop(name) do
       {:error, e} -> IO.err(ctx, "svc: #{e}"); 1
-      _ -> start(ctx, name)
+      _ -> Enum.reduce(Enum.reverse(dependents), start(ctx, name), &max(start(ctx, &1), &2))
     end
   end
 
@@ -213,12 +216,20 @@ defmodule Lepton.Commands.Services do
         IO.puts(ctx, "    Active: #{paint(ctx, state_word(s), state_style(s.state))}#{since(s)}")
         if s.pid, do: IO.puts(ctx, "       PID: #{s.pid}  (#{s.unit.exec_start})")
         if is_map(s.unit) and s.unit.user, do: IO.puts(ctx, "      User: #{s.unit.user}")
+        print_order(ctx, s.unit)
         if is_map(s.unit) and s.unit.restart != "no", do: IO.puts(ctx, "   Restart: #{s.unit.restart} after #{s.unit.restart_sec}s (#{s.restarts} so far)")
         if is_map(s.unit) and s.unit.ignored != [], do: IO.puts(ctx, "   Ignored: #{Enum.join(s.unit.ignored, ", ")} (not supported)")
         print_tail(ctx, s.tail, 10)
         if s.state == :active, do: 0, else: 3
     end
   end
+
+  defp print_order(ctx, %Lepton.Services.Unit{} = u) do
+    for {label, names} <- [{"     After", u.after}, {"  Requires", u.requires}, {"     Wants", u.wants}], names != [],
+      do: IO.puts(ctx, "#{label}: #{Enum.join(names, " ")}")
+  end
+
+  defp print_order(_ctx, _), do: :ok
 
   defp print_tail(_ctx, [], _n), do: :ok
 
@@ -402,7 +413,7 @@ defmodule Lepton.Commands.Services do
 
   # -- cert -----------------------------------------------------------------------------------
 
-  @cert_changes ~w(local self-signed letsencrypt renew import rm trust)
+  @cert_changes ~w(local self-signed letsencrypt cloudflare renew import rm trust)
 
   defp cert([sub | _], ctx) when sub in @cert_changes and ctx.user != "root", do: Lepton.Users.denied(ctx, "cert #{sub}")
 
@@ -413,12 +424,13 @@ defmodule Lepton.Commands.Services do
       ["local" | hosts] when hosts != [] -> cert_made(ctx, Lepton.Certs.local(hosts), "from Lepton's local CA")
       ["self-signed" | hosts] when hosts != [] -> cert_made(ctx, Lepton.Certs.self_signed(hosts), "self-signed")
       ["letsencrypt" | rest] -> cert_acme(ctx, rest)
+      ["cloudflare" | rest] -> cert_cloudflare(ctx, rest)
       ["renew" | _] -> cert_renew(ctx)
       ["import", name, c, k] -> cert_done(ctx, Lepton.Certs.import(name, Ctx.path(ctx, c), Ctx.path(ctx, k)), "#{name} imported")
       ["rm", name] -> cert_done(ctx, Lepton.Certs.remove(name), nil)
       ["ca"] -> Lepton.Certs.ca(); IO.write(ctx, File.read!(Lepton.Certs.ca_cert_path())); 0
       ["trust"] -> Lepton.Certs.ca(); Lepton.Certs.trust_local_ca(); IO.puts(ctx, "Lepton's local CA is trusted (Firefox: after a restart)."); 0
-      _ -> IO.err(ctx, "usage: cert list | local HOST... | self-signed HOST... | letsencrypt [-m EMAIL] [--staging] DOMAIN... | renew | import NAME CERT KEY | rm NAME | ca | trust"); 2
+      _ -> IO.err(ctx, "usage: cert list | local HOST... | self-signed HOST... | letsencrypt [-m EMAIL] [--staging] [--dns cloudflare] DOMAIN... | cloudflare [--remove] | renew | import NAME CERT KEY | rm NAME | ca | trust"); 2
     end
   end
 
@@ -447,20 +459,52 @@ defmodule Lepton.Commands.Services do
   defp cert_done(ctx, {:error, msg}, _), do: (IO.err(ctx, "cert: #{msg}"); 1)
 
   defp cert_acme(ctx, args) do
-    {opts, domains} = Lepton.Args.getopt(args, "m:")
+    {opts, domains} = Lepton.Args.getopt(dns_arg(args), "m:")
 
-    if domains == [] do
-      IO.err(ctx, "usage: cert letsencrypt [-m EMAIL] [--staging] DOMAIN...")
+    if domains == [] or opts["dns"] == true do
+      IO.err(ctx, "usage: cert letsencrypt [-m EMAIL] [--staging] [--dns cloudflare] DOMAIN...")
       2
     else
       dir = if opts["staging"], do: Lepton.Certs.acme_directory(:staging), else: opts["directory"] || Lepton.Certs.acme_directory(:production)
 
-      case Lepton.Certs.acme(domains, email: opts["m"], directory: dir, log: &IO.puts(ctx, "cert: " <> &1)) do
+      case Lepton.Certs.acme(domains, email: opts["m"], directory: dir, dns: opts["dns"], log: &IO.puts(ctx, "cert: " <> &1)) do
         {:ok, name} -> cert_made(ctx, {:ok, name}, "from Let's Encrypt")
         {:error, msg} -> IO.err(ctx, "cert: #{msg}"); 1
       end
     end
   end
+
+  # --dns cloudflare, as --dns=cloudflare (long options take a value with =).
+  defp dns_arg(["--dns", v | rest]), do: ["--dns=" <> v | dns_arg(rest)]
+  defp dns_arg([a | rest]), do: [a | dns_arg(rest)]
+  defp dns_arg([]), do: []
+
+  # The Cloudflare API token for --dns cloudflare: asked for (hidden), or
+  # a line of standard input; checked with Cloudflare, then kept.
+  defp cert_cloudflare(ctx, ["--remove"]) do
+    File.rm(Lepton.Certs.Cloudflare.token_path())
+    IO.puts(ctx, "The Cloudflare API token is removed.")
+    0
+  end
+
+  defp cert_cloudflare(ctx, []) do
+    token =
+      if ctx.tty,
+        do: Lepton.Setup.read_secret(ctx, "Cloudflare API token (Edit zone DNS): "),
+        else: (case IO.read_line(ctx.stdin) do line when is_binary(line) -> line; _ -> "" end)
+
+    case Lepton.Certs.Cloudflare.save_token(token) do
+      :ok ->
+        IO.puts(ctx, "The token works; kept for cert letsencrypt --dns cloudflare (and renewals).")
+        0
+
+      {:error, msg} ->
+        IO.err(ctx, "cert: #{msg}")
+        1
+    end
+  end
+
+  defp cert_cloudflare(ctx, _), do: (IO.err(ctx, "usage: cert cloudflare [--remove]"); 2)
 
   defp cert_renew(ctx) do
     Enum.reduce(Lepton.Certs.renew(), 0, fn

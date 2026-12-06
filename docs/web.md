@@ -132,6 +132,32 @@ sudo cert letsencrypt -m you@example.com myapp.example.com www.myapp.example.com
 `--staging` uses Let's Encrypt's test service (its certificates aren't
 trusted, but its limits are generous): use it until everything works.
 
+#### Behind NAT, a tunnel, or for a wildcard: the DNS check
+
+When nothing from the internet reaches this machine on port 80 (a home
+network without port forwarding, a Cloudflare Tunnel), or for a
+wildcard certificate (`*.example.com`), Let's Encrypt can check a DNS
+record instead (its DNS-01 challenge). If the domain's DNS is at
+Cloudflare, `cert` adds the record through Cloudflare's API and removes
+it after:
+
+1. In Cloudflare, My Profile, API Tokens, Create Token: the **Edit zone
+   DNS** template, for your zone.
+2. Give it to Lepton (it asks for it, hidden, checks it with Cloudflare,
+   and keeps it for root alone):
+
+```sh
+sudo cert cloudflare
+sudo cert letsencrypt --dns cloudflare -m you@example.com example.com '*.example.com'
+```
+
+Neither `httpd` on port 80 nor an A record is needed. Renewals use the
+DNS check too, by themselves. `sudo cert cloudflare --remove` forgets
+the token; `CLOUDFLARE_API_TOKEN` in the environment is used instead
+of the kept one when set. (Behind a Cloudflare Tunnel, Cloudflare
+already serves HTTPS to visitors: a certificate here is for the tunnel's
+own connection to this machine, or for other names.)
+
 ### Renewal
 
 Let's Encrypt's certificates last 90 days. A running `httpd` renews
@@ -270,8 +296,8 @@ Options on the command line add a site for any name, after these.
 ## Limits
 
 HTTP/1.1 only (no HTTP/2 or 3), one request per connection to the app,
-no compression, caching, rate limits or access control; Let's Encrypt
-by its HTTP-01 challenge only (no DNS-01, so no wildcard certificates
-from it).
+no compression, caching, rate limits or access control; Let's Encrypt's
+DNS check only for domains whose DNS is at Cloudflare (otherwise, the
+HTTP check, which needs port 80).
 
 <!-- commands: httpd cert -->
