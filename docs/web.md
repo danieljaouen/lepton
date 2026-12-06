@@ -33,7 +33,8 @@ serves `~/public` (root's) on port 8080.
 **Clean addresses.** `/sub/page/` serves `sub/page.html` when there's
 no `sub/page/index.html`, and the address stays `/sub/page/`
 (`/sub/page` is sent there, so each page has one address;
-`/sub/page.html` still works). A link in that page that doesn't start
+`/sub/page.html` still works; `//sub/page` is sent to `/sub/page/` too,
+never to another site). A link in that page that doesn't start
 with `/` is read from `/sub/page/`, as from a folder: `other.html` there
 is `/sub/page/other.html`. Write links from the top (`/sub/other/`), or
 `../other/`.
@@ -59,7 +60,7 @@ the headers that tell the app what the browser asked for:
 
 | Header | Says |
 |--------|------|
-| `X-Forwarded-For` | the browser's address (added to any already there) |
+| `X-Forwarded-For` | the browser's address (added to a proxy's list, below) |
 | `X-Forwarded-Proto` | `https` or `http` |
 | `X-Forwarded-Host` | the name asked for (`myapp.example.com`) |
 | `X-Forwarded-Port` | the port asked for (443) |
@@ -72,8 +73,12 @@ Docker's `172.17.*`), `httpd` keeps that proxy's `X-Forwarded-Proto`,
 `-Host` and `-Port`. So the app hears `https` for what the browser asked
 over HTTPS, and Phoenix's `force_ssl` doesn't send it to HTTPS again,
 and again ("too many redirects"). `-r` doesn't redirect such requests
-either. From anywhere else they're replaced, so no one on the internet
-can pretend.
+either. Such a proxy's `X-Forwarded-For` list, and the headers that name
+the browser's address (Cloudflare's `CF-Connecting-IP`, `X-Real-IP`,
+`True-Client-IP`, `Forwarded`, ...), are passed on as they came. From
+anywhere else they're replaced or dropped, so no one on the internet can
+pretend: an app that rate-limits by `CF-Connecting-IP` can believe it,
+even when ports 80 and 443 are open as well as the tunnel.
 
 A **WebSocket** (Phoenix's LiveView and channels) needs nothing more:
 `httpd` passes the upgrade on, and then the connection both ways until
@@ -335,7 +340,13 @@ says otherwise). File sites take no uploads (`405`).
 Against abuse: a body that two servers could read two ways (both
 `Content-Length` and chunked, two lengths, an unknown
 `Transfer-Encoding`: how requests are smuggled past a proxy) is refused
-(`400`), or, with chunks, passed on without its `Content-Length`. A
+(`400`), or, with chunks, passed on without its `Content-Length`. Chunks
+are read as RFC 9112 writes them and nothing looser (a size of up to 16
+hex digits, lines ending in CR LF, trailer fields within the limits on
+headers and the 30 seconds), and passed on rewritten the same way, so
+the app reads them as `httpd` does; anything else is `400`. A request
+names a path (or a full URL, whose path is taken: the `Host` header
+picks the site), else `400`. A
 client has 20 seconds for a request's headers (beyond: `408`) and 30
 for each piece of its body, and at most `max_connections` (1024) are
 open at once (beyond: `503`). There are no per-address limits: behind a

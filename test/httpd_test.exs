@@ -91,10 +91,21 @@ defmodule Lepton.HTTPDTest do
   end
 
   defp read_body(c, h, acc) do
+    # (the last chunk, then trailers or none, then a blank line)
+    last? = String.ends_with?(acc, "\r\n\r\n") and (String.starts_with?(acc, "0\r\n") or String.contains?(acc, "\r\n0\r\n"))
+
     cond do
-      h["transfer-encoding"] == "chunked" -> if String.ends_with?(acc, "0\r\n\r\n"), do: dechunk(acc), else: read_body(c, h, acc <> elem(:gen_tcp.recv(c, 0, 5000), 1))
-      len = h["content-length"] -> if byte_size(acc) >= String.to_integer(len), do: acc, else: read_body(c, h, acc <> elem(:gen_tcp.recv(c, 0, 5000), 1))
+      h["transfer-encoding"] == "chunked" -> if last?, do: dechunk(acc), else: read_body(c, h, acc <> more(c))
+      len = h["content-length"] -> if byte_size(acc) >= String.to_integer(len), do: acc, else: read_body(c, h, acc <> more(c))
       true -> acc
+    end
+  end
+
+  # (httpd gave up on the request: so does the app)
+  defp more(c) do
+    case :gen_tcp.recv(c, 0, 5000) do
+      {:ok, d} -> d
+      _ -> exit(:normal)
     end
   end
 
@@ -175,6 +186,23 @@ defmodule Lepton.HTTPDTest do
     assert {404, _, _} = get(port, "/%zz")
     assert {400, _, _} = get(port, "/a%00b")
     assert HTTPD.hidden?([".well-known", "acme-challenge", "t"]) == false and HTTPD.hidden?(["a", ".b"])
+
+    # Redirects stay on this site: //sub/page is /sub/page/, not the host
+    # "sub"; the query kept; the parts escaped again (no line breaks).
+    assert {301, %{"location" => "/sub/page/"}, _} = get(port, "//sub/page")
+    assert {301, %{"location" => "/sub/page/?x=1&y=%20"}, _} = get(port, "/sub/page?x=1&y=%20")
+    assert HTTPD.local_url(["a b", "c\r\nSet-Cookie: x"], "/a%20b/c") == "/a%20b/c%0D%0ASet-Cookie:%20x/"
+
+    # The request target: a path (a full URL's path only), * for OPTIONS; else 400.
+    raw = fn req ->
+      {:ok, s} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      :gen_tcp.send(s, req)
+      read_all(s, "") |> String.split("\r\n") |> hd()
+    end
+    assert raw.("GET http://elsewhere.test/sub/page/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") == "HTTP/1.1 200 OK"
+    for target <- ["sub/page/", "mailto:x", "*"] do
+      assert raw.("GET #{target} HTTP/1.1\r\nHost: x\r\n\r\n") == "HTTP/1.1 400 Bad Request", target
+    end
   end
 
   test "files: pages, types, directories, keep-alive, HEAD, and nothing outside the root" do
@@ -219,6 +247,16 @@ defmodule Lepton.HTTPDTest do
     assert {fwd["x-forwarded-proto"], fwd["x-forwarded-port"], fwd["x-forwarded-host"]} == {"https", "443", "myapp.test"}
     assert HTTPD.private_ip?({172, 17, 0, 2}) and HTTPD.private_ip?({0, 0, 0, 0, 0, 0xFFFF, 0xC0A8, 0x0101}) and HTTPD.private_ip?({0xFD00, 0, 0, 0, 0, 0, 0, 1})
     refute HTTPD.private_ip?({203, 0, 113, 5}) or HTTPD.private_ip?({172, 32, 0, 1}) or HTTPD.private_ip?({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1})
+
+    # Headers naming the client (CF-Connecting-IP, X-Real-IP, ...): passed
+    # on from a proxy on a private network only; anyone else's X-Forwarded-For
+    # replaced by their own address.
+    headers = [{"Host", "a"}, {"CF-Connecting-IP", "1.2.3.4"}, {"X-Real-IP", "1.2.3.4"}, {"X-Forwarded-For", "9.9.9.9"}, {"X-Forwarded-Proto", "https"}]
+    assert HTTPD.client_headers(headers, "203.0.113.5", false, false) == {[{"Host", "a"}], "203.0.113.5"}
+    assert HTTPD.client_headers(headers, "172.17.0.2", true, false) ==
+             {[{"Host", "a"}, {"CF-Connecting-IP", "1.2.3.4"}, {"X-Real-IP", "1.2.3.4"}], "9.9.9.9, 172.17.0.2"}
+    {200, _, body} = get(port, "/", [{"Host", "myapp.test"}, {"CF-Connecting-IP", "198.51.100.7"}])
+    assert JSON.decode!(body)["headers"]["cf-connecting-ip"] == "198.51.100.7"
     %{http: redirecting} = start(%HTTPD{redirect_https: true, tls_port: 8443, sites: [site(proxy: app)]})
     assert {200, _, _} = get(redirecting, "/", [{"Host", "myapp.test"}, {"X-Forwarded-Proto", "https"}])
     assert {301, _, _} = get(redirecting, "/", [{"Host", "myapp.test"}])
@@ -343,6 +381,19 @@ defmodule Lepton.HTTPDTest do
     assert post.("Content-Length: +5\r\n", "hello") =~ "bad Content-Length"
     assert post.("Transfer-Encoding: gzip\r\n", "x") =~ "Transfer-Encoding must end with chunked"
     assert post.("Transfer-Encoding: chunked\r\n", "zz\r\nhello\r\n0\r\n\r\n") =~ "400 Bad Request: bad chunk"
+
+    # Chunks as RFC 9112 has them, nothing looser: the app gets clean sizes
+    # (extensions dropped) and trailers, within the limits on headers.
+    for body <- ["+5\r\nhello\r\n0\r\n\r\n", " 5\r\nhello\r\n0\r\n\r\n", "5\nhello\r\n0\r\n\r\n", "5\r\nhelloXY0\r\n\r\n",
+                 "00000000000000005\r\nhello\r\n0\r\n\r\n", "5\r\nhello\r\n0\r\nnot a field\r\n\r\n"] do
+      assert post.("Transfer-Encoding: chunked\r\n", body) =~ "400 Bad Request: bad chunk", inspect(body)
+    end
+    resp = post.("Transfer-Encoding: chunked\r\n", "5;name=\"v\"\r\nhello\r\n0\r\nX-Sum: 1\r\n\r\n")
+    assert status.(resp) == "HTTP/1.1 200 OK"
+    assert (resp |> String.split("\r\n\r\n", parts: 2) |> List.last() |> JSON.decode!())["body"] == "hello"
+    trailers = String.duplicate("X-Pad: #{String.duplicate("a", 1000)}\r\n", 300)
+    assert post.("Transfer-Encoding: chunked\r\n", "5\r\nhello\r\n0\r\n" <> trailers <> "\r\n") =~ "400 Bad Request: bad chunk"
+    assert HTTPD.chunk_size("1a;x\r\n") == {:ok, 26} and HTTPD.chunk_size("1a \r\n") == {:error, :bad_chunk}
 
     # The limit on bodies (-b, max_body): by length, before the app; by chunks, as they come.
     assert status.(post.("Content-Length: 5\r\n", "hello")) == "HTTP/1.1 200 OK"

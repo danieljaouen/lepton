@@ -5,7 +5,9 @@ default), or, with `-x`, passes every request on to the web app at
 APP_URL (a Phoenix app, say), adding `X-Forwarded-For`, `-Proto`,
 `-Host` and `-Port` (keeping a proxy's own `-Proto`, `-Host` and
 `-Port` when it connects from this machine or a private network: a
-Cloudflare Tunnel's), and passing WebSockets through. With `-s` it
+Cloudflare Tunnel's), and passing WebSockets through. Headers naming
+the browser's address (`CF-Connecting-IP`, `X-Real-IP`, a list in
+`X-Forwarded-For`) are passed on from such a proxy only. With `-s` it
 serves HTTPS too, choosing the certificate by the name asked for, from
 those `cert` keeps. It answers Let's Encrypt's challenges, and renews
 Let's Encrypt certificates within 30 days of expiry, twice a day.
@@ -26,8 +28,9 @@ svc(1)).
 The URL and each header line may be up to 64 KiB, and the headers
 256 KiB in all (beyond: `414` or `431`), sent within 20 seconds (`408`);
 the body is passed on as it comes (up to `-b`; `413`), and one two
-servers could read two ways is refused (`400`). At most 1024
-connections are open at once (`503`).
+servers could read two ways is refused (`400`), as are chunks or trailers
+looser than RFC 9112 and request targets that aren't a path or URL. At
+most 1024 connections are open at once (`503`).
 
 ## OPTIONS
 

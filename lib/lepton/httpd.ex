@@ -297,17 +297,20 @@ defmodule Lepton.HTTPD do
 
     case recv(conn, 0, 60_000) do
       {:ok, {:http_request, method, target, version}} ->
+        # A path (of a full URL, its path only: the Host header picks the
+        # site, as for any request), or * for OPTIONS; nothing else.
         path =
           case target do
-            {:abs_path, p} -> p
-            {:absoluteURI, _, _, _, p} -> p
-            :* -> "*"
-            other -> to_string(other)
+            {:abs_path, "/" <> _ = p} -> p
+            {:absoluteURI, _, _, _, "/" <> _ = p} -> p
+            :* when method == :OPTIONS -> "*"
+            _ -> nil
           end
 
         # (the headers, all of them, within head_time: a client sending them
         # a byte at a time doesn't hold the connection for long)
-        with true <- byte_size(path) <= @max_line || {:error, 414},
+        with true <- path != nil || {:error, 400},
+             true <- byte_size(path) <= @max_line || {:error, 414},
              {:ok, headers} <- read_headers(conn, [], 0, System.monotonic_time(:millisecond) + cfg.head_time) do
           setopts(conn, packet: :raw)
           map = Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)
@@ -473,7 +476,7 @@ defmodule Lepton.HTTPD do
 
         cond do
           file == :redirect ->
-            respond(conn, req, cfg, 301, [{"Location", path <> "/"}], "")
+            respond(conn, req, cfg, 301, [{"Location", local_url(parts, req.path)}], "")
             keep(req)
 
           file == nil ->
@@ -488,6 +491,16 @@ defmodule Lepton.HTTPD do
             keep(req)
         end
     end
+  end
+
+  @doc false
+  # The address a redirect to a folder's slash names: built from the
+  # path's parts, each escaped again, so it is always a path on this site
+  # (//other/ would be another host's) and never a header's line break;
+  # the query kept.
+  def local_url(parts, target) do
+    query = case String.split(target, "?", parts: 2) do [_, q] -> "?" <> URI.encode(q, &(&1 > 32 and &1 < 127)); _ -> "" end
+    "/" <> Enum.map_join(parts, "/", &URI.encode(&1, fn c -> URI.char_unreserved?(c) or c in ~c"!$&'()*+,;=:@" end)) <> "/" <> query
   end
 
   @doc false
@@ -585,10 +598,8 @@ defmodule Lepton.HTTPD do
     case :gen_tcp.connect(String.to_charlist(uri.host), uri.port || 80, [:binary, active: false, packet: :raw, exit_on_close: false], 10_000) do
       {:ok, up} ->
         {client_ip, _} = peer(conn)
-        forwarded_for = Enum.join(Enum.reject([req.h["x-forwarded-for"], client_ip], &is_nil/1), ", ")
-        # (with chunks, any Content-Length goes: the app reads the body as httpd does)
-        drop = if req.body == :chunked, do: ["content-length" | @hop], else: @hop
-        kept = Enum.reject(req.headers, fn {k, _} -> String.downcase(k) in drop or String.downcase(k) |> String.starts_with?("x-forwarded-") end)
+        trusted? = trusted_peer?(conn)
+        {kept, forwarded_for} = client_headers(req.headers, client_ip, trusted?, req.body == :chunked)
         # (what a proxy in front said, as a Cloudflare Tunnel's https: else this connection)
         fwd = forwarded(conn, req)
         proto = fwd[:proto] || if(tls?, do: "https", else: "http")
@@ -679,27 +690,60 @@ defmodule Lepton.HTTPD do
     setopts(conn, packet: :raw)
 
     with {:ok, line} <- line,
-         {size, rest} when size >= 0 and (rest == "" or binary_part(rest, 0, 1) == ";") <- Integer.parse(String.trim(line), 16) do
+         {:ok, size} <- chunk_size(line) do
       cond do
-        size == 0 -> :gen_tcp.send(up, line); trailers(conn, up); :ok
+        size == 0 -> :gen_tcp.send(up, "0\r\n"); trailers(conn, up, 0, System.monotonic_time(:millisecond) + @body_time)
         max != nil and total + size > max -> {:error, :too_large}
         true ->
-          :gen_tcp.send(up, line)
-          with :ok <- relay_bytes(conn, up, size + 2), do: relay_chunks(conn, up, max, total + size)
+          :gen_tcp.send(up, Integer.to_string(size, 16) <> "\r\n")
+
+          with :ok <- relay_bytes(conn, up, size),
+               {:ok, "\r\n"} <- recv(conn, 2, @body_time) || :error do
+            :gen_tcp.send(up, "\r\n")
+            relay_chunks(conn, up, max, total + size)
+          else
+            {:ok, _} -> {:error, :bad_chunk}
+            _ -> :error
+          end
       end
     else
-      {:error, _} -> :error
+      {:error, :bad_chunk} -> {:error, :bad_chunk}
+      _ -> :error
+    end
+  end
+
+  @doc false
+  # A chunk's size line, as RFC 9112 has it and nothing looser (no +, no
+  # spaces, no bare LF, at most 16 hex digits): {:ok, size} or {:error,
+  # :bad_chunk}. Its extensions are dropped: the app gets the size alone.
+  def chunk_size(line) do
+    case Regex.run(~r/\A([0-9A-Fa-f]{1,16})(;[\t\x20-\x7e]*)?\r\n\z/, line) do
+      [_, hex | _] -> {:ok, String.to_integer(hex, 16)}
       _ -> {:error, :bad_chunk}
     end
   end
 
-  defp trailers(conn, up) do
+  # The trailer fields after the last chunk: name: value lines, within the
+  # limits on headers (@max_head in all, @body_time), else a bad chunk.
+  defp trailers(conn, up, size, deadline) do
     setopts(conn, packet: :line)
+    got = recv(conn, 0, max(deadline - System.monotonic_time(:millisecond), 0))
+    setopts(conn, packet: :raw)
 
-    case recv(conn, 0, 30_000) do
-      {:ok, line} when line in ["\r\n", "\n"] -> :gen_tcp.send(up, line); setopts(conn, packet: :raw)
-      {:ok, line} -> :gen_tcp.send(up, line); trailers(conn, up)
-      _ -> setopts(conn, packet: :raw)
+    case got do
+      {:ok, "\r\n"} ->
+        :gen_tcp.send(up, "\r\n")
+        :ok
+
+      {:ok, line} ->
+        cond do
+          size + byte_size(line) > @max_head -> {:error, :bad_chunk}
+          not Regex.match?(~r/\A[!#$%&'*+.^_`|~0-9A-Za-z-]+:[\t\x20-\x7e\x80-\xff]*\r\n\z/, line) -> {:error, :bad_chunk}
+          true -> :gen_tcp.send(up, line); trailers(conn, up, size + byte_size(line), deadline)
+        end
+
+      _ ->
+        :error
     end
   end
 
@@ -779,6 +823,29 @@ defmodule Lepton.HTTPD do
     else
       _ -> %{}
     end
+  end
+
+  # Headers that name the client or the proxy in front: an app takes them
+  # at their word (a rate limit by CF-Connecting-IP), so they are passed
+  # on from a proxy on this machine or a private network only.
+  @client_ip ~w(forwarded x-real-ip true-client-ip cf-connecting-ip cf-connecting-ipv6 x-client-ip fastly-client-ip)
+
+  @doc false
+  # The request's headers for the app, and its X-Forwarded-For: a trusted
+  # proxy's list with the peer added, else the peer alone. (With chunks,
+  # any Content-Length goes: the app reads the body as httpd does.)
+  def client_headers(headers, client_ip, trusted?, chunked?) do
+    drop = if chunked?, do: ["content-length" | @hop], else: @hop
+    drop = if trusted?, do: drop, else: drop ++ @client_ip
+
+    kept = Enum.reject(headers, fn {k, _} -> k = String.downcase(k); k in drop or String.starts_with?(k, "x-forwarded-") end)
+    before = if trusted?, do: for({k, v} <- headers, String.downcase(k) == "x-forwarded-for", do: v), else: []
+    {kept, Enum.join(before ++ [client_ip], ", ")}
+  end
+
+  defp trusted_peer?({mod, sock}) do
+    peername = if mod == :ssl, do: :ssl.peername(sock), else: :inet.peername(sock)
+    match?({:ok, {ip, _}} when is_tuple(ip), peername) and private_ip?(elem(elem(peername, 1), 0))
   end
 
   @doc false
