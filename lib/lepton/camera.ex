@@ -11,11 +11,11 @@ defmodule Lepton.Camera do
   uncompressed if the camera gives it that big (a Mac's: NV12 at
   1280x720), else Motion JPEG (most webcams' big pictures).
 
-  **The microphone** (`mic/1`): a Mac's internal microphones (their own
-  sound card, `...HPAI`: three microphones, 32-bit floats at 48 kHz,
-  quiet as they come: mixed into one and raised 40 dB, as Asahi's own
-  sound setup does, less its beamforming), else a card that only records
-  (a USB microphone, a webcam's), else the first card's recording device
+  **The microphone** (`mic/1`): one plugged in (a card that only
+  records: a USB microphone, a webcam's), else a Mac's internal
+  microphones (their own sound card, `...HPAI`: three microphones, 32-bit
+  floats at 48 kHz, quiet as they come: mixed into one and raised 40 dB,
+  as Asahi's own sound setup does, less its beamforming), else the first card's recording device
   (a headset's, on the headphone jack). Never a Mac's "Speaker Sense",
   which hears the speakers' current, not a room.
 
@@ -125,12 +125,13 @@ defmodule Lepton.Camera do
   def mic(cards \\ ALSA.cards()) do
     cards = Enum.reject(cards, &(&1.id == "Loopback" or Map.get(&1, :capture, []) == []))
     mac = Enum.find(cards, &String.ends_with?(&1.id, "HPAI"))
-    only = Enum.find(cards, &(&1.playback == []))
-    any = List.first(cards)
+    # (one plugged in: a USB microphone, a webcam's)
+    only = Enum.find(cards, &(&1.playback == [] and &1 != mac))
+    any = List.first(cards -- [mac])
 
     cond do
-      mac -> %{card: mac.index, device: hd(mac.capture), name: "internal microphones", kind: :mac}
       only -> %{card: only.index, device: hd(only.capture), name: only.name, kind: :plain}
+      mac -> %{card: mac.index, device: hd(mac.capture), name: "internal microphones", kind: :mac}
       any -> %{card: any.index, device: hd(any.capture), name: any.name, kind: :plain}
       true -> nil
     end
@@ -212,10 +213,14 @@ defmodule Lepton.Camera do
       ~w(-map 0:v -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p) ++ audio ++ length ++ ["-movflags", "+faststart", file] ++ preview
   end
 
-  @doc "ffmpeg's arguments for `seconds` of sound from `mic` into `file` (WAV), and its loudness on standard error."
+  @doc """
+  ffmpeg's arguments for `seconds` of sound from `mic` into `file` (WAV),
+  and its loudness on standard error. A second more is read first and
+  dropped: a microphone's click as it starts would pass for sound.
+  """
   def mic_args(mic, seconds, file) do
     {mic_in, filter} = mic_input(mic)
-    ~w(-hide_banner -nostdin -y) ++ mic_in ++ ["-t", "#{seconds}", "-af", filter <> ",volumedetect", file]
+    ~w(-hide_banner -nostdin -y) ++ mic_in ++ ["-t", "#{seconds + 1}", "-af", filter <> ",atrim=start=1,asetpts=PTS-STARTPTS,volumedetect", file]
   end
 
   @doc "The loudness `volumedetect` reported: `{mean_dB, max_dB}` (strings), `{\"?\", \"?\"}` if none."

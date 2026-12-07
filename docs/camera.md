@@ -39,10 +39,11 @@ records. "That's silence" means the microphone gave nothing.
 
 For the sound, the first of these:
 
+- **A microphone plugged in**: a USB microphone, or a webcam's.
 - **A Mac's internal microphones**: their own sound card (three
   microphones). Lepton mixes them into one and makes them louder, as
-  Asahi Linux does.
-- **A microphone that only records**: a USB microphone, or a webcam's.
+  Asahi Linux does. (See below: on a MacBook Pro 13" M1 they give only
+  silence for now.)
 - **A headset's microphone**, on the headphone jack.
 
 Never a Mac's "Speaker Sense", which measures the speakers, not the
@@ -58,11 +59,16 @@ window says so.
   webcam: unplug it and plug it in again.
 - **A photo or video "didn't work"**: FFmpeg's own words are in
   `~/.cache/lepton/camera.log`.
-- **Silence from a Mac's microphones**: restart. Their driver can't be
-  started twice, so it only works as Lepton starts it at boot.
+- **Silence from a Mac's microphones**: their driver can't be started
+  twice, so if it was stopped and started again, restart the Mac. On a
+  MacBook Pro 13" M1 they give silence anyway, for now (below): plug in
+  a USB microphone, or a headset.
 
 ## What it doesn't do yet
 
+- A Mac's internal microphones record silence on the MacBook Pro 13" M1
+  Lepton is tested on: they start, click, and go quiet. The camera
+  works, and so does a USB or headset microphone.
 - Beamforming (aiming a Mac's three microphones at you, as macOS does):
   they're mixed evenly, so the room is heard as much as you.
 - Using the microphone outside the Camera and `camera mic`.

@@ -12,9 +12,9 @@ time: `Photo 2026-12-07 07.01.23.jpg`.
 
 The camera is a Mac's (its FaceTime HD camera, with the Asahi kernel) or
 a USB webcam. Its biggest picture up to 1920x1080 is used (a Mac's:
-1280x720). The sound comes from a Mac's internal microphones, else a
-microphone that only records (a USB one, a webcam's), else a headset's
-on the headphone jack. Without one, videos have no sound.
+1280x720). The sound comes from a microphone plugged in (a USB one, a
+webcam's), else a Mac's internal microphones, else a headset's on the
+headphone jack. Without one, videos have no sound.
 
 The camera and the microphone are read, and the files written, by
 FFmpeg, an app: `sudo app install ffmpeg`.
@@ -28,7 +28,8 @@ FFmpeg, an app: `sudo app install ffmpeg`.
 - `camera record SECONDS [FILE]`: record a video that long.
 - `camera mic [SECONDS]`: record from the microphone (5 seconds unless
   given) into `~/mic-test.wav`, and say how loud it was: a test that
-  it hears.
+  it hears. (The microphone's first second, its click as it starts, is
+  left out.)
 
 ## KEYS
 
@@ -51,6 +52,10 @@ In the window:
 
 - `~/Pictures`, `~/Videos`: photos and videos.
 - `~/.cache/lepton/camera.log`: FFmpeg's messages, when something fails.
+
+## BUGS
+
+A MacBook Pro 13" M1's internal microphones record silence for now.
 
 ## SEE ALSO
 

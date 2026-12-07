@@ -67,10 +67,11 @@ defmodule Lepton.CameraTest do
       %{index: 1, id: "AppleJ293HPAI", name: "MacBook Pro J293 High-Power Audio Interface", playback: [], capture: [0]}
     ]
 
-    test "a Mac's internal microphones first; then a card that only records; never the loopback" do
+    test "one plugged in first; then a Mac's internal microphones; never the loopback" do
       assert Camera.mic(@mac) == %{card: 1, device: 0, name: "internal microphones", kind: :mac}
-
       usb = %{index: 2, id: "Mic", name: "USB Microphone", playback: [], capture: [0]}
+      assert Camera.mic(@mac ++ [usb]) == %{card: 2, device: 0, name: "USB Microphone", kind: :plain}
+
       loop = %{index: 3, id: "Loopback", name: "Loopback", playback: [0, 1], capture: [0, 1]}
       headset = %{index: 0, id: "Generic", name: "HDA", playback: [0], capture: [0]}
       assert Camera.mic([loop, headset, usb]) == %{card: 2, device: 0, name: "USB Microphone", kind: :plain}
@@ -156,7 +157,8 @@ defmodule Lepton.CameraTest do
 
     test "a microphone test: its sound into a file, measured" do
       args = Camera.mic_args(%{card: 2, device: 0, name: "USB", kind: :plain}, 5, "/m.wav")
-      assert Enum.join(args, " ") =~ "-i lepton_mic -t 5 -af aresample=async=1,volumedetect /m.wav"
+      # (a second more, its start dropped: the click of a microphone starting)
+      assert Enum.join(args, " ") =~ "-i lepton_mic -t 6 -af aresample=async=1,atrim=start=1,asetpts=PTS-STARTPTS,volumedetect /m.wav"
     end
   end
 
