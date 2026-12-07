@@ -86,6 +86,15 @@ defmodule Lepton.AsahiTest do
     assert List.last(Asahi.display_modules()) == "appledrm"
   end
 
+  test "the camera and the internal microphones: held back from the rounds, started after the firmware, in order" do
+    mods = Enum.map(Asahi.media_modules(), &elem(&1, 0))
+    # the always-on processor before the microphones' driver behind it
+    assert mods == ~w(aop snd_soc_aop apple_isp)
+    assert Enum.all?(~w(aop apple_isp), &(&1 in Asahi.held_back()))
+    # the microphones record without Asahi's sound server
+    assert {"snd_soc_aop", ["mic_check_123=1"]} in Asahi.media_modules()
+  end
+
   test "a verbose boot is told each module's name before it loads" do
     me = self()
     Lepton.Kmod.announce_with(&send(me, {:loading, &1}))

@@ -26,7 +26,7 @@ summary: What Lepton doesn't do yet.
   little tried; no external displays through USB-C, no GPU acceleration, installs go
   to an external drive, and a few native programs may not cope with the
   Asahi kernel's 16 KB pages.
-- Sound: no recording, and Lepton's own sounds (`beep`, `play`) don't
+- Sound: recording only for the Camera's videos (see [Camera and microphone](camera.html)), and Lepton's own sounds (`beep`, `play`) don't
   mix with Firefox's (see [Sound](sound.html)).
 - Touchpads: tap-to-click, two-finger scrolling and dragging with the pad
   pressed (one finger or two) work; no tap-and-drag,

@@ -43,6 +43,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"System Monitor", :monitor, [command: "top", title: "System Monitor"]},
     {"Media Player", :media, [command: "play", title: "Media Player"]},
     {"Radio", :radio, [command: "radio", title: "Radio"]},
+    {"Camera", :camera, [camera: true, title: "Camera"]},
     {"Torrents", :torrent, [command: "torrent", title: "Torrents"]},
     {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
@@ -67,7 +68,8 @@ defmodule Lepton.Photon.WM.Classic do
     {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
     {"Burn ISO", :burn, [command: "burn", title: "Burn ISO"]},
-    {"Passwords", :vault, [vault: true, title: "Passwords"]}
+    {"Passwords", :vault, [vault: true, title: "Passwords"]},
+    {"Camera", :camera, [camera: true, title: "Camera"]}
   ]
 
   @impl true
@@ -1312,6 +1314,21 @@ defmodule Lepton.Photon.WM.Classic do
 
     # the triangle, a column at a time
     Enum.reduce(0..4, c, fn i, c -> Canvas.fill(c, x + (6 + i) * s, y + (5 + div(i, 2)) * s, s, (6 - 2 * div(i, 2)) * s, Render.rgb(@white)) end)
+  end
+
+  # A camera: its body, the bump on top, the lens, a red light.
+  defp icon(c, x, y, :camera, size) do
+    s = div(size, 16)
+    dark = Render.rgb(@dark)
+
+    c
+    |> Canvas.fill(x + 5 * s, y + 2 * s, 6 * s, 2 * s, dark)
+    |> Canvas.fill(x, y + 4 * s, 16 * s, 10 * s, dark)
+    |> Canvas.fill(x + 1 * s, y + 5 * s, 14 * s, 8 * s, Render.rgb("#7a7a7a"))
+    |> Canvas.fill(x + 5 * s, y + 6 * s, 6 * s, 6 * s, dark)
+    |> Canvas.fill(x + 6 * s, y + 7 * s, 4 * s, 4 * s, Render.rgb("#1f4e9c"))
+    |> Canvas.fill(x + 7 * s, y + 8 * s, 1 * s, 1 * s, Render.rgb(@white))
+    |> Canvas.fill(x + 12 * s, y + 6 * s, 2 * s, 1 * s, Render.rgb("#d02020"))
   end
 
   # A radio: a box, its speaker and dial, an aerial.

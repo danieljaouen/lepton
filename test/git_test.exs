@@ -217,6 +217,30 @@ defmodule Lepton.GitTest do
     assert {"two\n", 0} = sh("git log -1 --pretty=format:%B", cwd: dir)
   end
 
+  test "git log picks commits: --grep, --author, -i, -S, -G; -n counts the ones it picks" do
+    dir = tmp_dir("gitlogfilter")
+    assert {_, 0} = sh("git init -q && echo apple > f && git add f && git commit -qm 'Add the apple'", cwd: dir)
+    assert {_, 0} = sh("echo pear >> f && git commit -qam 'Pear too (fixes #12)'", cwd: dir)
+    assert {_, 0} = sh("echo plum > g && git add g && git commit -qm 'A plum'", cwd: dir)
+    assert {_, 0} = sh("echo apple > g && git commit -qam 'Swap the plum'", cwd: dir)
+    log = fn args -> sh("git log --pretty=format:%s " <> args, cwd: dir) end
+
+    assert {"Pear too (fixes #12)\n", 0} = log.("--grep=fixes")
+    assert {"Pear too (fixes #12)\n", 0} = log.("--grep fixes")
+    assert {"", 0} = log.("--grep=APPLE")
+    assert {"Add the apple\n", 0} = log.("-i --grep=APPLE")
+    assert {"Swap the plum\nA plum\n", 0} = log.("--grep=plum")
+    assert {"Swap the plum\n", 0} = log.("-n 1 --grep=plum")
+    assert {"", 0} = log.("--author=nobody-at-all")
+    # -S: where the count of "plum" changed (added, then removed); -G: a changed line matching
+    assert {"Swap the plum\nA plum\n", 0} = log.("-S plum")
+    assert {"Swap the plum\nAdd the apple\n", 0} = log.("-G ^app")
+    assert {"Pear too (fixes #12)\n", 0} = log.("-G pear --grep=fix")
+    # Unfiltered, all four.
+    assert {out, 0} = log.("")
+    assert length(String.split(out, "\n", trim: true)) == 4
+  end
+
   test "git submodule: status, update to the recorded commit; a .git file pointing elsewhere" do
     dir = tmp_dir("gitsubmod")
     run = fn cmd, cwd -> sh(cmd <> " 2>&1", cwd: cwd) end

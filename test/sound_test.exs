@@ -15,7 +15,7 @@ defmodule Lepton.SoundTest do
     assert ALSA.interval(p, 9) == {0, 0xFFFFFFFF}
   end
 
-  test "sound cards and their playback devices" do
+  test "sound cards, their playback and recording devices" do
     proc = tmp_dir("asound")
     dev = tmp_dir("snd")
 
@@ -29,8 +29,8 @@ defmodule Lepton.SoundTest do
     for f <- ~w(controlC0 pcmC0D0p pcmC0D0c controlC1 pcmC1D0p pcmC1D3p), do: File.write!(Path.join(dev, f), "")
 
     assert ALSA.cards(proc, dev) == [
-             %{index: 0, id: "Intel", name: "HDA Intel", playback: [0]},
-             %{index: 1, id: "Headset", name: "USB Headset", playback: [0, 3]}
+             %{index: 0, id: "Intel", name: "HDA Intel", playback: [0], capture: [0]},
+             %{index: 1, id: "Headset", name: "USB Headset", playback: [0, 3], capture: []}
            ]
   end
 
@@ -350,5 +350,14 @@ defmodule Lepton.SoundTest do
       Sound.set_volume(before.volume)
       Sound.mute(before.muted)
     end
+  end
+
+  test "share: device files everyone can read and write, those that aren't yet" do
+    dir = Path.join(System.tmp_dir!(), "lepton-share-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    for {f, mode} <- [{"pcmC1D0c", 0o660}, {"controlC1", 0o666}], do: (File.write!(Path.join(dir, f), ""); File.chmod!(Path.join(dir, f), mode))
+    assert Lepton.Sound.share(Path.join(dir, "*")) == :ok
+    for f <- ~w(pcmC1D0c controlC1), do: assert(Bitwise.band(File.stat!(Path.join(dir, f)).mode, 0o777) == 0o666)
   end
 end

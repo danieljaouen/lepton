@@ -211,9 +211,14 @@ without that driver:
 That lasts for this start only. Please report the name too, so Lepton
 can leave that driver alone for everyone.
 
-On a Mac, Lepton never loads the drivers for the camera (`apple_isp`),
-the Secure Enclave (`sep`) and the always-on processor (`aop`). It uses
-none of them, and they are the riskiest to start blindly.
+On a Mac, Lepton doesn't load the drivers for the camera (`apple_isp`),
+the Secure Enclave (`sep`) and the always-on processor (`aop`) with the
+rest: they are the riskiest to start blindly. The always-on processor
+(which runs the internal microphones), the microphones and the camera
+start on their own, once the Mac's firmware is in place, and the
+**Camera** uses them (see [Camera and microphone](camera.html)).
+`module_blacklist=apple_isp` (or `aop`) leaves them off. The Secure
+Enclave stays off.
 
 ## Testing it without a Mac
 

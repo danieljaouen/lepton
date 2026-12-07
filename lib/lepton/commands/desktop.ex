@@ -1040,6 +1040,9 @@ defmodule Lepton.Commands.Desktop do
       ssid = opts[:wifi] ->
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: wifi_command(ssid, opts[:open], Users.root?(ctx)), title: "Wi-Fi: #{ssid}")
 
+      opts[:camera] ->
+        Lepton.Camera.Window.start(env: env, user: ctx.user)
+
       opts[:vault] ->
         Lepton.Vault.App.start(env: env, user: ctx.user)
 
@@ -1192,7 +1195,7 @@ defmodule Lepton.Commands.Desktop do
       Photon.expect(photon, Enum.map(wins, &elem(&1, 1)))
 
       wins
-      |> Enum.uniq_by(fn {o, _} -> if o[:app] || o[:vault] || o[:tor_firefox], do: o[:app_id], else: make_ref() end)
+      |> Enum.uniq_by(fn {o, _} -> if o[:app] || o[:vault] || o[:camera] || o[:tor_firefox], do: o[:app_id], else: make_ref() end)
       |> Enum.each(fn {o, _} -> open.(o) end)
 
       length(wins)

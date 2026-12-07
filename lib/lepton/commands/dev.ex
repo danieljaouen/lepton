@@ -209,6 +209,58 @@ defmodule Lepton.Commands.Dev do
     end
   end
 
+  # `--grep PAT` and `--author PAT` as `--grep=PAT` (getopt takes a long
+  # option's value only after `=`: the pattern would be taken for a revision).
+  defp log_args([flag, value | rest]) when flag in ["--grep", "--author"], do: [flag <> "=" <> value | log_args(rest)]
+  defp log_args([arg | rest]), do: [arg | log_args(rest)]
+  defp log_args([]), do: []
+
+  @doc false
+  # The commits `git log` shows, as git picks them: `--grep` (the message),
+  # `--author` (name or email),
+  # `-i` for either without regard to case, `-S STRING` (a change in how
+  # often it occurs: added or removed), `-G REGEX` (a changed line
+  # matching it). nil: all of them.
+  def log_filter(repo, opts) do
+    case_opt = if opts["i"] || opts["regexp-ignore-case"], do: "i", else: ""
+    re = fn pat -> Regex.compile!(pat, case_opt) end
+    grep = if is_binary(opts["grep"]), do: re.(opts["grep"])
+    author = if is_binary(opts["author"]), do: re.(opts["author"])
+    pickaxe = opts["S"]
+    changed = if is_binary(opts["G"]), do: Regex.compile!(opts["G"])
+
+    checks =
+      [
+        grep && fn c -> Regex.match?(grep, c.message) end,
+        author && fn c -> Regex.match?(author, "#{c.author_name} <#{c.author_email}>") end,
+        is_binary(pickaxe) && pickaxe != "" && fn c -> pickaxe_changed?(Git.commit_diff(repo, c.sha), pickaxe) end,
+        changed && fn c -> c.sha |> then(&Git.commit_diff(repo, &1)) |> changed_lines() |> Enum.any?(&Regex.match?(changed, &1)) end
+      ]
+      |> Enum.filter(& &1)
+
+    if checks != [], do: fn c -> Enum.all?(checks, & &1.(c)) end
+  end
+
+  defp changed_lines(diff) do
+    for line <- String.split(diff, "\n"), line =~ ~r/^[+-]/, not (line =~ ~r/^(\+\+\+|---) /), do: String.slice(line, 1..-1//1)
+  end
+
+  defp pickaxe_changed?(diff, string) do
+    {added, removed} =
+      for line <- String.split(diff, "\n"), not (line =~ ~r/^(\+\+\+|---) /), reduce: {0, 0} do
+        {a, d} ->
+          count = length(:binary.matches(line, string))
+
+          case line do
+            "+" <> _ -> {a + count, d}
+            "-" <> _ -> {a, d + count}
+            _ -> {a, d}
+          end
+      end
+
+    added != removed
+  end
+
   defp git_cmd("init", rest, ctx) do
     {opts, dirs} = getopt(rest, "b:q")
     dir = Ctx.path(ctx, List.first(dirs) || ".")
@@ -323,8 +375,12 @@ defmodule Lepton.Commands.Dev do
 
   defp git_cmd("log", rest, ctx) do
     repo = repo!(ctx)
-    {opts, revs} = getopt(rest, "n:p")
+    {opts, revs} = getopt(log_args(rest), "n:pS:G:i")
     n = Lepton.Args.int(opts, "n", Lepton.Args.int(opts, "#", 1_000_000))
+    filter = log_filter(repo, opts)
+    # (with a filter, -n counts the commits that pass it)
+    want = n
+    n = if filter, do: 1_000_000, else: n
     start = case revs do
       [rev | _] -> Git.rev_parse(repo, rev)
       [] -> nil
@@ -338,6 +394,7 @@ defmodule Lepton.Commands.Dev do
         Git.log(repo, n, start)
       end
 
+    commits = if filter, do: commits |> Enum.filter(filter) |> Enum.take(want), else: commits
     decorations = decorations(repo)
     graph = opts["graph"] == true
     patch = opts["p"] == true

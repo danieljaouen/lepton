@@ -35,15 +35,44 @@ defmodule Lepton.Asahi do
 
   # Drivers the boot's rounds by hardware ID leave alone on a Mac: the
   # camera (apple-isp), the Secure Enclave (sep) and the always-on
-  # processor (aop). Asahi's own systems start these on purpose, if at all,
-  # and Lepton uses none of them.
+  # processor (aop). Asahi's own systems start these on purpose, if at all.
+  # The camera and the always-on processor (the internal microphones are
+  # behind it) start later, once the Mac's firmware is in place
+  # (`camera_and_mics/0`); the Secure Enclave, Lepton doesn't use.
   @held_back ~w(apple_isp sep aop)
+
+  # The camera and the internal microphones, after the firmware: the
+  # always-on processor, its microphones' driver (`mic_check_123`: the
+  # microphones record without Asahi's sound server, which Lepton
+  # hasn't: a sound card of their own, "High-Power Audio Interface"),
+  # and the camera (its tuning files, isp_*.dat, are in the firmware).
+  @media [{"aop", []}, {"snd_soc_aop", ["mic_check_123=1"]}, {"apple_isp", []}]
 
   @doc "The modules that bring up a Mac's display, in order."
   def display_modules, do: @display
 
   @doc "Modules never loaded by hardware ID on a Mac (`Lepton.Kmod`)."
   def held_back, do: @held_back
+
+  @doc "The camera's and the internal microphones' modules, with their parameters, in order."
+  def media_modules, do: @media
+
+  @doc """
+  Start the camera and the internal microphones (after the firmware):
+  their modules, but for those the kernel command line turns away
+  (`module_blacklist=apple_isp`). Returns the modules loaded.
+  """
+  def camera_and_mics do
+    blacklist = Lepton.Kmod.blacklist(Lepton.Sys.cmdline())
+
+    for {mod, params} <- @media, Lepton.Kmod.normalize(mod) not in blacklist, reduce: [] do
+      loaded ->
+        case Lepton.Kmod.modprobe(mod, params) do
+          :ok -> loaded ++ [mod]
+          {:error, why} -> Logger.warning("asahi: #{mod}: #{why}"); loaded
+        end
+    end
+  end
 
   @doc "Is this a Mac with Apple silicon (its device tree says `apple,...`)?"
   def mac?(compatible \\ "/proc/device-tree/compatible") do
@@ -83,6 +112,8 @@ defmodule Lepton.Asahi do
 
   defp firmware_loop(0) do
     :persistent_term.put({__MODULE__, :firmware}, :missing)
+    # (the microphones need none; the camera won't start without it)
+    camera_and_mics()
     Logger.warning("asahi: no #{@firmware} on any EFI partition: Wi-Fi and Bluetooth need the Mac's firmware (set up the Mac with Asahi's installer)")
   end
 
@@ -97,6 +128,11 @@ defmodule Lepton.Asahi do
         # A MacBook Pro's Touch Bar (apple-z2, on SPI) gave up without its
         # firmware too (apple/dfrmtfw-*.bin).
         reprobe("/sys/bus/spi")
+        # The camera and the microphones, now that the camera's tuning files are here.
+        case camera_and_mics() do
+          [] -> :ok
+          mods -> Logger.info("asahi: camera and microphones: #{Enum.join(mods, ", ")}")
+        end
 
       :none ->
         Process.sleep(1000)

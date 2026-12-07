@@ -52,8 +52,9 @@ defmodule Lepton.Sound.ALSA do
   # -- cards ------------------------------------------------------------------------------------------
 
   @doc """
-  The sound cards: `[%{index, id, name, playback}]` (from `/proc/asound`),
-  `playback` the PCM devices that play (from `dev`).
+  The sound cards: `[%{index, id, name, playback, capture}]` (from
+  `/proc/asound`), `playback` the PCM devices that play and `capture`
+  those that record (from `dev`).
   """
   def cards(proc \\ "/proc/asound", dev \\ "/dev/snd") do
     case File.read(Path.join(proc, "cards")) do
@@ -61,12 +62,13 @@ defmodule Lepton.Sound.ALSA do
         for [_, n, id, name] <- Regex.scan(~r/^\s*(\d+) \[(\S+)\s*\]: .*? - (.*)$/m, text) do
           index = String.to_integer(n)
 
-          playback =
-            for f <- Path.wildcard(Path.join(dev, "pcmC#{index}D*p")),
-                [_, d] <- [Regex.run(~r/D(\d+)p$/, f)],
+          devices = fn kind ->
+            for f <- Path.wildcard(Path.join(dev, "pcmC#{index}D*#{kind}")),
+                [_, d] <- [Regex.run(~r/D(\d+)#{kind}$/, f)],
                 do: String.to_integer(d)
+          end
 
-          %{index: index, id: id, name: String.trim(name), playback: Enum.sort(playback)}
+          %{index: index, id: id, name: String.trim(name), playback: Enum.sort(devices.("p")), capture: Enum.sort(devices.("c"))}
         end
 
       _ ->

@@ -11,7 +11,8 @@ defmodule Lepton.FFmpeg do
   @app "ffmpeg"
 
   # (`config :lepton, ffmpeg_prefix: DIR`: an unpacked copy elsewhere, for development)
-  defp prefix, do: Application.get_env(:lepton, :ffmpeg_prefix) || Apps.dir(@app)
+  @doc "Where the app is unpacked."
+  def prefix, do: Application.get_env(:lepton, :ffmpeg_prefix) || Apps.dir(@app)
 
   def installed?, do: if(Application.get_env(:lepton, :ffmpeg_prefix), do: File.exists?(program("ffmpeg")), else: Apps.installed?(@app))
 
@@ -37,13 +38,14 @@ defmodule Lepton.FFmpeg do
   `{port, {:exit_status, n}}`. Standard error goes to `log` (a path), or
   is dropped. It runs as `:user` (a name; else root): a file or a stream
   from anywhere is decoded with that user's rights, not Lepton's.
+  `:env` adds to its environment (ALSA's configuration, for a microphone).
   """
   def open(name, args, opts \\ []) do
     err = opts[:log] || "/dev/null"
     # (stderr to a file: sh, so that it doesn't mix with the samples)
     script = ~S'exec "$0" "$@" 2>>"$LEPTON_FFMPEG_LOG"'
     sh = if File.exists?("/bin/sh"), do: "/bin/sh", else: System.find_executable("sh")
-    env = Map.merge(env(), %{"LEPTON_FFMPEG_LOG" => err})
+    env = env() |> Map.merge(opts[:env] || %{}) |> Map.merge(%{"LEPTON_FFMPEG_LOG" => err})
 
     {exe, argv} = as_user(opts[:user], sh, ["-c", script, program(name) | args])
 

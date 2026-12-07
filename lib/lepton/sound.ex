@@ -27,6 +27,7 @@ defmodule Lepton.Sound do
   use GenServer
   require Logger
 
+  import Bitwise, only: [&&&: 2]
   alias Lepton.Sound.ALSA
 
   @tick 2_000
@@ -494,14 +495,16 @@ defmodule Lepton.Sound do
     # Sound cards, then Bluetooth headphones (connected last, so they're preferred).
     # (not the loopback card: the headphones' mixer, Lepton.Sound.Bridge)
     found = (ALSA.cards() |> Enum.filter(&(&1.playback != [] and not Lepton.Sound.Bridge.loopback?(&1)))) ++ bluetooth_outputs()
+    # Programs running as the user (Firefox, the Camera) open the devices
+    # too: every card's, those only for recording (a Mac's microphones)
+    # and those that come later included.
+    share("/dev/snd/*")
 
     if Enum.map(found, &{&1.index, &1.id}) == Enum.map(st.cards, &{&1.index, &1.id}) do
       # (and the headphones' mixer, started again if it stopped)
       {:noreply, st |> enforce() |> publish()}
     else
       bind_hda_codecs()
-      # Programs running as the user (Firefox) open the devices too.
-      for dev <- Path.wildcard("/dev/snd/*"), do: File.chmod(dev, 0o666)
       known = Map.new(st.cards, &{&1.id, &1})
       cards = for c <- found, do: Map.get(known, c.id) || setup(c)
       for c <- cards, not Map.has_key?(known, c.id), do: Logger.info("sound: #{c.name}#{if c.software, do: ", software volume"}")
@@ -510,6 +513,12 @@ defmodule Lepton.Sound do
   end
 
   def handle_info(_msg, st), do: {:noreply, st}
+
+  @doc "Make the device files `glob` matches readable and writable by everyone (those that aren't yet)."
+  def share(glob) do
+    for dev <- Path.wildcard(glob), match?({:ok, %{mode: m}} when (m &&& 0o666) != 0o666, File.stat(dev)), do: File.chmod(dev, 0o666)
+    :ok
+  end
 
   defp bluetooth_outputs do
     for o <- Lepton.Bluetooth.summary().outputs,

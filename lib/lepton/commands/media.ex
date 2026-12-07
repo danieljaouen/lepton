@@ -131,6 +131,11 @@ defmodule Lepton.Commands.Media do
     Lepton.ImageMagick.run("compare", args, ctx)
   end
 
+  defcmd "camera", "the camera: photos and videos with sound, in a window on the desktop or from here (needs the ffmpeg app)",
+    usage: "camera [gui] | list | photo [FILE] | record SECONDS [FILE] | mic [SECONDS]" do
+    Lepton.Camera.CLI.run(args, ctx)
+  end
+
   defcmd "radio",
  "internet radio: your stations, a search of 50,000 more, the song playing (needs the ffmpeg app)",
     usage: "radio [STATION|URL] | list | search WORDS... | add NAME URL | rm NAME" do
