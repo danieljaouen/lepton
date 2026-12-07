@@ -59,7 +59,14 @@ defmodule Lepton.Command do
         if unquote(opts[:root] == true) and not Lepton.Users.root?(var!(ctx)) do
           Lepton.Users.denied(var!(ctx), unquote(name))
         else
-          unquote(block)
+          # (an option that should be a number and isn't: Lepton.Args.int/3)
+          try do
+            unquote(block)
+          catch
+            :throw, {:lepton_usage, msg} ->
+              Lepton.IO.err(var!(ctx), unquote(name) <> ": " <> msg)
+              2
+          end
         end
       end
     end
@@ -122,14 +129,41 @@ defmodule Lepton.Args do
   defp count(n) when is_integer(n), do: n + 1
   defp count(v), do: v
 
+  @doc """
+  Option `key` as a whole number (`-5` too), or `default` when it isn't
+  given. Anything else (`80x`, `0.5`, a missing value) stops the command:
+  `defcmd` says `NAME: -KEY: not a number: "80x"` and exits 2, rather than
+  the command acting on the leading digits.
+  """
   def int(opts, key, default) do
     case Map.get(opts, key) do
       nil -> default
-      v -> case Integer.parse(to_string(v)) do
-          {i, _} -> i
-          :error -> default
+      v when is_integer(v) -> v
+      v -> if Regex.match?(~r/^[+-]?\d+$/, to_string(v)), do: String.to_integer(to_string(v)), else: bad_number(key, v)
+    end
+  end
+
+  @doc "Option `key` as a number, decimals allowed (`0.5`), or `default`; else as `int/3`."
+  def number(opts, key, default) do
+    case Map.get(opts, key) do
+      nil ->
+        default
+
+      v ->
+        text = to_string(v)
+
+        case Regex.run(~r/^([+-]?)(\d*)(?:\.(\d*))?$/, text) do
+          [_, sign, int, frac] when int != "" or frac != "" -> String.to_float("#{sign}#{if int == "", do: "0", else: int}.#{if frac == "", do: "0", else: frac}")
+          [_, sign, int] when int != "" -> String.to_integer(sign <> int)
+          _ -> bad_number(key, v)
         end
     end
+  end
+
+  defp bad_number(key, v) do
+    flag = if(String.length(key) == 1, do: "-", else: "--") <> key
+    flag = if key == "#", do: "-NUM", else: flag
+    throw({:lepton_usage, "#{flag}: not a number: #{inspect(to_string(v))}"})
   end
 end
 

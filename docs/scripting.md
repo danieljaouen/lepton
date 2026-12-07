@@ -148,6 +148,12 @@ lsh -x script.sh        # run it, printing each command first
 `mktemp` makes the scratch files and folders a script cleans up with
 `trap`.
 
+An option that takes a number and gets something else (`head -n 5x`,
+`ssh -p 22a`, `watch -n soon`) stops the command with exit status 2
+and says so (`head: -n: not a number: "5x"`), rather than going on
+with the digits it could read, so a typo in a script fails where it
+is.
+
 ## awk: fields, patterns and totals
 
 `awk` runs a small program on each line of its input, split into

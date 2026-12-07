@@ -6,12 +6,14 @@ Ctrl-C. COMMAND is run by the shell, so pipes work (quote them).
 
 ## OPTIONS
 
-- `-n SECS`: run every SECS seconds.
+- `-n SECS`: run every SECS seconds; decimals are allowed (`-n 0.5`),
+  down to a tenth of a second.
 
 ## EXAMPLES
 
     watch free -h
     watch -n 5 'ls -l ~/Downloads | tail'
+    watch -n 0.5 date
 
 ## SEE ALSO
 

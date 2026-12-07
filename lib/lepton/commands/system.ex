@@ -525,7 +525,8 @@ defmodule Lepton.Commands.System do
 
   defcmd "watch", "execute a program periodically, showing output fullscreen", usage: "watch [-n SECS] COMMAND" do
     {opts, cmd} = getopt(args, "n:")
-    interval = Lepton.Args.int(opts, "n", 2)
+    # (seconds, decimals too, as GNU watch; at least a tenth)
+    interval = max(Lepton.Args.number(opts, "n", 2), 0.1)
     src = Enum.join(cmd, " ")
     Lepton.TTY.set_mode(ctx.tty, :raw)
 
@@ -533,7 +534,7 @@ defmodule Lepton.Commands.System do
       Stream.repeatedly(fn ->
         {out, _} = Lepton.Shell.run_capture(src, cwd: ctx.cwd, env: ctx.env, user: ctx.user)
         IO.write(ctx, "\e[H\e[2JEvery #{interval}s: #{src}\n\n" <> out)
-        Lepton.TTY.read_key(ctx.tty, interval * 1000)
+        Lepton.TTY.read_key(ctx.tty, round(interval * 1000))
       end)
       |> Enum.find(&(&1 in ["q", "C-c"]))
     after

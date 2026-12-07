@@ -147,6 +147,27 @@ defmodule Lepton.CoreutilsTest do
     assert {"4\n", 0} = sh("wc -l < fruits.txt | tr -d ' '", cwd: dir)
   end
 
+  test "an option that should be a number and isn't stops the command (exit 2), rather than using its first digits", %{dir: dir} do
+    {:ok, err} = StringIO.open("")
+    assert {"", 2} = sh("head -n 1x fruits.txt", cwd: dir, stderr: err)
+    assert {_, "head: -n: not a number: \"1x\"\n"} = StringIO.contents(err)
+    {:ok, err} = StringIO.open("")
+    assert {"", 2} = sh("grep --max-count=2.5 a fruits.txt", cwd: dir, stderr: err)
+    assert {_, "grep: --max-count: not a number: \"2.5\"\n"} = StringIO.contents(err)
+    # whole numbers, signs and the -NUM shorthand as before
+    assert {"banana\n", 0} = sh("head -n +1 fruits.txt", cwd: dir)
+    assert {"banana\napple\n", 0} = sh("head -2 fruits.txt", cwd: dir)
+
+    assert Lepton.Args.int(%{"n" => "-5"}, "n", 0) == -5
+    assert Lepton.Args.int(%{}, "n", 7) == 7
+    assert catch_throw(Lepton.Args.int(%{"n" => ""}, "n", 7)) == {:lepton_usage, "-n: not a number: \"\""}
+    assert catch_throw(Lepton.Args.int(%{"#" => "5x"}, "#", 7)) == {:lepton_usage, "-NUM: not a number: \"5x\""}
+    # decimals where a command takes them (watch -n 0.5)
+    for {v, n} <- [{"0.5", 0.5}, {".5", 0.5}, {"5.", 5.0}, {"-.25", -0.25}, {"3", 3}, {"+2", 2}],
+        do: assert(Lepton.Args.number(%{"n" => v}, "n", 1) == n)
+    for v <- ["", ".", "1.2.3", "1e3", "x"], do: assert({:lepton_usage, _} = catch_throw(Lepton.Args.number(%{"n" => v}, "n", 1)))
+  end
+
   test "binary and CRLF files byte for byte: head -c, tail -c, wc, lines keep their \\r", %{dir: dir} do
     # Random bytes hold "\r\n"s, which Erlang's file server read as "\n".
     bin = :binary.copy(<<0, 255, ?\r, ?\n, 0x1B, ?[, ?2, ?J, 7>>, 30_000)
