@@ -310,7 +310,7 @@ redirect_https = true
 max_body = "100M"       # the largest request body for an app (-b; default: no limit)
 max_connections = 1024   # open at once (the default)
 rate_limit = "600/m"     # requests per address (-l; default: none; see Rate limits)
-rate_limit_max = 100000  # the most counts kept for it (the default: about 15 MiB)
+rate_limit_max = 100_000 # the most addresses counted, for rate limits and bans (the default: about 15 MiB)
 ban_after = 30           # failed requests in a row before a ban (0: never; see Bans)
 ban_for = "1h"           # how long a ban lasts
 
@@ -326,6 +326,11 @@ root = "/srv/blog"
 host = "*"
 root = "/srv/www"
 ```
+
+Numbers may be written with `_` between digits, as TOML allows
+(`1_000_000`). A value `httpd` can't read (`rate_limit_max = "10k"`,
+`max_body = "lots"`) stops it with a message naming the key, rather
+than being guessed at.
 
 Options on the command line add a site for any name, after these.
 

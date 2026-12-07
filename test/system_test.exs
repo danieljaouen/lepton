@@ -13,6 +13,13 @@ defmodule Lepton.SystemTest do
     assert cfg["username"]["format"] == "[$user]($style) "
   end
 
+  test "toml reader: numbers as TOML writes them" do
+    cfg = Lepton.TOML.parse("a = 1_000_000\nb = +42\nc = -1_000\nd = 0xdead_beef\ne = 0o755\nf = 0b1010\ng = 3.14 # pi\nh = 6.626e-34\ni = 1e6\nj = 9_224.5\n")
+    assert cfg == %{"a" => 1_000_000, "b" => 42, "c" => -1000, "d" => 0xDEADBEEF, "e" => 0o755, "f" => 10, "g" => 3.14, "h" => 6.626e-34, "i" => 1.0e6, "j" => 9224.5}
+    # not numbers: they stay as written
+    for v <- ~w(1__0 1_ _1 01 0x_ff 1979-05-27 inf), do: assert(Lepton.TOML.parse("x = #{v}\n")["x"] == v)
+  end
+
   test "gitconfig parsing with includes" do
     dir = tmp_dir("cfg")
     File.write!(Path.join(dir, ".gitconfig.local"), "[user]\n  name = Local\n")

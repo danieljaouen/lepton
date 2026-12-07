@@ -1,8 +1,9 @@
 defmodule Lepton.TOML do
   @moduledoc """
   A small TOML reader covering what configuration files use in practice:
-  tables, dotted table names, strings (basic, literal, multi-line), integers,
-  floats, booleans and flat arrays.
+  tables, dotted table names, strings (basic, literal, multi-line), integers
+  (with `_` between digits, and in hex, octal and binary), floats, booleans
+  and flat arrays.
   """
 
   def parse(text) do
@@ -69,10 +70,39 @@ defmodule Lepton.TOML do
   def value(s) do
     s = s |> String.split("#") |> hd() |> String.trim()
 
+    number(s) || s
+  end
+
+  # TOML's numbers: decimal integers with `_` between digits (`1_000_000`)
+  # and a sign; `0x`, `0o`, `0b` integers; floats with a fraction and/or
+  # an exponent (`6.626e-34`, `1e6`). nil if `s` isn't one: a date stays
+  # a string, as do `inf` and `nan` (the BEAM has no such floats).
+  @dec ~S"(?:0|[1-9](?:_?\d)*)"
+  @digits ~S"\d(?:_?\d)*"
+  @int Regex.compile!("^[+-]?" <> @dec <> "$")
+  @float Regex.compile!("^[+-]?" <> @dec <> "(?:\\." <> @digits <> ")?(?:[eE][+-]?" <> @digits <> ")?$")
+  @prefixed ~r/^0(?:x[0-9A-Fa-f](?:_?[0-9A-Fa-f])*|o[0-7](?:_?[0-7])*|b[01](?:_?[01])*)$/
+
+  @doc false
+  def number(s) do
+    plain = String.replace(s, "_", "")
+
     cond do
-      Regex.match?(~r/^-?\d+$/, s) -> String.to_integer(s)
-      Regex.match?(~r/^-?\d+\.\d+$/, s) -> String.to_float(s)
-      true -> s
+      Regex.match?(@int, s) ->
+        String.to_integer(plain)
+
+      Regex.match?(@prefixed, s) ->
+        <<"0", base, digits::binary>> = plain
+        String.to_integer(digits, %{?x => 16, ?o => 8, ?b => 2}[base])
+
+      Regex.match?(@float, s) ->
+        # (Elixir's floats need a fraction: 1e6 is 1.0e6)
+        plain = String.trim_leading(plain, "+")
+        plain = if String.contains?(plain, "."), do: plain, else: Regex.replace(~r/^(-?\d+)/, plain, "\\1.0")
+        String.to_float(plain)
+
+      true ->
+        nil
     end
   end
 

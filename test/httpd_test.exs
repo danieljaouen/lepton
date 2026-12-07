@@ -210,6 +210,21 @@ defmodule Lepton.HTTPDTest do
     assert {:ok, %HTTPD{rate_limit: {300, 60_000}, rate_limit_max: 5000, sites: [%{rate_limit: :off}]}} = HTTPD.config(conf)
     File.write!(conf, "rate_limit = \"lots\"\n")
     assert {:error, "rate_limit = \"lots\": " <> _} = HTTPD.config(conf)
+
+    # Numbers as TOML writes them (1_000_000 was once read as 1: one
+    # address counted, so neither limits nor bans worked past the first);
+    # one that isn't a number is refused, not read by its first digits.
+    File.write!(conf, "rate_limit_max = 1_000_000\nmax_connections = 2_048\nport = \"8081\"\nmax_body = 10_485_760\n")
+    assert {:ok, %HTTPD{rate_limit_max: 1_000_000, max_connections: 2048, port: 8081, max_body: 10_485_760}} = HTTPD.config(conf)
+
+    for {line, error} <- [{"rate_limit_max = 1__000", "rate_limit_max = \"1__000\": a whole number, at least 1"},
+                          {"rate_limit_max = \"10k\"", "rate_limit_max = \"10k\": a whole number, at least 1"},
+                          {"rate_limit_max = 0", "rate_limit_max = 0: a whole number, at least 1"},
+                          {"port = 80.5", "port = 80.5: a whole number, at least 0"},
+                          {"max_body = \"lots\"", "max_body = \"lots\": a size in bytes, or with K, M or G, as \"10M\""}] do
+      File.write!(conf, line <> "\n")
+      assert HTTPD.config(conf) == {:error, error}
+    end
   end
 
   test "the log hides secret query parameters (tokens, keys, passwords, signatures)" do

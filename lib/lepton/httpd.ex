@@ -71,10 +71,35 @@ defmodule Lepton.HTTPD do
          {:ok, limit} <- limit(t["rate_limit"], "rate_limit"),
          {:ok, ban_after} <- ban_after(t["ban_after"]),
          {:ok, ban_for} <- ban_for(t["ban_for"]),
+         {:ok, port} <- int(t, "port", 8080, 0),
+         {:ok, tls_port} <- int(t, "tls_port", nil, 0),
+         {:ok, max_connections} <- int(t, "max_connections", 1024, 1),
+         {:ok, rate_limit_max} <- int(t, "rate_limit_max", RateLimit.default_max(), 1),
+         {:ok, max_body} <- max_body(t["max_body"]),
          {:ok, sites} <- sites(t["site"] || %{}) do
-      {:ok, %__MODULE__{port: int(t["port"], 8080), tls_port: t["tls_port"] && int(t["tls_port"], 443), redirect_https: t["redirect_https"] == true, sites: sites,
-                        max_body: t["max_body"] && size(t["max_body"]), max_connections: int(t["max_connections"], 1024), rate_limit: limit,
-                        rate_limit_max: max(int(t["rate_limit_max"], RateLimit.default_max()), 1), ban_after: ban_after, ban_for: ban_for}}
+      {:ok, %__MODULE__{port: port, tls_port: tls_port, redirect_https: t["redirect_https"] == true, sites: sites,
+                        max_body: max_body, max_connections: max_connections, rate_limit: limit,
+                        rate_limit_max: rate_limit_max, ban_after: ban_after, ban_for: ban_for}}
+    end
+  end
+
+  # A whole number of at least `min` (`1_000_000` as TOML writes it, or
+  # "8080"), or the default when unset; anything else is a mistake, said
+  # so rather than read as what its first digits say.
+  defp int(t, key, default, min) do
+    case t[key] do
+      nil -> {:ok, default}
+      n when is_integer(n) and n >= min -> {:ok, n}
+      v -> with true <- is_binary(v), n when is_integer(n) and n >= min <- Lepton.TOML.number(String.trim(v)), do: {:ok, n}, else: (_ -> {:error, "#{key} = #{inspect(v)}: a whole number, at least #{min}"})
+    end
+  end
+
+  defp max_body(nil), do: {:ok, nil}
+
+  defp max_body(v) do
+    case size(v) do
+      nil -> {:error, "max_body = #{inspect(v)}: a size in bytes, or with K, M or G, as \"10M\""}
+      n -> {:ok, n}
     end
   end
 
@@ -112,10 +137,6 @@ defmodule Lepton.HTTPD do
       limit -> {:ok, limit}
     end
   end
-
-  defp int(v, _) when is_integer(v), do: v
-  defp int(v, d) when is_binary(v), do: (case Integer.parse(v) do {n, _} -> n; :error -> d end)
-  defp int(_, d), do: d
 
   @doc "A size: bytes, or with K, M or G (KiB, MiB, GiB): \"100M\". nil if it isn't one."
   def size(n) when is_integer(n) and n >= 0, do: n
