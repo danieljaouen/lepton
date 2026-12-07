@@ -212,6 +212,26 @@ defmodule Lepton.HTTPDTest do
     assert {:error, "rate_limit = \"lots\": " <> _} = HTTPD.config(conf)
   end
 
+  test "the log hides secret query parameters (tokens, keys, passwords, signatures)" do
+    assert HTTPD.loggable("/live/longpoll?_csrf_token=abc&vsn=2.0.0&token=SFMyNTY.xyz") ==
+             "/live/longpoll?_csrf_token=REDACTED&vsn=2.0.0&token=REDACTED"
+
+    assert HTTPD.loggable("/cb?code=c&state=s&access_token=a&Client_Secret=b&api-key=k&apiKey=k&X-Amz-Signature=x&page=2&q") ==
+             "/cb?code=REDACTED&state=s&access_token=REDACTED&Client_Secret=REDACTED&api-key=REDACTED&apiKey=REDACTED&X-Amz-Signature=REDACTED&page=2&q"
+
+    assert HTTPD.loggable("/a%20b?password%5B0%5D=x&%zz=1&key=") == "/a%20b?password%5B0%5D=REDACTED&%zz=1&key=REDACTED"
+    assert HTTPD.loggable("/plain") == "/plain"
+
+    root = tmp_dir("wwwlogsecrets")
+    File.write!(Path.join(root, "index.html"), "ok")
+    {:ok, log} = Agent.start_link(fn -> [] end)
+    %{http: port} = start(%HTTPD{sites: [site(root: root)], log: fn l -> Agent.update(log, &[l | &1]) end})
+    assert {200, _, "ok"} = get(port, "/?token=s3cret&page=1", [{"Host", "x"}])
+    lines = Agent.get(log, & &1)
+    assert Enum.any?(lines, &(&1 =~ "\"GET /?token=REDACTED&page=1\" 200 x"))
+    refute Enum.any?(lines, &(&1 =~ "s3cret"))
+  end
+
   test "bans: failed requests in a row (301s, 4xx) ban an address for a while; a success wipes them out; private ones never" do
     alias Lepton.HTTPD.Bans
 

@@ -434,7 +434,25 @@ ban_after = 30    # failed requests in a row (0: never ban)
 ban_for = "1h"    # how long ("30m", "2h", "1d")
 ```
 
-### What it doesn't do
+## The log
+
+`svc logs httpd` shows a line for each request: the client's address
+(behind `cloudflared`, the visitor's), the method and target, the
+status and the site's name:
+
+```
+httpd: 203.0.113.7 "GET /live/longpoll?_csrf_token=REDACTED&vsn=2.0.0&token=REDACTED" 200 example.com
+```
+
+Query parameters that carry secrets are logged as `REDACTED`, so the
+log doesn't keep what would let someone take over a session: any whose
+name ends in `token`, `secret`, `password`, `signature`, `api_key`,
+`access_key` or `session_id` (Phoenix's `token` and `_csrf_token`,
+OAuth's `access_token`, S3's `X-Amz-Signature`...), and `code`, `sig`,
+`auth`, `key`, `pwd`, `passwd` and `X-Amz-Credential`. The rest of the
+target is logged as it came.
+
+## What it doesn't do
 
 HTTP/1.1 only (no HTTP/2 or 3), one request per connection to the app,
 no compression, caching or access control; Let's Encrypt's

@@ -974,8 +974,42 @@ defmodule Lepton.HTTPD do
   defp log(cfg, conn, req, status) do
     client = conn_client(conn, req)
     ip = case client do nil -> "-"; ip -> to_string(:inet.ntoa(ip)) end
-    cfg.log.("#{ip} \"#{req.method} #{req.path}\" #{status} #{req.h["host"] || "-"}")
+    cfg.log.("#{ip} \"#{req.method} #{loggable(req.path)}\" #{status} #{req.h["host"] || "-"}")
     strike(cfg, client, status, req.path)
+  end
+
+  # Query parameters whose values are secrets (session and CSRF tokens,
+  # OAuth codes, keys, passwords, signatures): logged as REDACTED.
+  @secret_params ~w(code sig auth key pwd passwd x-amz-credential)
+  @secret_suffixes ~r/(token|secret|password|signature|api[_-]?key|access[_-]?key|session[_-]?id|sessid)$/
+
+  @doc false
+  # A request target for the log: its secret parameters' values hidden.
+  def loggable(target) do
+    case String.split(target, "?", parts: 2) do
+      [path, query] ->
+        query =
+          query
+          |> String.split("&")
+          |> Enum.map_join("&", fn param ->
+            case String.split(param, "=", parts: 2) do
+              [name, _value] -> if secret_param?(name), do: name <> "=REDACTED", else: param
+              _ -> param
+            end
+          end)
+
+        path <> "?" <> query
+
+      _ ->
+        target
+    end
+  end
+
+  defp secret_param?(name) do
+    name = name |> URI.decode_www_form() |> String.downcase() |> String.replace(~r/\[[^\]]*\]$/, "")
+    name in @secret_params or Regex.match?(@secret_suffixes, name)
+  rescue
+    ArgumentError -> false
   end
 
   # A proxy's X-Forwarded-Proto, -Host and -Port, believed when it connects

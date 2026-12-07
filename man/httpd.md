@@ -38,6 +38,13 @@ An address that gets 30 failed requests in a row (`301`s and `4xx`, not
 this machine and private networks (a proxy in front) are never banned;
 restarting `httpd` lifts every ban.
 
+Each request is logged (`svc logs httpd`) with the client's address,
+the method and target, the status and the host. Query parameters that
+carry secrets (names ending in `token`, `secret`, `password`,
+`signature`, `api_key`, `access_key`, `session_id`, and `code`, `sig`,
+`auth`, `key`, `pwd`, `passwd`, `X-Amz-Credential`) are logged as
+`REDACTED`.
+
 ## OPTIONS
 
 - `-p PORT`: HTTP on PORT (8080).
