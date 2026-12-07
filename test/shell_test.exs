@@ -197,6 +197,22 @@ defmodule Lepton.ShellTest do
 
       assert out == "root on x "
     end
+
+    test "Ctrl-L clears the screen and draws the whole prompt again, its line above the input's too" do
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+      ctx = %Lepton.Ctx{cwd: "/", env: %{"TERM" => "xterm", "NO_COLOR" => "1"}, tty: tty, stdin: tty, stdout: tty, stderr: tty}
+      shell = Lepton.Shell.new(ctx)
+      line = Task.async(fn -> Lepton.Shell.LineEditor.read(shell, "\nroot on lepton in ~\n> ") end)
+      Process.sleep(100)
+      for k <- ["echo old", "\f", "x", "\r"], do: (Lepton.TTY.input(tty, k); Process.sleep(80))
+      assert Task.await(line) == {:ok, "echo oldx"}
+
+      {_, agent} = :sys.get_state(tty).backend
+      out = Lepton.TTY.Capture.output(agent)
+      after_clear = out |> String.split("\e[H\e[2J") |> List.last()
+      # as `clear` leaves it: the blank line, the host line, the input
+      assert ["", "root on lepton in ~", "> echo oldx" | _] = Lepton.Screen.new(24, 80) |> Lepton.Screen.feed("\e[H\e[2J" <> after_clear) |> Lepton.Screen.text() |> String.split("\n")
+    end
   end
 
   describe "arithmetic and loop control" do

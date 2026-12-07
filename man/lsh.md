@@ -34,7 +34,8 @@ word, `C-y` yanks, `Tab` completes commands and paths (with nothing
 starting with the word, names containing it, in any case: `lib/web`, Tab,
 is `lib/word_quiz_web/`; and puts in the
 names a pattern matches: `rm *.txt`, Tab), `C-x C-e` edits
-the line in `$EDITOR`, `C-l` clears the screen. Esc, then a key, is that
+the line in `$EDITOR`, `C-l` clears the screen (keeping the whole
+prompt and the line typed so far). Esc, then a key, is that
 key with Alt (`M-`), as in zsh.
 
 fzf's key bindings (fzf(1)): `C-r` chooses a command from history (what

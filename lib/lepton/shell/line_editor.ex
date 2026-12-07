@@ -64,7 +64,7 @@ defmodule Lepton.Shell.LineEditor do
 
   def bindings, do: @bindings
 
-  defstruct buf: "", pos: 0, hist: [], hist_idx: -1, saved: "", kill: "", prompt: "", shell: nil,
+  defstruct buf: "", pos: 0, hist: [], hist_idx: -1, saved: "", kill: "", prompt: "", prompt_above: "", shell: nil,
             drawn_rows: 0, drawn_cursor_row: 0, cols: 80, tabbed: false
 
   @doc "Read a line. Returns {:ok, line} | :eof | :cancel."
@@ -80,8 +80,9 @@ defmodule Lepton.Shell.LineEditor do
 
       try do
         {_rows, cols} = TTY.size(tty)
-        out(tty, prompt_lines_before_last(prompt))
-        state = %__MODULE__{prompt: last_line(prompt), shell: shell, hist: shell.history, cols: max(cols, 20)}
+        above = prompt_lines_before_last(prompt)
+        out(tty, above)
+        state = %__MODULE__{prompt: last_line(prompt), prompt_above: above, shell: shell, hist: shell.history, cols: max(cols, 20)}
         state = redraw(state)
         loop(state)
       after
@@ -239,8 +240,10 @@ defmodule Lepton.Shell.LineEditor do
     end
   end
 
+  # (and the prompt's lines above the input's, its host and directory
+  # line: the screen as `clear` leaves it)
   defp act(s, :clear_screen) do
-    out(s.shell.ctx.tty, "\e[H\e[2J")
+    out(s.shell.ctx.tty, "\e[H\e[2J" <> s.prompt_above)
     %{s | drawn_rows: 0, drawn_cursor_row: 0}
   end
 
