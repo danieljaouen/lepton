@@ -14,7 +14,8 @@ take `sudo`. Bluetooth is an app: the first change installs it.
 
 ## COMMANDS
 
-- `bluetooth`, `bluetooth status`: on or off, and the paired devices.
+- `bluetooth`, `bluetooth status`: on or off, and the paired devices
+  ("microphone" after one whose microphone the Camera can use).
 - `scan [SECONDS]`: look for devices nearby for SECONDS (10 by default,
   at most 120). Put the device in pairing mode first.
 - `devices`: every device Lepton knows of, with its address, kind and

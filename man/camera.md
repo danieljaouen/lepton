@@ -13,7 +13,8 @@ time: `Photo 2026-12-07 07.01.23.jpg`.
 The camera is a Mac's (its FaceTime HD camera, with the Asahi kernel) or
 a USB webcam. Its biggest picture up to 1920x1080 is used (a Mac's:
 1280x720). The sound comes from a microphone plugged in (a USB one, a
-webcam's), else a Mac's internal microphones, else a headset's on the
+webcam's), else a connected Bluetooth headset's or speaker's (telephone
+quality), else a Mac's internal microphones, else a headset's on the
 headphone jack. Without one, videos have no sound.
 
 The camera and the microphone are read, and the files written, by

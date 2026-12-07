@@ -51,7 +51,7 @@ defmodule Lepton.Camera.CLI do
 
     case Camera.mic() do
       nil -> IO.puts(ctx, "microphone: none")
-      m -> IO.puts(ctx, "microphone: hw:#{m.card},#{m.device}\t#{m.name}")
+      m -> IO.puts(ctx, "microphone: #{Camera.mic_where(m)}\t#{m.name}")
     end
 
     0
@@ -108,7 +108,7 @@ defmodule Lepton.Camera.CLI do
       m ->
         Sound.share("/dev/snd/*")
         file = Path.join(home(ctx), "mic-test.wav")
-        IO.puts(ctx, "recording #{secs} s from the #{m.name} (hw:#{m.card},#{m.device}): make some noise")
+        IO.puts(ctx, "recording #{secs} s from the #{m.name} (#{Camera.mic_where(m)}): make some noise")
 
         case run_ffmpeg(ctx, Camera.mic_args(m, secs, file), Camera.mic_env(m)) do
           {out, 0} ->

@@ -40,6 +40,9 @@ records. "That's silence" means the microphone gave nothing.
 For the sound, the first of these:
 
 - **A microphone plugged in**: a USB microphone, or a webcam's.
+- **A Bluetooth headset's or speaker's**, connected (see
+  [Bluetooth](bluetooth.html#microphones)): telephone quality; not with
+  a Mac's own Bluetooth.
 - **A Mac's internal microphones**: their own sound card (three
   microphones). Lepton mixes them into one and makes them louder, as
   Asahi Linux does. (See below: on a MacBook Pro 13" M1 they give only

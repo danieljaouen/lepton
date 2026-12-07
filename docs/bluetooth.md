@@ -72,8 +72,23 @@ mixed, as on a sound card: a video in Firefox and the Radio together
 card). That mixer keeps the headphones' audio link open while they're
 connected, even when nothing plays, which uses their battery: disconnect
 them when you're done (`sudo bluetooth disconnect DEVICE`, or turn them off). They play in A2DP quality, at the rate they chose when they
-connected (other rates are converted): there's no microphone (headset)
-mode.
+connected (other rates are converted).
+
+## Microphones
+
+A headset's microphone, or a speaker's (one made for calls), is used by
+the [Camera](camera.html): its videos get their sound from it, and
+`camera mic` tests it. Lepton is their audio gateway, as a phone or a
+computer is (HFP, and the older HSP): `bluetooth status` says
+"microphone" after a device that has one. While it records, the
+device is in its call mode: its sound, both ways, is telephone quality
+(16 kHz, or 8 kHz for older ones), and most pause their music until the
+recording ends. A microphone plugged in (USB) is used first.
+
+Not on a Mac's own Bluetooth (with the Asahi kernel), for now: its call
+audio arrives as silence (CVSD) or hardly at all (mSBC), so Lepton
+leaves the headset profiles off there, and headphones and speakers just
+play. A USB microphone works.
 
 Headphones sometimes connect without their audio: only their buttons
 (or their call channel) are connected, so `sound` doesn't list them.
@@ -104,7 +119,7 @@ disconnect` and `connect` do it by hand.
 
 ## What it doesn't do yet
 
-- Headset microphones and calls (HFP), file transfer (OBEX), phones and
+- Calls (answering a phone through a headset), file transfer (OBEX), phones and
   network sharing.
 - Bluetooth MIDI and game controllers' extra features.
 

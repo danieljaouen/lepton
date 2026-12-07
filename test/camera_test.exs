@@ -68,18 +68,38 @@ defmodule Lepton.CameraTest do
     ]
 
     test "one plugged in first; then a Mac's internal microphones; never the loopback" do
-      assert Camera.mic(@mac) == %{card: 1, device: 0, name: "internal microphones", kind: :mac}
+      assert Camera.mic(@mac, []) == %{card: 1, device: 0, name: "internal microphones", kind: :mac}
       usb = %{index: 2, id: "Mic", name: "USB Microphone", playback: [], capture: [0]}
-      assert Camera.mic(@mac ++ [usb]) == %{card: 2, device: 0, name: "USB Microphone", kind: :plain}
+      assert Camera.mic(@mac ++ [usb], []) == %{card: 2, device: 0, name: "USB Microphone", kind: :plain}
 
       loop = %{index: 3, id: "Loopback", name: "Loopback", playback: [0, 1], capture: [0, 1]}
       headset = %{index: 0, id: "Generic", name: "HDA", playback: [0], capture: [0]}
-      assert Camera.mic([loop, headset, usb]) == %{card: 2, device: 0, name: "USB Microphone", kind: :plain}
-      assert Camera.mic([loop, headset]) == %{card: 0, device: 0, name: "HDA", kind: :plain}
+      assert Camera.mic([loop, headset, usb], []) == %{card: 2, device: 0, name: "USB Microphone", kind: :plain}
+      assert Camera.mic([loop, headset], []) == %{card: 0, device: 0, name: "HDA", kind: :plain}
       # Without the Mac's microphones' card: its headset jack (capture 0), never Speaker Sense (2).
-      assert Camera.mic([hd(@mac)]) == %{card: 0, device: 0, name: "MacBook Pro J293", kind: :plain}
-      assert Camera.mic([loop, %{index: 4, id: "Out", name: "Speakers", playback: [0], capture: []}]) == nil
-      assert Camera.mic([]) == nil
+      assert Camera.mic([hd(@mac)], []) == %{card: 0, device: 0, name: "MacBook Pro J293", kind: :plain}
+      assert Camera.mic([loop, %{index: 4, id: "Out", name: "Speakers", playback: [0], capture: []}], []) == nil
+      assert Camera.mic([], []) == nil
+    end
+
+    test "a Bluetooth headset's or speaker's: after one plugged in, before a Mac's own" do
+      bt = [%{pcm: "/org/bluealsa/x", address: "E8:EE:CC:BB:D2:F8", name: "Party Speaker", channels: 1, rate: 16000}]
+      usb = %{index: 2, id: "Mic", name: "USB Microphone", playback: [], capture: [0]}
+      mic = %{address: "E8:EE:CC:BB:D2:F8", name: "Party Speaker", rate: 16000, kind: :bluetooth}
+      assert Camera.mic(@mac, bt) == mic
+      assert Camera.mic(@mac ++ [usb], bt).name == "USB Microphone"
+      assert Camera.mic([], bt) == mic
+      assert Camera.mic_where(mic) == "bluetooth E8:EE:CC:BB:D2:F8"
+      assert Camera.mic_where(Camera.mic(@mac, [])) == "hw:1,0"
+
+      # Read through bluez-alsa's plugin, on the voice link, mono.
+      conf = Camera.mic_config(mic)
+      assert conf =~ "libasound_module_pcm_bluealsa.so"
+      assert conf =~ ~s(slave.pcm { type bluealsa; device "E8:EE:CC:BB:D2:F8"; profile "sco" })
+      assert {~w(-f alsa -thread_queue_size 1024 -channels 1 -sample_rate 16000 -i lepton_mic), _} = Camera.mic_input(mic)
+      env = Camera.mic_env(mic, tmp("btconf"))
+      assert env["ALSA_CONFIG_PATH"] =~ "camera-mic-E8EECCBBD2F8.conf"
+      assert env["LD_LIBRARY_PATH"] =~ Lepton.Bluetooth.env()["LD_LIBRARY_PATH"]
     end
 
     test "the sound cards' recording devices" do
@@ -95,7 +115,7 @@ defmodule Lepton.CameraTest do
     end
 
     test "a Mac's microphones are read as the floats they are, mixed into one, louder" do
-      mac = Camera.mic(@mac)
+      mac = Camera.mic(@mac, [])
       assert Camera.mic_config(mac) =~ ~s(pcm "hw:1,0"; format FLOAT_LE; channels 3; rate 48000)
       {input, filter} = Camera.mic_input(mac)
       assert input == ~w(-f alsa -thread_queue_size 1024 -channels 3 -sample_rate 48000 -i lepton_mic)

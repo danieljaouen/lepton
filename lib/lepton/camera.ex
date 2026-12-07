@@ -118,24 +118,34 @@ defmodule Lepton.Camera do
   # -- the microphone -----------------------------------------------------------------------------
 
   @doc """
-  The microphone to record with, from the sound cards (`ALSA.cards/0`):
-  `%{card, device, name, kind}`, `kind` `:mac` (a Mac's internal
-  microphones) or `:plain`; nil when there's none.
+  The microphone to record with, from the sound cards (`ALSA.cards/0`)
+  and Bluetooth's (`Lepton.Bluetooth.summary/0`'s `mics`): `%{card,
+  device, name, kind}`, `kind` `:mac` (a Mac's internal microphones) or
+  `:plain`, or `%{address, name, rate, kind: :bluetooth}`; nil when
+  there's none. One plugged in comes first, then a Bluetooth headset's
+  or speaker's, then a Mac's own.
   """
-  def mic(cards \\ ALSA.cards()) do
+  def mic(cards \\ ALSA.cards(), bluetooth \\ Map.get(Lepton.Bluetooth.summary(), :mics, [])) do
     cards = Enum.reject(cards, &(&1.id == "Loopback" or Map.get(&1, :capture, []) == []))
     mac = Enum.find(cards, &String.ends_with?(&1.id, "HPAI"))
     # (one plugged in: a USB microphone, a webcam's)
     only = Enum.find(cards, &(&1.playback == [] and &1 != mac))
     any = List.first(cards -- [mac])
 
+    bt = List.first(bluetooth)
+
     cond do
       only -> %{card: only.index, device: hd(only.capture), name: only.name, kind: :plain}
+      bt -> %{address: bt.address, name: bt.name, rate: bt.rate, kind: :bluetooth}
       mac -> %{card: mac.index, device: hd(mac.capture), name: "internal microphones", kind: :mac}
       any -> %{card: any.index, device: hd(any.capture), name: any.name, kind: :plain}
       true -> nil
     end
   end
+
+  @doc "Where `mic` is: `hw:1,0`, or `bluetooth AA:BB:CC:DD:EE:FF`."
+  def mic_where(%{kind: :bluetooth, address: a}), do: "bluetooth " <> a
+  def mic_where(%{card: c, device: d}), do: "hw:#{c},#{d}"
 
   @doc """
   ALSA's configuration for reading `mic` as `lepton_mic`: a Mac's three
@@ -146,10 +156,22 @@ defmodule Lepton.Camera do
   def mic_config(%{kind: :mac} = mic),
     do: ~s(pcm.lepton_mic { type plug; slave { pcm "hw:#{mic.card},#{mic.device}"; format FLOAT_LE; channels 3; rate 48000 } }\n)
 
+  # (a Bluetooth microphone: bluez-alsa's plugin, from the Bluetooth app,
+  # on the voice link: "sco")
+  def mic_config(%{kind: :bluetooth} = mic) do
+    plugins = Lepton.Bluetooth.program("usr/lib/alsa-lib")
+
+    """
+    pcm_type.bluealsa { lib "#{plugins}/libasound_module_pcm_bluealsa.so" }
+    pcm.lepton_mic { type plug; slave.pcm { type bluealsa; device "#{mic.address}"; profile "sco" } }
+    """
+  end
+
   def mic_config(mic), do: ~s(pcm.lepton_mic { type plug; slave { pcm "hw:#{mic.card},#{mic.device}" } }\n)
 
   @doc "How ffmpeg reads `mic` (`lepton_mic`), and the filter that makes one channel of its sound."
   def mic_input(%{kind: :mac}), do: {~w(-f alsa -thread_queue_size 1024 -channels 3 -sample_rate 48000 -i lepton_mic), "pan=mono|c0=0.333*c0+0.333*c1+0.333*c2,volume=40dB,highpass=f=120,alimiter=limit=0.95"}
+  def mic_input(%{kind: :bluetooth}), do: {~w(-f alsa -thread_queue_size 1024 -channels 1 -sample_rate 16000 -i lepton_mic), "aresample=async=1"}
   def mic_input(_mic), do: {~w(-f alsa -thread_queue_size 1024 -channels 2 -sample_rate 48000 -i lepton_mic), "aresample=async=1"}
 
   @doc """
@@ -158,7 +180,7 @@ defmodule Lepton.Camera do
   or the temporary directory where that can't be written).
   """
   def mic_env(mic, dir \\ nil) do
-    name = "camera-mic-#{mic.card}-#{mic.device}.conf"
+    name = "camera-mic-" <> if(mic.kind == :bluetooth, do: String.replace(mic.address, ":", ""), else: "#{mic.card}-#{mic.device}") <> ".conf"
 
     conf =
       Enum.find_value(if(dir, do: [dir], else: ["/run/lepton", System.tmp_dir!()]), fn d ->
@@ -168,7 +190,11 @@ defmodule Lepton.Camera do
 
     conf = conf || raise File.Error, reason: :eacces, action: "write", path: name
     alsa = Path.join(FFmpeg.prefix(), "usr/share/alsa")
-    Map.merge(FFmpeg.env(), %{"ALSA_CONFIG_DIR" => alsa, "ALSA_CONFIG_PATH" => Path.join(alsa, "alsa.conf") <> ":" <> conf})
+    env = FFmpeg.env()
+    # (Bluetooth: the plugin's own libraries too, after ffmpeg's)
+    bt = Lepton.Bluetooth.env()["LD_LIBRARY_PATH"]
+    env = if mic.kind == :bluetooth, do: Map.update(env, "LD_LIBRARY_PATH", bt, &(&1 <> ":" <> bt)), else: env
+    Map.merge(env, %{"ALSA_CONFIG_DIR" => alsa, "ALSA_CONFIG_PATH" => Path.join(alsa, "alsa.conf") <> ":" <> conf})
   end
 
   # -- ffmpeg's arguments ------------------------------------------------------------------------------

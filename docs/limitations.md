@@ -20,7 +20,7 @@ summary: What Lepton doesn't do yet.
   `/home`, `/root`, `/var/lib/lepton`, `/var/log` and your changes to
   `/etc`; changes elsewhere reset at boot.
 - Bluetooth in a VM needs a USB adapter (a Mac's built-in Bluetooth stays
-  with macOS; on the Mac itself, with the Asahi kernel, it's Lepton's); no headset microphones, file transfer or phones (see
+  with macOS; on the Mac itself, with the Asahi kernel, it's Lepton's); headset microphones for the Camera only; no file transfer or phones (see
   [Bluetooth](bluetooth.html)).
 - [Macs with Apple silicon](apple-silicon.html), on the Mac itself: new and
   little tried; no external displays through USB-C, no GPU acceleration, installs go

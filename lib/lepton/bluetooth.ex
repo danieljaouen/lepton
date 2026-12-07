@@ -14,7 +14,10 @@ defmodule Lepton.Bluetooth do
       everyone may use (Lepton has one user at the desk);
     * `bluetoothd`, keeping pairings in `/var/lib/bluetooth` (kept with
       the rest of Lepton's state, so paired devices stay paired);
-    * `bluealsa`, playing A2DP audio to headphones and speakers.
+    * `bluealsa`, playing A2DP audio to headphones and speakers, and
+      the headset profiles (HFP and HSP, as the audio gateway, as a
+      phone or a computer is): their microphones (`mics` in
+      `summary/0`), recorded over a voice (SCO) link at 8 or 16 kHz.
 
   Lepton talks to them with `Lepton.DBus`: every two seconds it reads
   BlueZ's objects (the adapter, the devices) and bluealsa's PCMs into
@@ -51,7 +54,7 @@ defmodule Lepton.Bluetooth do
 
   # -- what there is ------------------------------------------------------------------------------------
 
-  @empty %{installed: false, running: false, controllers: [], adapter: nil, devices: [], outputs: []}
+  @empty %{installed: false, running: false, controllers: [], adapter: nil, devices: [], outputs: [], mics: []}
 
   @doc """
   Bluetooth now, without waiting on BlueZ: `%{installed, running,
@@ -371,7 +374,7 @@ defmodule Lepton.Bluetooth do
       {Path.join(prefix, "usr/bin/dbus-daemon"), ["--config-file=" <> bus_config(), "--nofork", "--nopidfile", "--nosyslog"]}
     end, fn -> File.exists?(DBus.system_bus()) end)
     |> start("bluetoothd", fn -> {Path.join(prefix, "usr/lib/bluetooth/bluetoothd"), ["-n"]} end, nil)
-    |> start("bluealsa", fn -> {Path.join(prefix, "usr/bin/bluealsa"), ["-p", "a2dp-source"]} end, nil)
+    |> start("bluealsa", fn -> {Path.join(prefix, "usr/bin/bluealsa"), profiles(Lepton.Asahi.mac?())} end, nil)
   end
 
   # Start a daemon unless it runs; `ready` (if given) is waited for (3 s at most).
@@ -496,7 +499,8 @@ defmodule Lepton.Bluetooth do
             end
             |> Enum.sort_by(&{not &1.connected, not &1.paired, -(&1.rssi || -200), &1.name})
 
-          %{@empty | installed: true, running: true, controllers: controllers, adapter: adapter, devices: devices, outputs: outputs(st.conn, devices)}
+          {outputs, mics} = audio(st.conn, devices)
+          %{@empty | installed: true, running: true, controllers: controllers, adapter: adapter, devices: devices, outputs: outputs, mics: mics}
 
         _ ->
           %{@empty | installed: Apps.installed?(@app), running: st.conn != nil, controllers: controllers}
@@ -506,9 +510,15 @@ defmodule Lepton.Bluetooth do
     %{st | adapter: summary.adapter && summary.adapter.path}
   end
 
-  # Headphones and speakers: bluealsa's A2DP PCMs that play to a device.
-  defp outputs(conn, devices) do
-    if Enum.any?(devices, & &1.connected), do: pcm_outputs(bluealsa_pcms(conn), devices), else: []
+  # Headphones and speakers: bluealsa's A2DP PCMs that play to a device;
+  # their microphones: the headset profiles' PCMs that record from one.
+  defp audio(conn, devices) do
+    if Enum.any?(devices, & &1.connected) do
+      pcms = bluealsa_pcms(conn)
+      {pcm_outputs(pcms, devices), pcm_mics(pcms, devices)}
+    else
+      {[], []}
+    end
   end
 
   @doc false
@@ -590,6 +600,26 @@ defmodule Lepton.Bluetooth do
       end
     end)
     |> then(fn {acts, acc} -> {Enum.reverse(acts), acc} end)
+  end
+
+  @doc false
+  # bluealsa's profiles: playing to headphones and speakers (A2DP), and
+  # being the audio gateway of their headset side, for their microphones
+  # (HFP, and the older HSP). Not a Mac's own Bluetooth (Asahi's
+  # hci_bcm4377): its voice link carries silence (CVSD), or next to
+  # nothing (mSBC, which then brings bluealsa down: the headphones' music
+  # with it).
+  def profiles(mac?) when mac?, do: ~w(-p a2dp-source)
+  def profiles(_mac?), do: ~w(-p a2dp-source -p hfp-ag -p hsp-ag)
+
+  @doc false
+  # The PCMs that record from a connected device's microphone: the
+  # headset profiles' (HFP, HSP) in bluealsa's "source" mode. Their rate
+  # is the voice codec's: 8 kHz (CVSD) or 16 kHz (mSBC), mono.
+  def pcm_mics(pcms, devices) do
+    for {pcm, p} <- pcms, p["Transport"] =~ ~r/HFP|HSP/, p["Mode"] == "source", d = Enum.find(devices, &(&1.path == p["Device"] and &1.connected)), d != nil do
+      %{pcm: pcm, address: d.address, name: d.name, channels: p["Channels"] || 1, rate: p["Rate"] || p["Sampling"] || 8000}
+    end
   end
 
   @doc false

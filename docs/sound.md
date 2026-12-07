@@ -99,6 +99,5 @@ Intel HD Audio, played on the Mac's speakers too.
 - Recording, but for the Camera's videos and `camera mic` (see
   [Camera and microphone](camera.html)); no line-in.
 - Files other than WAV for `play` (Firefox plays the web's formats).
-- Bluetooth headset microphones (headphones play; see [Bluetooth](bluetooth.html)).
 
 <!-- commands: volume sound play beep -->

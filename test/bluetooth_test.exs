@@ -158,6 +158,32 @@ defmodule Lepton.BluetoothTest do
     assert Bluetooth.pcm_outputs([], [phones]) == []
   end
 
+  test "bluealsa's profiles: the headset ones too (for microphones), but not on a Mac's own Bluetooth" do
+    assert Bluetooth.profiles(false) == ~w(-p a2dp-source -p hfp-ag -p hsp-ag)
+    assert Bluetooth.profiles(true) == ~w(-p a2dp-source)
+  end
+
+  test "microphones: the headset profiles' PCMs that record from a connected device" do
+    speaker = device("Party Speaker", "E8:EE:CC:BB:D2:F8", connected: true, kind: :headphones)
+    gone = device("Old Headset", "AA:BB:CC:DD:EE:09")
+
+    pcm = fn dev, transport, mode, rate ->
+      {"/org/bluealsa/hci0/dev_x/#{transport}/#{mode}",
+       %{"Device" => dev.path, "Transport" => transport, "Mode" => mode, "Channels" => 1, "Sampling" => rate, "Codec" => "mSBC"}}
+    end
+
+    pcms = [pcm.(speaker, "A2DP-source", "sink", 48000), pcm.(speaker, "HFP-AG", "sink", 16000), pcm.(speaker, "HFP-AG", "source", 16000), pcm.(gone, "HSP-AG", "source", 8000)]
+
+    assert Bluetooth.pcm_mics(pcms, [speaker, gone]) == [
+             %{pcm: "/org/bluealsa/hci0/dev_x/HFP-AG/source", address: "E8:EE:CC:BB:D2:F8", name: "Party Speaker", channels: 1, rate: 16000}
+           ]
+
+    # The headset's playing side is no output: only A2DP's is.
+    assert [%{pcm: "/org/bluealsa/hci0/dev_x/A2DP-source/sink"}] = Bluetooth.pcm_outputs(pcms, [speaker])
+    # HSP (8 kHz, CVSD) counts too, once connected.
+    assert [%{rate: 8000}] = Bluetooth.pcm_mics(pcms, [%{gone | connected: true}])
+  end
+
   test "headphones connected without their audio: connected, then again, then left alone a while" do
     phones = device("soundcore Space One", "E8:EE:CC:BB:D2:F8", connected: true, kind: :headphones)
     keyboard = device("MX Keys", "AA:BB:CC:DD:EE:01", connected: true, kind: :keyboard)

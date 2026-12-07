@@ -192,8 +192,10 @@ defmodule Lepton.Commands.Admin do
         a = s.adapter
         IO.puts(ctx, "Bluetooth is #{if a.powered, do: "on", else: "off"}: #{a.name} (#{a.address})#{if a.discovering, do: ", looking for devices", else: ""}")
 
+        mics = MapSet.new(Map.get(s, :mics, []), & &1.address)
+
         for d <- Enum.filter(s.devices, & &1.paired) do
-          IO.puts(ctx, "  #{bt_line(d)}")
+          IO.puts(ctx, "  #{bt_line(d)}#{if MapSet.member?(mics, d.address), do: ", microphone", else: ""}")
         end
 
         if not Enum.any?(s.devices, & &1.paired), do: IO.puts(ctx, "No paired devices. Find one with: bluetooth scan")
