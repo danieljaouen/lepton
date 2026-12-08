@@ -39,7 +39,9 @@ records. "That's silence" means the microphone gave nothing.
 
 For the sound, the first of these:
 
-- **A microphone plugged in**: a USB microphone, or a webcam's.
+- **A microphone plugged in**: a USB microphone, or a webcam's. It's
+  ready as soon as it's plugged in, even with the Camera open: the
+  microphone is chosen as each video starts.
 - **A Bluetooth headset's or speaker's**, connected (see
   [Bluetooth](bluetooth.html#microphones)): telephone quality; not with
   a Mac's own Bluetooth.
@@ -71,7 +73,8 @@ window says so.
 
 - A Mac's internal microphones record silence on the MacBook Pro 13" M1
   Lepton is tested on: they start, click, and go quiet. The camera
-  works, and so does a USB or headset microphone.
+  works, and so does a USB microphone (tested with an AKM AK5370) or a
+  headset's.
 - Beamforming (aiming a Mac's three microphones at you, as macOS does):
   they're mixed evenly, so the room is heard as much as you.
 - Using the microphone outside the Camera and `camera mic`.
