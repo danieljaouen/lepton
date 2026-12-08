@@ -122,7 +122,12 @@ defmodule Lepton.CameraTest do
       assert filter =~ "pan=mono|c0=0.333*c0+0.333*c1+0.333*c2,volume=40dB"
 
       usb = %{card: 2, device: 0, name: "USB", kind: :plain}
-      assert Camera.mic_config(usb) == ~s(pcm.lepton_mic { type plug; slave { pcm "hw:2,0" } }\n)
+      # (shared: Firefox in a call and the Camera hear it at once)
+      assert Camera.mic_config(usb) ==
+               ~s(pcm.lepton_mic { type plug; slave.pcm "lepton_snoop" }\n) <>
+                 ~s(pcm.lepton_snoop { type dsnoop; ipc_key 5382020; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:2,0"; period_size 1024; buffer_size 8192 } }\n)
+
+      assert Camera.mic_config(mac) =~ "type dsnoop; ipc_key 5382010;"
 
       dir = tmp("conf")
       env = Camera.mic_env(mac, dir)

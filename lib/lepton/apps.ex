@@ -695,7 +695,8 @@ defmodule Lepton.Apps do
   is off: Firefox speaks through Speech Dispatcher, which Lepton doesn't
   have, so a page that used it got "You can't use speech synthesis
   because the Speech Dispatcher library is missing". With it off, pages
-  don't see the API and don't try. And it opens the previous session's
+  don't see the API and don't try. A microphone gives pages at most two
+  channels (see the preference). And it opens the previous session's
   windows and tabs when it starts, without asking even after power-off
   or reboot ended it (`quit_all/1`), from a session it saves every 5
   seconds.
@@ -718,6 +719,12 @@ defmodule Lepton.Apps do
             "media.gmp-gmpopenh264.enabled" => %{"Value" => false, "Status" => "locked"},
             "media.gmp-gmpopenh264.autoupdate" => %{"Value" => false, "Status" => "locked"},
             "media.webspeech.synth.enabled" => %{"Value" => false, "Status" => "locked"},
+            # The microphone in calls (Zoom, Meet): Firefox's sound library
+            # (cubeb) takes the most channels of ALSA's `default` from
+            # playback, where `plug` says 10000, and opened the microphone
+            # with that many: it failed, again and again, and pages heard
+            # silence. At most two (`plug` makes them from any microphone).
+            "media.getusermedia.audio.max_channels" => %{"Value" => 2, "Status" => "default"},
             # Open the last session's windows and tabs (Settings > General
             # > "Open previous windows and tabs" can turn it off).
             "browser.startup.page" => %{"Value" => 3, "Status" => "default"},

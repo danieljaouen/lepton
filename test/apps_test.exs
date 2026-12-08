@@ -215,6 +215,8 @@ defmodule Lepton.AppsTest do
     prefs = JSON.decode!(File.read!(Path.join(prefix, "usr/lib/firefox/distribution/policies.json")))["policies"]["Preferences"]
     assert prefs["media.gmp-gmpopenh264.enabled"] == %{"Value" => false, "Status" => "locked"}
     assert prefs["media.gmp-gmpopenh264.autoupdate"]["Value"] == false
+    # A microphone opened with ALSA's "10000 channels" was silence in calls.
+    assert prefs["media.getusermedia.audio.max_channels"]["Value"] == 2
     assert prefs["browser.tabs.inTitlebar"]["Value"] == 0
     assert prefs["browser.tabs.unloadOnLowMemory"]["Value"] == true
     # No Speech Dispatcher: no "speech synthesis ... library is missing" bar.

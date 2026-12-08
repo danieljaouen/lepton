@@ -96,8 +96,9 @@ Intel HD Audio, played on the Mac's speakers too.
 
 ## What it doesn't do yet
 
-- Recording, but for the Camera's videos and `camera mic` (see
-  [Camera and microphone](camera.html)); no line-in.
+- Recording, but for the Camera's videos, `camera mic` (see
+  [Camera and microphone](camera.html)) and calls in Firefox (see
+  [Video calls](apps.html#video-calls-zoom-meet-teams)); no line-in.
 - Files other than WAV for `play` (Firefox plays the web's formats).
 
 <!-- commands: volume sound play beep -->

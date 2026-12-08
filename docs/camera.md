@@ -51,6 +51,9 @@ For the sound, the first of these:
   silence for now.)
 - **A headset's microphone**, on the headphone jack.
 
+Firefox uses the same camera and microphone in calls (Zoom, Meet), and
+the Camera can record while a call goes on: both hear the microphone.
+
 Never a Mac's "Speaker Sense", which measures the speakers, not the
 room. Without a microphone, videos are recorded without sound, and the
 window says so.
@@ -77,6 +80,7 @@ window says so.
   headset's.
 - Beamforming (aiming a Mac's three microphones at you, as macOS does):
   they're mixed evenly, so the room is heard as much as you.
-- Using the microphone outside the Camera and `camera mic`.
+- Using the microphone outside the Camera, `camera mic` and Firefox
+  (calls: see [Video calls](apps.html#video-calls-zoom-meet-teams)).
 - Choosing a camera or microphone when there are several: the first is
   used.

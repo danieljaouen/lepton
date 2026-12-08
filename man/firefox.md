@@ -32,6 +32,10 @@ Spotify's web player, Netflix and other streaming sites need Widevine,
 a DRM plugin from Google: install it with `sudo widevine install`, and
 restart Firefox. See widevine(1).
 
+Video calls (Zoom, Meet, Teams) work in Firefox with the camera and the
+microphone camera(1) uses; for Zoom, choose "Join from your browser".
+Sharing your screen doesn't work yet.
+
 ## OPTIONS
 
 - `--tor`: a Firefox of its own, beside the usual one, that goes through
@@ -57,4 +61,4 @@ restart Firefox. See widevine(1).
 
 ## SEE ALSO
 
-app(1), widevine(1), tor(1), photon(1), classic(1), www(1), vault(1), https://trylepton.app/docs/apps.html
+app(1), camera(1), widevine(1), tor(1), photon(1), classic(1), www(1), vault(1), https://trylepton.app/docs/apps.html

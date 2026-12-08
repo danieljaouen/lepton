@@ -104,6 +104,26 @@ defmodule Lepton.SoundTest do
     assert Sound.alsa_config(%{card: nil}) == ""
   end
 
+  # Calls in Firefox (Zoom, Meet): ALSA's default records from the
+  # Camera's microphone; without one it only plays, as before.
+  test "Firefox's ALSA default records from the microphone" do
+    card = %{index: 0, id: "PCH", playback: [0], software: false}
+    mic = %{card: 3, device: 0, name: "AK5370", kind: :plain}
+    plain = Sound.alsa_config(%{card: card})
+    assert plain =~ ~s(pcm.!default { type plug; slave.pcm "lepton_mix" })
+
+    conf = Sound.alsa_config(%{card: card, mic: mic})
+    assert conf =~ ~s(pcm.lepton_out { type plug; slave.pcm "lepton_mix" })
+    assert conf =~ ~s(pcm.!default { type asym; playback.pcm "lepton_out"; capture.pcm "lepton_mic" })
+    assert conf =~ ~s(pcm.lepton_snoop { type dsnoop; ipc_key 5382030;)
+    assert conf =~ ~s(slave { pcm "hw:3,0";)
+    assert length(String.split(conf, "pcm.!default")) == 2
+
+    # (no speakers, a microphone: it records)
+    assert Sound.alsa_config(%{card: nil, mic: mic}) =~ ~s(pcm.!default { type asym; capture.pcm "lepton_mic" })
+    assert Sound.alsa_config(%{card: nil, mic: nil}) == ""
+  end
+
   # Headphones connected while the Radio played: it stayed on the Mac's
   # speakers, at the headphones' gain (1.0, their volume being
   # bluealsa's), so at full volume. A stream now moves to where sound

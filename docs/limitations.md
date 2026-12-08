@@ -20,13 +20,13 @@ summary: What Lepton doesn't do yet.
   `/home`, `/root`, `/var/lib/lepton`, `/var/log` and your changes to
   `/etc`; changes elsewhere reset at boot.
 - Bluetooth in a VM needs a USB adapter (a Mac's built-in Bluetooth stays
-  with macOS; on the Mac itself, with the Asahi kernel, it's Lepton's); headset microphones for the Camera only; no file transfer or phones (see
+  with macOS; on the Mac itself, with the Asahi kernel, it's Lepton's); headset microphones for the Camera and Firefox only, and not on a Mac's own Bluetooth; no file transfer or phones (see
   [Bluetooth](bluetooth.html)).
 - [Macs with Apple silicon](apple-silicon.html), on the Mac itself: new and
   little tried; no external displays through USB-C, no GPU acceleration, installs go
   to an external drive, and a few native programs may not cope with the
   Asahi kernel's 16 KB pages.
-- Sound: recording only for the Camera's videos (see [Camera and microphone](camera.html)), and Lepton's own sounds (`beep`, `play`) don't
+- Sound: recording only for the Camera's videos (see [Camera and microphone](camera.html)) and calls in Firefox; no screen sharing in calls; and Lepton's own sounds (`beep`, `play`) don't
   mix with Firefox's (see [Sound](sound.html)).
 - Touchpads: tap-to-click, two-finger scrolling and dragging with the pad
   pressed (one finger or two) work; no tap-and-drag,

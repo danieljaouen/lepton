@@ -152,9 +152,14 @@ defmodule Lepton.Camera do
   microphones as the 32-bit floats they are (told 16 bits, the driver
   hands its floats over as they are: noise), anything else as it comes,
   converted.
+
+  A sound card's microphone is read through `dsnoop`, shared (System V
+  shared memory, as the speakers' `dmix`), so that several programs
+  hear it at once: the Camera recording while Firefox is in a call.
+  Opened directly, the first would have it and the next be told it's
+  busy. Firefox reads it as ALSA's `default` (`Lepton.Sound.alsa_config/1`).
   """
-  def mic_config(%{kind: :mac} = mic),
-    do: ~s(pcm.lepton_mic { type plug; slave { pcm "hw:#{mic.card},#{mic.device}"; format FLOAT_LE; channels 3; rate 48000 } }\n)
+  def mic_config(%{kind: :mac} = mic), do: snoop(mic, "format FLOAT_LE; channels 3; rate 48000; ")
 
   # (a Bluetooth microphone: bluez-alsa's plugin, from the Bluetooth app,
   # on the voice link: "sco")
@@ -167,7 +172,19 @@ defmodule Lepton.Camera do
     """
   end
 
-  def mic_config(mic), do: ~s(pcm.lepton_mic { type plug; slave { pcm "hw:#{mic.card},#{mic.device}" } }\n)
+  # (the card's own format, rate and channels: the nearest dsnoop's
+  # defaults, 48 kHz stereo, that it has)
+  def mic_config(mic), do: snoop(mic, "")
+
+  @doc false
+  def snoop_key(%{card: c, device: d}), do: 5_382_000 + c * 10 + d
+
+  defp snoop(mic, params) do
+    """
+    pcm.lepton_mic { type plug; slave.pcm "lepton_snoop" }
+    pcm.lepton_snoop { type dsnoop; ipc_key #{snoop_key(mic)}; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:#{mic.card},#{mic.device}"; #{params}period_size 1024; buffer_size 8192 } }
+    """
+  end
 
   @doc "How ffmpeg reads `mic` (`lepton_mic`), and the filter that makes one channel of its sound."
   def mic_input(%{kind: :mac}), do: {~w(-f alsa -thread_queue_size 1024 -channels 3 -sample_rate 48000 -i lepton_mic), "pan=mono|c0=0.333*c0+0.333*c1+0.333*c2,volume=40dB,highpass=f=120,alimiter=limit=0.95"}

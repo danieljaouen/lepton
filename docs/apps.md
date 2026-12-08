@@ -305,6 +305,27 @@ Firefox plays sound on the [sound card](sound.html) Lepton plays on, at
 the system volume. Set the volume with `volume`, the volume keys or the
 classic desktop's speaker.
 
+## Video calls: Zoom, Meet, Teams
+
+Calls work in Firefox, with your camera and microphone: Google Meet,
+Microsoft Teams, Jitsi and Zoom in the browser. Firefox asks the first
+time a site wants them; allow it. For **Zoom**, open the meeting link,
+and when Zoom offers to open its app, cancel and choose **Join from
+your browser**.
+
+Zoom's own Linux app (its download, and its Flatpak) is only for PCs
+(x86-64), not ARM64, so it doesn't run on Lepton; the browser is the way.
+
+The camera and microphone are the ones the [Camera](camera.html) uses:
+a microphone plugged in (a USB one) first, else a Bluetooth headset's,
+else a Mac's own. The Camera can record while you're in a call: both
+hear the microphone. One plugged in during a call is there for the next
+call, or when the site asks again.
+
+Not yet: sharing your screen (Firefox shares it through PipeWire, which
+Lepton doesn't have), and the internal microphones of a MacBook Pro 13"
+M1, which give silence: use a USB microphone or a headset.
+
 ## Spotify, Netflix and other DRM sites
 
 Spotify's web player, Netflix, Disney+, Amazon Prime Video and other

@@ -15,7 +15,8 @@ a USB webcam. Its biggest picture up to 1920x1080 is used (a Mac's:
 1280x720). The sound comes from a microphone plugged in (a USB one, a
 webcam's), else a connected Bluetooth headset's or speaker's (telephone
 quality), else a Mac's internal microphones, else a headset's on the
-headphone jack. Without one, videos have no sound.
+headphone jack. Without one, videos have no sound. Firefox uses the same camera and
+microphone in calls, and both can hear the microphone at once.
 
 The camera and the microphone are read, and the files written, by
 FFmpeg, an app: `sudo app install ffmpeg`.
@@ -60,4 +61,4 @@ A MacBook Pro 13" M1's internal microphones record silence for now.
 
 ## SEE ALSO
 
-play(1), volume(1), app(1)
+play(1), volume(1), app(1), firefox(1)

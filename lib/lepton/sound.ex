@@ -609,10 +609,17 @@ defmodule Lepton.Sound do
   defp publish(st) do
     st = bridge(st)
     card = with %{type: :bluetooth} = c <- current(st), %{pcm: pcm, loop: n} <- st.bridge, true <- pcm == c.pcm, do: Map.put(c, :loop, n), else: (c -> c)
-    status = %{volume: st.volume, muted: st.muted, card: card, cards: st.cards, chosen: st.chosen}
+    status = %{volume: st.volume, muted: st.muted, card: card, cards: st.cards, chosen: st.chosen, mic: mic()}
     if status != :persistent_term.get({__MODULE__, :status}, nil), do: :persistent_term.put({__MODULE__, :status}, status)
     refresh_alsa_config(status)
     st
+  end
+
+  # The microphone apps record from (Firefox: alsa_config/1): the Camera's.
+  defp mic do
+    Lepton.Camera.mic(ALSA.cards(), Map.get(Lepton.Bluetooth.summary(), :mics, []))
+  rescue
+    _ -> nil
   end
 
   # Headphones are where sound goes: their mixer runs (Lepton.Sound.Bridge),
@@ -678,8 +685,30 @@ defmodule Lepton.Sound do
   ALSA configuration for programs that use alsa-lib (Firefox): the default
   device is the default card, through `softvol` when its volume is
   Lepton's software control, so their sound follows the volume too.
+
+  It records from the microphone the Camera uses (`status`'s `mic`, from
+  `Lepton.Camera.mic/2`, read as `Lepton.Camera.mic_config/1` says), so
+  that calls in Firefox (Zoom, Meet, Teams) hear you: without it,
+  `default` only played, and pages found no microphone.
   """
   def alsa_config(status \\ status()) do
+    out = output_config(status)
+
+    case Map.get(status, :mic) do
+      nil -> out
+      mic when out == "" -> ~s(pcm.!default { type asym; capture.pcm "lepton_mic" }\n) <> mic_text(mic)
+      mic -> String.replace(out, "pcm.!default {", "pcm.lepton_out {", global: false) <> ~s(pcm.!default { type asym; playback.pcm "lepton_out"; capture.pcm "lepton_mic" }\n) <> mic_text(mic)
+    end
+  end
+
+  # (a Bluetooth microphone's names the Bluetooth app's plugin, which may be gone)
+  defp mic_text(mic) do
+    Lepton.Camera.mic_config(mic)
+  rescue
+    _ -> ""
+  end
+
+  defp output_config(status) do
     case status do
       # (headphones behind their mixer: as a card, so everything plays at once)
       %{card: %{type: :bluetooth, loop: n}} when is_integer(n) ->
