@@ -1207,7 +1207,7 @@ defmodule Lepton.PhotonTest do
         click.(x, y)
         click.(x, y)
         receive do
-          {:spawned, opts} -> send(self(), {:spawned, opts}) && true
+          {:spawned, opts} -> send(self(), {:spawned, opts}); true
         after
           1000 -> false
         end
@@ -1850,6 +1850,54 @@ defmodule Lepton.PhotonTest do
     assert :cancel = Task.await(task)
     {evs, _c} = events(c)
     refute Enum.any?(evs, &match?({_, "wl_keyboard", :key, [_, _, 1, _]}, &1))
+  end
+
+  test "sharing in calls: picking a window, a region or the screen, and their frames" do
+    {ph, _out, env} = start_photon()
+    win = window(env, 100, 60, Render.px(255, 0, 0))
+    [%{x: x, y: y}] = Photon.info(ph).windows
+    {cx, cy} = Render.content_origin(x, y)
+    {fw, fh} = Render.frame_size(100, 60)
+    keys = fn codes -> for {k, d} <- codes, do: Photon.input(ph, {:key, k, d}) end
+    pick = fn actions -> task = Task.async(fn -> Photon.pick_share(ph) end); Process.sleep(100); actions.(); Task.await(task) end
+    click = fn px, py -> Photon.input(ph, {:abs_px, px, py, 0}); Photon.input(ph, {:button, 0x110, true}); Photon.input(ph, {:button, 0x110, false}) end
+
+    # A click on a window: that window.
+    assert {:ok, {:window, key, _title}} = pick.(fn -> click.(cx + 5, cy + 5) end)
+    assert {:ok, {^x, ^y, ^fw, ^fh}} = Photon.window_rect(ph, key)
+    Photon.sync(ph)
+    {^fw, ^fh, pixels} = Photon.frame(ph, {:window, key})
+    px = IO.iodata_to_binary(pixels)
+    assert byte_size(px) == fw * fh * 4
+    # (blue, green, red: the window's red, inside its frame)
+    off = ((cy - y + 2) * fw + (cx - x + 2)) * 4
+    assert <<0, 0, 255>> = binary_part(px, off, 3)
+
+    # A click on the desktop, or Enter: the whole screen; a drag: a region; Esc: nothing.
+    assert {:ok, :screen} = pick.(fn -> click.(600, 300) end)
+    assert {:ok, :screen} = pick.(fn -> keys.([{28, true}, {28, false}]) end)
+
+    assert {:ok, {:rect, ^cx, ^cy, 20, 10}} =
+             pick.(fn ->
+               Photon.input(ph, {:abs_px, cx, cy, 0})
+               Photon.input(ph, {:button, 0x110, true})
+               Photon.input(ph, {:abs_px, cx + 19, cy + 9, 0})
+               Photon.input(ph, {:button, 0x110, false})
+             end)
+
+    assert :cancel = pick.(fn -> keys.([{1, true}, {1, false}]) end)
+    assert {20, 10, rect} = Photon.frame(ph, {:rect, cx, cy, 20, 10})
+    assert <<0, 0, 255, _>> = binary_part(IO.iodata_to_binary(rect), 0, 4)
+    assert {640, 400, _} = Photon.frame(ph, :screen)
+
+    # The window got none of it: neither the clicks nor Enter.
+    {evs, _c} = events(win.c)
+    refute Enum.any?(evs, &match?({_, "wl_pointer", :button, _}, &1))
+    refute Enum.any?(evs, &match?({_, "wl_keyboard", :key, [_, _, 28, _]}, &1))
+
+    # A window gone: no frame, no place.
+    assert Photon.frame(ph, {:window, {:nobody, 1}}) == nil
+    assert Photon.window_rect(ph, {:nobody, 1}) == :error
   end
 
   test "the screenshot command: needs the desktop; options; saves in ~/Pictures or FILE" do

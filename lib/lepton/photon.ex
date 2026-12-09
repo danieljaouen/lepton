@@ -257,11 +257,25 @@ defmodule Lepton.Photon do
   def screenshot(server), do: GenServer.call(server, :screenshot, 30_000)
 
   @doc """
-  The screen as it is now, for sharing it (`Lepton.ScreenCast`): `{w, h,
-  rows}`, the rows 4 bytes a pixel (blue, green, red, then a byte that
-  doesn't count), as iodata. What's on the screen already, not repainted.
+  What's on the screen now, for sharing it (`Lepton.ScreenCast`): `{w, h,
+  pixels}`, 4 bytes a pixel (blue, green, red, then a byte that doesn't
+  count), as iodata; what's there already, not repainted. `source` is
+  `:screen`, `{:window, key}` (the window with its frame, where it is
+  now, as it shows: what's over it too; nil while it's minimized or
+  gone) or `{:rect, x, y, w, h}`. What's off the screen is black.
   """
-  def frame(server), do: GenServer.call(server, :frame, 5_000)
+  def frame(server, source \\ :screen), do: GenServer.call(server, {:frame, source}, 5_000)
+
+  @doc """
+  Let the user pick what to share in a call (`Lepton.Photon.ScreenCastPortal`):
+  a click on a window takes it, a drag a region, Enter (or a click on the
+  desktop) the whole screen. Returns `{:ok, :screen}`, `{:ok, {:window,
+  key, title}}`, `{:ok, {:rect, x, y, w, h}}`, or `:cancel` (Esc).
+  """
+  def pick_share(server), do: GenServer.call(server, :pick_share, :infinity)
+
+  @doc "A window's place on the desktop, with its frame: `{:ok, {x, y, w, h}}`, or `:error` (gone)."
+  def window_rect(server, key), do: GenServer.call(server, {:window_rect, key})
 
   @doc """
   A screenshot of `target` as a PNG: `:screen` (the whole desktop),
@@ -482,7 +496,27 @@ defmodule Lepton.Photon do
     {:reply, Output.png(Screen.read(st.output, 0, 0, w, h), w, h), st}
   end
 
-  def handle_call(:frame, _from, st) do
+  def handle_call({:frame, {:window, key}}, _from, st) do
+    case {window(st, key), surface(st, key)} do
+      {%Win{minimized: false} = win, %Surface{} = s} ->
+        {x, y, w, h} = window_rect(st, win, s)
+        {:reply, {w, h, Screen.read(st.output, x, y, w, h)}, st}
+
+      _ ->
+        {:reply, nil, st}
+    end
+  end
+
+  def handle_call({:window_rect, key}, _from, st) do
+    case {window(st, key), surface(st, key)} do
+      {%Win{} = win, %Surface{} = s} -> {:reply, {:ok, window_rect(st, win, s)}, st}
+      _ -> {:reply, :error, st}
+    end
+  end
+
+  def handle_call({:frame, {:rect, x, y, w, h}}, _from, st), do: {:reply, {w, h, Screen.read(st.output, x, y, w, h)}, st}
+
+  def handle_call({:frame, :screen}, _from, st) do
     %{width: w, height: h} = st.output
 
     # (one display showing the whole desktop, as usual: its pixels as they
@@ -506,6 +540,12 @@ defmodule Lepton.Photon do
     if st.selecting,
       do: {:reply, {:error, "a region is already being picked"}, st},
       else: {:noreply, start_selecting(st, from)}
+  end
+
+  def handle_call(:pick_share, from, st) do
+    if st.selecting,
+      do: {:reply, {:error, "something is already being picked"}, st},
+      else: {:noreply, start_selecting(st, {:share, from})}
   end
 
   def handle_call(:displays, _from, st), do: {:reply, displays_info(st.output), st}
@@ -2793,6 +2833,9 @@ defmodule Lepton.Photon do
   # Esc while picking a region: no screenshot.
   defp key(%{selecting: %{}} = st, @key_esc, true), do: %{st | consumed: MapSet.put(st.consumed, @key_esc)} |> finish_selecting(:cancel)
 
+  # Enter while picking what to share: the whole screen.
+  defp key(%{selecting: %{to: {:share, _}}} = st, @key_return, true), do: %{st | consumed: MapSet.put(st.consumed, @key_return)} |> finish_selecting({:pick, :screen})
+
   defp key(st, code, pressed?) do
     korean? = st.kb.current == "ko"
 
@@ -3347,7 +3390,14 @@ defmodule Lepton.Photon do
   # screenshot is taken and saved as with Print).
   defp start_selecting(st, to) do
     st = damage_overlays(st)
-    %{st | selecting: %{to: to, start: nil, rect: nil}} |> show_notice("Drag to pick a region, or click a window (Esc: cancel)")
+
+    text =
+      case to do
+        {:share, _} -> "Share in the call: click a window, drag a region, or press Enter for the whole screen (Esc: cancel)"
+        _ -> "Drag to pick a region, or click a window (Esc: cancel)"
+      end
+
+    %{st | selecting: %{to: to, start: nil, rect: nil}} |> show_notice(text)
   end
 
   defp select_motion(%{selecting: %{start: nil}} = st), do: st
@@ -3369,18 +3419,17 @@ defmodule Lepton.Photon do
   defp select_button(%{selecting: %{start: start}} = st, @btn_left, false) when start != nil do
     {_, _, w, h} = rect = Shot.rect(start, st.pointer)
 
-    # A click, not a drag: the window under the pointer (or the display).
-    rect =
-      if w < 4 and h < 4 do
-        case under_pointer(st) do
-          {win, _, _} -> window_rect(st, win, surface(st, win.key))
-          nil -> Screen.rect_at(st.output, st.pointer)
-        end
-      else
-        rect
-      end
+    click? = w < 4 and h < 4
 
-    finish_selecting(st, Shot.clip(rect, st.output.width, st.output.height) || :cancel)
+    case {st.selecting.to, click? && under_pointer(st)} do
+      # Sharing, a click: the window under the pointer, or the whole screen.
+      {{:share, _}, {win, _, _}} -> finish_selecting(st, {:pick, {:window, win.key, (surface(st, win.key) || %{title: nil}).title || ""}})
+      {{:share, _}, nil} -> finish_selecting(st, {:pick, :screen})
+      # A click, not a drag: the window under the pointer (or the display).
+      {_, {win, _, _}} -> finish_selecting(st, Shot.clip(window_rect(st, win, surface(st, win.key)), st.output.width, st.output.height) || :cancel)
+      {_, nil} -> finish_selecting(st, Shot.clip(Screen.rect_at(st.output, st.pointer), st.output.width, st.output.height) || :cancel)
+      {_, false} -> finish_selecting(st, Shot.clip(rect, st.output.width, st.output.height) || :cancel)
+    end
   end
 
   # Another button cancels.
@@ -3393,6 +3442,10 @@ defmodule Lepton.Photon do
     st = %{st | selecting: nil} |> schedule()
 
     case {to, result} do
+      # (sharing: what was picked; a dragged region as a rectangle)
+      {{:share, from}, :cancel} -> tap(st, fn _ -> GenServer.reply(from, :cancel) end)
+      {{:share, from}, {:pick, target}} -> tap(st, fn _ -> GenServer.reply(from, {:ok, target}) end)
+      {{:share, from}, {x, y, w, h}} -> tap(st, fn _ -> GenServer.reply(from, {:ok, {:rect, x, y, w, h}}) end)
       {:key, :cancel} -> show_notice(st, "Screenshot canceled")
       {:key, rect} -> shoot(st, Tuple.insert_at(rect, 0, :rect))
       {from, :cancel} -> tap(st, fn _ -> GenServer.reply(from, :cancel) end)

@@ -13,18 +13,25 @@ defmodule Lepton.Photon.ScreenCastPortal do
 
     * `CreateSession`, `SelectSources`, `Start`: each answers with a
       request's path, then its result as that request's `Response`
-      signal, as portals do. `Start` shares the whole screen (Lepton has
-      one: there's nothing to pick), says so in a notice, and answers
-      with the PipeWire node to read.
+      signal, as portals do. `Start` lets you pick what to share on the
+      desktop (`Lepton.Photon.pick_share/1`: a window, a region, or the
+      whole screen; Esc cancels), shares it (`Lepton.ScreenCast`), says
+      so in a notice, and answers with the PipeWire node to read. When
+      the app asked for monitors only, a window picked is shared as the
+      region it covers.
     * `OpenPipeWireRemote`: a connection to that PipeWire, as a file
       descriptor (`Lepton.DBus` passes it).
     * The session's `Close` (`org.freedesktop.portal.Session`), and the
       app leaving the bus, end its sharing.
-    * The properties: `AvailableSourceTypes` (the screen),
+    * The properties: `AvailableSourceTypes` (monitors and windows),
       `AvailableCursorModes`, `version`.
 
-  Firefox has asked you which screen to share by then (its own prompt):
-  that's the consent. The notice says the screen is being shared.
+  Firefox has asked you whether to share by then (its own prompt), and
+  the picker asks what: that's the consent. The notice says what is
+  being shared.
+
+  Options of `ensure/3`, for the tests: `pick` (a function standing in
+  for the picker), and what `Lepton.ScreenCast.start/1` takes.
   """
 
   use GenServer
@@ -39,8 +46,9 @@ defmodule Lepton.Photon.ScreenCastPortal do
   @request "org.freedesktop.portal.Request"
   @props "org.freedesktop.DBus.Properties"
 
-  # source types: 1 a monitor; cursor modes: 1 hidden, 2 in the picture
+  # source types: 1 a monitor, 2 a window; cursor modes: 1 hidden, 2 in the picture
   @monitor 1
+  @window 2
   @cursor_modes 3
   @version 4
 
@@ -73,20 +81,44 @@ defmodule Lepton.Photon.ScreenCastPortal do
   @doc "The ScreenCast interface's properties."
   def properties do
     %{
-      "AvailableSourceTypes" => {:variant, "u", @monitor},
+      "AvailableSourceTypes" => {:variant, "u", @monitor + @window},
       "AvailableCursorModes" => {:variant, "u", @cursor_modes},
       "version" => {:variant, "u", @version}
     }
   end
 
-  @doc "`Start`'s results: the stream, PipeWire's node `node` of the screen, `w` x `h`."
-  def streams(node, w, h) do
+  @doc "`Start`'s results: the stream, PipeWire's node `node`, `w` x `h`, of a monitor (`type` 1) or a window (2)."
+  def streams(node, w, h, type \\ @monitor) do
     %{
       "streams" =>
         {:variant, "a(ua{sv})",
-         [{node, %{"source_type" => {:variant, "u", @monitor}, "position" => {:variant, "(ii)", {0, 0}}, "size" => {:variant, "(ii)", {w, h}}}}]}
+         [{node, %{"source_type" => {:variant, "u", type}, "position" => {:variant, "(ii)", {0, 0}}, "size" => {:variant, "(ii)", {w, h}}}}]}
     }
   end
+
+  @doc """
+  What to share, from the picker's answer and the source types the app
+  asked for (`SelectSources`' `types`, a mask; nil: monitors): `{source,
+  source_type, what}` (`what` for the notice), or `:cancel`. A window,
+  when only monitors were asked for, is shared as the region it covers
+  (`window_rect`, its place now).
+  """
+  def source(picked, types, window_rect \\ fn _ -> nil end)
+  def source(:cancel, _types, _), do: :cancel
+  def source({:ok, :screen}, _types, _), do: {:screen, @monitor, "your screen"}
+  def source({:ok, {:rect, x, y, w, h}}, _types, _), do: {{:rect, x, y, w, h}, @monitor, "part of your screen"}
+
+  def source({:ok, {:window, key, title}}, types, window_rect) do
+    what = if title in [nil, ""], do: "a window", else: "the window “#{title}”"
+
+    cond do
+      Bitwise.band(types || @monitor, @window) != 0 -> {{:window, key}, @window, what}
+      r = window_rect.(key) -> {Tuple.insert_at(r, 0, :rect), @monitor, what}
+      true -> {:screen, @monitor, "your screen"}
+    end
+  end
+
+  def source(_other, _types, _), do: :cancel
 
   # -- the server ------------------------------------------------------------------------------------
 
@@ -120,6 +152,38 @@ defmodule Lepton.Photon.ScreenCastPortal do
     {:noreply, Enum.reduce(gone, st, &close_session(&2, &1))}
   end
 
+  # What you picked: shared (sharing is the portal's, ended with the session).
+  def handle_info({:picked, session, request, picked}, st) do
+    case Map.get(st.sessions, session) do
+      nil ->
+        {:noreply, st}
+
+      s ->
+        s = %{s | picking: false}
+
+        case source(picked, s.types, &window_rect/1) do
+          :cancel ->
+            # (1: the user canceled)
+            respond(st, request, s.sender, 1, %{})
+            {:noreply, put_in(st.sessions[session], s)}
+
+          {source, type, what} ->
+            case Lepton.ScreenCast.start(Keyword.merge([user: st.user, source: source], st.opts)) do
+              {:ok, info} ->
+                respond(st, request, s.sender, 0, streams(info.node, info.width, info.height, type))
+                notice("Sharing #{what}", "A call in Firefox sees it until you stop sharing there.")
+                {:noreply, put_in(st.sessions[session], %{s | sharing: true, source: source, what: what})}
+
+              {:error, reason} ->
+                Logger.warning("screen sharing: #{reason}")
+                notice("Your screen can't be shared", reason)
+                respond(st, request, s.sender, 2, %{})
+                {:noreply, put_in(st.sessions[session], s)}
+            end
+        end
+    end
+  end
+
   def handle_info({:DOWN, _, :process, conn, _}, %{conn: conn} = st), do: {:stop, :normal, st}
   def handle_info(_msg, st), do: {:noreply, st}
 
@@ -148,34 +212,49 @@ defmodule Lepton.Photon.ScreenCastPortal do
     me = self()
     DBus.export(st.conn, session, fn member, args, m -> GenServer.call(me, {:method, member, args, m}, 60_000) end)
     respond(st, request, sender, 0, %{"session_handle" => {:variant, "s", session}})
-    {{:reply, "o", [request]}, put_in(st.sessions[session], %{sender: sender, sharing: false, remote: nil})}
+    {{:reply, "o", [request]}, put_in(st.sessions[session], %{sender: sender, sharing: false, picking: false, source: nil, what: nil, types: nil, remote: nil})}
   end
 
   defp method(@screencast, "SelectSources", [session, options], msg, st) do
     request = request_path(msg[:sender], options)
-    respond(st, request, msg[:sender], if(Map.has_key?(st.sessions, session), do: 0, else: 2), %{})
-    {{:reply, "o", [request]}, st}
-  end
 
-  defp method(@screencast, "Start", [session, _parent, options], msg, st) do
-    request = request_path(msg[:sender], options)
-
-    s = Map.get(st.sessions, session)
-
-    case s && !s.sharing && Lepton.ScreenCast.start(Keyword.merge([user: st.user], st.opts)) do
-      v when v in [nil, false] ->
-        # (no such session, or it's sharing already)
+    case Map.get(st.sessions, session) do
+      nil ->
         respond(st, request, msg[:sender], 2, %{})
         {{:reply, "o", [request]}, st}
 
-      {:ok, info} ->
-        respond(st, request, msg[:sender], 0, streams(info.node, info.width, info.height))
-        notice("Sharing your screen", "A call in Firefox sees your screen until you stop sharing there.")
-        {{:reply, "o", [request]}, put_in(st.sessions[session], %{s | sharing: true})}
+      s ->
+        respond(st, request, msg[:sender], 0, %{})
+        {{:reply, "o", [request]}, put_in(st.sessions[session], %{s | types: options["types"]})}
+    end
+  end
 
-      {:error, reason} ->
-        Logger.warning("screen sharing: #{reason}")
-        notice("Your screen can't be shared", reason)
+  # The picker waits on you: it runs on its own, and the answer comes
+  # later (`:picked`), as the request's Response.
+  defp method(@screencast, "Start", [session, _parent, options], msg, st) do
+    request = request_path(msg[:sender], options)
+
+    case Map.get(st.sessions, session) do
+      %{sharing: false, picking: false} = s ->
+        me = self()
+        pick = st.opts[:pick] || fn -> Lepton.Photon.pick_share(Lepton.Photon) end
+
+        spawn(fn ->
+          picked =
+            try do
+              pick.()
+            catch
+              # (no desktop to pick on: the screen)
+              :exit, _ -> {:ok, :screen}
+            end
+
+          send(me, {:picked, session, request, picked})
+        end)
+
+        {{:reply, "o", [request]}, put_in(st.sessions[session], %{s | picking: true})}
+
+      _ ->
+        # (no such session, or it's sharing already)
         respond(st, request, msg[:sender], 2, %{})
         {{:reply, "o", [request]}, st}
     end
@@ -183,7 +262,7 @@ defmodule Lepton.Photon.ScreenCastPortal do
 
   defp method(@screencast, "OpenPipeWireRemote", [session, _options], _msg, st) do
     with %{sharing: true} = s <- Map.get(st.sessions, session),
-         %{socket: path} <- Lepton.ScreenCast.info(),
+         %{socket: path} <- Lepton.ScreenCast.info(s.source),
          {:ok, sock} <- :socket.open(:local, :stream, :default),
          :ok <- :socket.connect(sock, %{family: :local, path: path}),
          {:ok, fd} <- :socket.getopt(sock, {:otp, :fd}) do
@@ -216,12 +295,24 @@ defmodule Lepton.Photon.ScreenCastPortal do
       {s, sessions} ->
         if s.remote, do: :socket.close(s.remote)
         if s.sharing do
-          Lepton.ScreenCast.stop()
-          notice("Stopped sharing your screen", "The call no longer sees your screen.")
+          Lepton.ScreenCast.stop(s.source)
+          notice("Stopped sharing #{s.what}", "The call no longer sees it.")
         end
         send(st.conn, {:dbus_send, %{type: :signal, path: path, interface: @session, member: "Closed", destination: s.sender, signature: "a{sv}", body: [%{}]}})
         %{st | sessions: sessions}
     end
+  end
+
+  # A window's place on the desktop now (for one shared as a region).
+  defp window_rect(key) do
+    with photon when photon != nil <- Process.whereis(Lepton.Photon),
+         {:ok, {x, y, w, h}} <- Lepton.Photon.window_rect(photon, key) do
+      {x, y, w, h}
+    else
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
   end
 
   defp notice(summary, body) do

@@ -325,11 +325,24 @@ call, or when the site asks again.
 
 ### Sharing your screen
 
-**Share screen** (Meet's "Present now", Zoom's "Share Screen") shares
-the whole desktop: when Firefox asks what to share, pick the screen and
-**Allow**. A notice says your screen is being shared, and it stays
-shared until you stop sharing in the call (or close the tab, or
-Firefox). The call sees what you see, about ten times a second.
+**Share screen** (Meet's "Present now", Zoom's "Share Screen"): when
+Firefox asks, choose to share a window or the screen and **Allow**.
+Then the desktop asks what to share:
+
+| To share | Do |
+|---|---|
+| one window | click it |
+| part of the screen | drag across it |
+| the whole screen | press Enter, or click the desktop |
+| nothing | press Esc |
+
+A notice says what is being shared, and it stays shared until you stop
+sharing in the call (or close the tab, or Firefox). The call sees it
+about ten times a second, as you see it. A shared window follows the
+window when you move it, shows what is over it, and shows nothing while
+minimized. Change the screen's resolution, or resize a shared window,
+and the call goes on at the new size, a moment later. (A tab of
+Firefox's own, shared from Firefox's list, needs none of this.)
 
 Firefox reads a shared screen from PipeWire, as on other Linux desktops:
 Lepton runs PipeWire (it comes with Firefox) while the screen is shared,
@@ -339,9 +352,8 @@ Firefox, and in place the time after (or at once: `sudo app update
 firefox`, with Firefox closed). If sharing fails, the notice says why,
 and `~/.cache/lepton/screen-cast.log` has PipeWire's own words.
 
-Not yet: sharing one window rather than the whole screen, and the
-internal microphones of a MacBook Pro 13" M1, which give silence: use a
-USB microphone or a headset.
+Not yet: the internal microphones of a MacBook Pro 13" M1, which give
+silence: use a USB microphone or a headset.
 
 ## Spotify, Netflix and other DRM sites
 

@@ -34,8 +34,12 @@ restart Firefox. See widevine(1).
 
 Video calls (Zoom, Meet, Teams) work in Firefox with the camera and the
 microphone camera(1) uses; for Zoom, choose "Join from your browser".
-Sharing your screen in a call shares the whole desktop, through
-PipeWire (which comes with Firefox), until you stop sharing there.
+Sharing your screen in a call goes through PipeWire (which comes with
+Firefox): once Firefox asks, the desktop asks what to share. Click a
+window, drag across part of the screen, or press Enter for the whole
+screen (Esc: nothing). It stays shared until you stop sharing there,
+and goes on at the new size when the screen or the window changes
+size.
 
 ## OPTIONS
 
@@ -54,7 +58,7 @@ PipeWire (which comes with Firefox), until you stop sharing there.
   `firefox --tor` uses (its `user.js` is written at each start).
 - `$XDG_RUNTIME_DIR/bus`: Firefox's session bus, while it runs.
 - `~/.cache/lepton/screen-cast.log`: PipeWire's and GStreamer's output
-  while the screen is shared.
+  while something is shared.
 
 ## EXAMPLES
 

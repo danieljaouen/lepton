@@ -107,7 +107,7 @@ defmodule Lepton.GpgTest do
     # A changed message: refused.
     {bin, 0, _} = gpg("--batch --passphrase apw -s -e -r alice@lepton.test", alice, stdin: "x\n")
     n = byte_size(bin) - 30
-    <<head::binary-size(n), b, tail::binary>> = bin
+    <<head::binary-size(^n), b, tail::binary>> = bin
     assert {_, 2, _} = gpg("--batch --passphrase apw -d", alice, stdin: head <> <<Bitwise.bxor(b, 1)>> <> tail)
 
     # Symmetric, an existing file not overwritten without --yes.
