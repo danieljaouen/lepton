@@ -57,7 +57,7 @@ defmodule Lepton.Camera do
   @doc "The first camera, or nil."
   def default, do: List.first(devices())
 
-  @doc "Let programs running as the user (the Camera app's ffmpeg) open the cameras."
+  @doc "Let programs running as the user (the Camera app's ffmpeg, Firefox in a call) open the cameras: `Lepton.Sound` does it at every tick, for cameras plugged in later too."
   def share do
     Sound.share("/dev/video*")
     Sound.share("/dev/media*")

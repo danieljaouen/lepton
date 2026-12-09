@@ -499,6 +499,9 @@ defmodule Lepton.Sound do
     # too: every card's, those only for recording (a Mac's microphones)
     # and those that come later included.
     share("/dev/snd/*")
+    # The cameras too, for Firefox's calls: until the Camera had run
+    # once, they were root's only, and Meet said "Camera not found".
+    Lepton.Camera.share()
 
     if Enum.map(found, &{&1.index, &1.id}) == Enum.map(st.cards, &{&1.index, &1.id}) do
       # (and the headphones' mixer, started again if it stopped)
