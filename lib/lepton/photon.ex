@@ -257,6 +257,13 @@ defmodule Lepton.Photon do
   def screenshot(server), do: GenServer.call(server, :screenshot, 30_000)
 
   @doc """
+  The screen as it is now, for sharing it (`Lepton.ScreenCast`): `{w, h,
+  rows}`, the rows 4 bytes a pixel (blue, green, red, then a byte that
+  doesn't count), as iodata. What's on the screen already, not repainted.
+  """
+  def frame(server), do: GenServer.call(server, :frame, 5_000)
+
+  @doc """
   A screenshot of `target` as a PNG: `:screen` (the whole desktop),
   `:window` (the focused window, with its frame), `{:display, n}` or
   `{:rect, x, y, w, h}` (cut to the desktop). Returns `{:ok, png, {x, y,
@@ -473,6 +480,21 @@ defmodule Lepton.Photon do
     st = repaint(st)
     %{width: w, height: h} = st.output
     {:reply, Output.png(Screen.read(st.output, 0, 0, w, h), w, h), st}
+  end
+
+  def handle_call(:frame, _from, st) do
+    %{width: w, height: h} = st.output
+
+    # (one display showing the whole desktop, as usual: its pixels as they
+    # are, in one piece; ten times a second, a row at a time would make
+    # tens of megabytes of garbage here, in the compositor)
+    frame =
+      case st.output.displays do
+        [%{out: out, rect: {0, 0, ^w, ^h}, origin: {0, 0}, scale: {1, 1}}] -> Output.read(out, 0, 0, w, h)
+        _ -> Screen.read(st.output, 0, 0, w, h)
+      end
+
+    {:reply, {w, h, frame}, st}
   end
 
   def handle_call({:capture, target}, _from, st) do

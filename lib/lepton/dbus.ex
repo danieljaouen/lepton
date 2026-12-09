@@ -11,6 +11,10 @@ defmodule Lepton.DBus do
     * `export/3` serves an object path: method calls to it go to a
       function `(member, args, message) -> {:reply, signature, values} |
       {:error, name, text}` (Lepton's Bluetooth pairing agent is one).
+      A reply may carry file descriptors, `{:reply, signature, values,
+      fds}`: an `h` value is an index into `fds`. It takes a connection
+      made with `unix_fds: true`, which asks the bus to pass them (the
+      screen-sharing portal hands Firefox its PipeWire connection so).
 
   Authentication is `EXTERNAL`: the bus knows who we are from the socket.
   """
@@ -25,7 +29,10 @@ defmodule Lepton.DBus do
 
   def system_bus, do: @system_bus
 
-  def connect(path \\ @system_bus, opts \\ []), do: GenServer.start(__MODULE__, path, opts)
+  def connect(path \\ @system_bus, opts \\ []) do
+    {fds, opts} = Keyword.pop(opts, :unix_fds, false)
+    GenServer.start(__MODULE__, {path, fds}, opts)
+  end
   def close(conn), do: GenServer.stop(conn)
 
   @doc "Call `interface.member` on `path` of `dest` with `args` (by `signature`)."
@@ -65,10 +72,10 @@ defmodule Lepton.DBus do
   # -- the connection ---------------------------------------------------------------------------------
 
   @impl true
-  def init(path) do
+  def init({path, fds?}) do
     with {:ok, sock} <- :socket.open(:local, :stream, :default),
          :ok <- :socket.connect(sock, %{family: :local, path: path}),
-         :ok <- auth(sock) do
+         :ok <- auth(sock, fds?) do
       me = self()
       reader = spawn_link(fn -> read_loop(sock, me) end)
       st = %{sock: sock, reader: reader, serial: 1, pending: %{}, subscribers: [], exports: %{}, buf: "", name: nil}
@@ -79,8 +86,9 @@ defmodule Lepton.DBus do
     end
   end
 
-  # SASL: a NUL byte, then AUTH EXTERNAL with our uid in hex.
-  defp auth(sock) do
+  # SASL: a NUL byte, then AUTH EXTERNAL with our uid in hex (and, to pass
+  # file descriptors, NEGOTIATE_UNIX_FD).
+  defp auth(sock, fds?) do
     uid = case File.read("/proc/self/status") do
       {:ok, text} -> (Regex.run(~r/^Uid:\s+(\d+)/m, text) || [nil, "0"]) |> List.last()
       _ -> "0"
@@ -88,11 +96,24 @@ defmodule Lepton.DBus do
 
     with :ok <- :socket.send(sock, <<0>> <> "AUTH EXTERNAL " <> Base.encode16(uid, case: :lower) <> "\r\n"),
          {:ok, "OK " <> _} <- :socket.recv(sock, 0, 5000),
+         :ok <- negotiate_fds(sock, fds?),
          :ok <- :socket.send(sock, "BEGIN\r\n") do
       :ok
     else
       {:ok, other} -> {:error, {:auth, String.trim(other)}}
       err -> err
+    end
+  end
+
+  defp negotiate_fds(_sock, false), do: :ok
+
+  defp negotiate_fds(sock, true) do
+    with :ok <- :socket.send(sock, "NEGOTIATE_UNIX_FD\r\n") do
+      case :socket.recv(sock, 0, 5000) do
+        {:ok, "AGREE_UNIX_FD" <> _} -> :ok
+        {:ok, other} -> {:error, {:unix_fds, String.trim(other)}}
+        err -> err
+      end
     end
   end
 
@@ -109,7 +130,14 @@ defmodule Lepton.DBus do
 
   defp send_msg(st, msg, waiter) do
     serial = st.serial
-    :socket.send(st.sock, Wire.message(Map.put(msg, :serial, serial)))
+    {fds, msg} = Map.pop(msg, :fds, [])
+    msg = if fds == [], do: msg, else: Map.put(msg, :unix_fds, length(fds))
+    bytes = Wire.message(Map.put(msg, :serial, serial))
+
+    if fds == [],
+      do: :socket.send(st.sock, bytes),
+      else: Lepton.Wayland.Conn.send_data(st.sock, bytes, fds)
+
     pending = if waiter, do: Map.put(st.pending, serial, waiter), else: st.pending
     %{st | serial: serial + 1, pending: pending}
   end
@@ -172,6 +200,7 @@ defmodule Lepton.DBus do
       out =
         case reply do
           {:reply, sig, values} -> Map.merge(base, %{type: :method_return, signature: sig, body: values})
+          {:reply, sig, values, fds} -> Map.merge(base, %{type: :method_return, signature: sig, body: values, fds: fds})
           {:error, name, text} -> Map.merge(base, %{type: :error, error_name: name, signature: "s", body: [text]})
         end
 

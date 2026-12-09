@@ -43,12 +43,18 @@ defmodule Lepton.Apps do
       # decoder can't: it was packed with a 256 MB dictionary).
       # libudev-zero: libudev without a udev daemon, which Firefox loads to
       # find security keys (Lepton's passkeys are one: Lepton.Passkeys).
-      packages: ["firefox", "font-dejavu", "icu-data-en", "dbus", "gcompat", "xz", "libudev-zero"] ++ @asian_fonts,
+      # PipeWire and GStreamer: sharing the screen in calls (Firefox reads
+      # it from PipeWire; GStreamer puts Photon's frames there:
+      # Lepton.ScreenCast). Without their session manager (WirePlumber),
+      # libcamera and the like: Lepton links the stream itself.
+      packages:
+        ["firefox", "font-dejavu", "icu-data-en", "dbus", "gcompat", "xz", "libudev-zero"] ++
+          ["pipewire", "pipewire-tools", "gstreamer-tools", "gst-plugins-base", "gst-plugin-pipewire"] ++ @asian_fonts,
       # 3.24's gdk-pixbuf decodes images through glycin, whose loaders run
       # in a bubblewrap sandbox at fixed paths; 3.23's (2.44 too) has its own.
       pins: %{"gdk-pixbuf" => "v3.23"},
       # (FFmpeg's libavcodec is linked with its encoders' libraries too: they stay in.)
-      exclude: ~r/^(mesa.*|llvm.*|spirv-.*|busybox.*|bubblewrap|pkgconf|libxshmfence|libxxf86vm|mkfontscale)$/,
+      exclude: ~r/^(mesa.*|llvm.*|spirv-.*|busybox.*|bubblewrap|pkgconf|libxshmfence|libxxf86vm|mkfontscale|wireplumber.*|libcamera.*|libpisp|roc-toolkit-libs|avahi-libs|lua5\.4-libs)$/,
       exe: "usr/lib/firefox/firefox",
       gtk: true,
       bus: true,
@@ -890,6 +896,7 @@ defmodule Lepton.Apps do
       "LANG" => base["LANG"] || "C.UTF-8"
     })
     |> then(&if(icu, do: Map.put(&1, "ICU_DATA", icu), else: &1))
+    |> pipewire_env(prefix)
     |> qt_env(prefix)
     # OpenSSL's providers (legacy.so), where the app has them: without,
     # Python (yt-dlp) warned that the legacy provider failed to load.
@@ -900,6 +907,22 @@ defmodule Lepton.Apps do
     # yt-dlp failed with "unable to get local issuer certificate".
     |> then(&if(&1["SSL_CERT_FILE"] || !File.exists?(@system_certs), do: &1, else: Map.put(&1, "SSL_CERT_FILE", @system_certs)))
     |> gpu_env(prefix)
+  end
+
+  # PipeWire's plugins and configuration, where the app has them (Firefox,
+  # to read a shared screen), and the session's type: libwebrtc shares a
+  # screen through PipeWire only when XDG_SESSION_TYPE says Wayland.
+  defp pipewire_env(env, prefix) do
+    if File.dir?(Path.join(prefix, "usr/lib/spa-0.2")) do
+      Map.merge(env, %{
+        "SPA_PLUGIN_DIR" => Path.join(prefix, "usr/lib/spa-0.2"),
+        "PIPEWIRE_MODULE_DIR" => Path.join(prefix, "usr/lib/pipewire-0.3"),
+        "PIPEWIRE_CONFIG_DIR" => Path.join(prefix, "usr/share/pipewire"),
+        "XDG_SESSION_TYPE" => "wayland"
+      })
+    else
+      env
+    end
   end
 
   # Qt (Wireshark): its plugins and QML modules are in the app's folder,
@@ -984,6 +1007,8 @@ defmodule Lepton.Apps do
         daemon = if bus && bus.start, do: start_bus(bus, user, home)
         # Its notifications show on the desktop (Lepton.Photon.NotifyBus).
         if bus, do: Lepton.Photon.NotifyBus.ensure(bus.path)
+        # And it can share the screen in calls (Lepton.Photon.ScreenCastPortal).
+        if bus && File.exists?(Path.join(prefix, "usr/bin/pipewire")), do: Lepton.Photon.ScreenCastPortal.ensure(bus.path, user)
         port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: home, env: charlists(env)])
         status = relay(port, out)
         if daemon, do: stop_bus(daemon, bus)

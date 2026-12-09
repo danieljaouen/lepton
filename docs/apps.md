@@ -48,8 +48,9 @@ root's own profile in `/root`.
 
 `app install firefox` reads the package index of
 [Alpine Linux](https://alpinelinux.org/) 3.24, follows Firefox's
-dependencies (GTK, fonts, FFmpeg's video decoders, and so on: about 121
-packages), downloads them over HTTPS (about 266 MB) and unpacks them into
+dependencies (GTK, fonts, FFmpeg's video decoders, PipeWire for sharing
+the screen, and so on: about 147 packages), downloads them over HTTPS
+(about 262 MB) and unpacks them into
 `/var/lib/lepton/apps/firefox` (about 572 MB). Then it does the setup the
 packages' install scripts would: GSettings schemas, the MIME database and
 image loaders. Nothing outside that directory changes, and
@@ -322,9 +323,25 @@ else a Mac's own. The Camera can record while you're in a call: both
 hear the microphone. One plugged in during a call is there for the next
 call, or when the site asks again.
 
-Not yet: sharing your screen (Firefox shares it through PipeWire, which
-Lepton doesn't have), and the internal microphones of a MacBook Pro 13"
-M1, which give silence: use a USB microphone or a headset.
+### Sharing your screen
+
+**Share screen** (Meet's "Present now", Zoom's "Share Screen") shares
+the whole desktop: when Firefox asks what to share, pick the screen and
+**Allow**. A notice says your screen is being shared, and it stays
+shared until you stop sharing in the call (or close the tab, or
+Firefox). The call sees what you see, about ten times a second.
+
+Firefox reads a shared screen from PipeWire, as on other Linux desktops:
+Lepton runs PipeWire (it comes with Firefox) while the screen is shared,
+and Photon puts the screen into it. A Firefox installed before this
+gets PipeWire by itself: it's downloaded the next time you start
+Firefox, and in place the time after (or at once: `sudo app update
+firefox`, with Firefox closed). If sharing fails, the notice says why,
+and `~/.cache/lepton/screen-cast.log` has PipeWire's own words.
+
+Not yet: sharing one window rather than the whole screen, and the
+internal microphones of a MacBook Pro 13" M1, which give silence: use a
+USB microphone or a headset.
 
 ## Spotify, Netflix and other DRM sites
 

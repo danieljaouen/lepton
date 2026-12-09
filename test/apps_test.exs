@@ -117,6 +117,25 @@ defmodule Lepton.AppsTest do
     assert Apps.env(app, %{"WAYLAND_DISPLAY" => "w", "QT_QPA_PLATFORM" => "offscreen"})["QT_QPA_PLATFORM"] == "offscreen"
   end
 
+  # Sharing the screen in calls: Firefox reads it from PipeWire, whose
+  # plugins are in its folder; libwebrtc tries PipeWire only on Wayland.
+  test "apps: Firefox comes with PipeWire, and finds its plugins" do
+    firefox = Apps.get("firefox")
+    for p <- ~w(pipewire pipewire-tools gstreamer-tools gst-plugins-base gst-plugin-pipewire), do: assert(p in firefox.packages)
+    # (no session manager, camera library or Lua: Lepton links the stream)
+    for p <- ~w(wireplumber wireplumber-libs libcamera lua5.4-libs mesa-gl), do: assert(Regex.match?(firefox.exclude, p))
+    refute Regex.match?(firefox.exclude, "pipewire-libs")
+
+    app = tmp_dir("pwapp")
+    refute Map.has_key?(Apps.env(app, %{}), "SPA_PLUGIN_DIR")
+    File.mkdir_p!(Path.join(app, "usr/lib/spa-0.2"))
+    env = Apps.env(app, %{})
+    assert env["SPA_PLUGIN_DIR"] == Path.join(app, "usr/lib/spa-0.2")
+    assert env["PIPEWIRE_MODULE_DIR"] == Path.join(app, "usr/lib/pipewire-0.3")
+    assert env["PIPEWIRE_CONFIG_DIR"] == Path.join(app, "usr/share/pipewire")
+    assert env["XDG_SESSION_TYPE"] == "wayland"
+  end
+
   # Alpine's OpenSSL looks for its certificates in /etc/ssl/cert.pem.
   @tag :native
   test "the image: /etc/ssl/cert.pem is the system's certificate bundle" do
@@ -153,6 +172,8 @@ defmodule Lepton.AppsTest do
     refute Apps.bus_listening?(path)
   end
 
+  @extras ~w(gcompat xz libudev-zero pipewire pipewire-tools gstreamer-tools gst-plugins-base gst-plugin-pipewire)
+
   defp app_index(firefox_version) do
     text = """
     P:firefox
@@ -177,13 +198,14 @@ defmodule Lepton.AppsTest do
 
     """
 
-    fonts = Enum.map_join(Apps.asian_fonts() ++ ~w(gcompat xz libudev-zero), "\n", &"P:#{&1}\nV:1-r0\nS:10\nI:20\n")
+    fonts = Enum.map_join(Apps.asian_fonts() ++ @extras, "\n", &"P:#{&1}\nV:1-r0\nS:10\nI:20\n")
     pkgs = Alpine.parse_index(text <> fonts, "community")
     %{packages: Map.new(pkgs, &{&1.name, &1}), provides: %{}}
   end
 
-  # The Asian fonts, gcompat and xz (for Widevine), libudev-zero (security keys).
-  defp fonts, do: Enum.map(Apps.asian_fonts() ++ ~w(gcompat xz libudev-zero), &{&1, "1-r0"})
+  # The Asian fonts, gcompat and xz (for Widevine), libudev-zero (security
+  # keys), PipeWire and GStreamer (sharing the screen).
+  defp fonts, do: Enum.map(Apps.asian_fonts() ++ @extras, &{&1, "1-r0"})
 
   defp record(dir, versions) do
     File.mkdir_p!(dir)

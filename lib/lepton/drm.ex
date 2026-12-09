@@ -307,6 +307,11 @@ defmodule Lepton.DRM do
   end
 
   @doc "A rectangle read back: `w * h` pixels (what's outside the display is black)."
+  # (whole rows, packed with no gap between them: one copy, not one a row;
+  # sharing the screen reads it ten times a second)
+  def read(%__MODULE__{width: w, pitch: pitch, height: dh} = drm, 0, y, w, h) when pitch == w * 4 and y >= 0 and h > 0 and y + h <= dh,
+    do: FD.peek(drm.map + y * pitch, h * pitch)
+
   def read(%__MODULE__{} = drm, x, y, w, h) do
     black = <<0, 0, 0, 255>>
 

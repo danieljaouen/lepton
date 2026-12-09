@@ -59,4 +59,67 @@ defmodule Lepton.DBusTest do
     error = %{type: :error, serial: 8, reply_serial: 3, error_name: "org.bluez.Error.Failed", signature: "s", body: ["Page Timeout"]}
     assert {:ok, %{type: :error, error_name: "org.bluez.Error.Failed", body: ["Page Timeout"]}, ""} = Wire.split(Wire.message(error))
   end
+
+  # A bus of the test's own: the handshake, Hello, then a call to an object
+  # the connection serves, whose reply carries a file descriptor (as the
+  # screen-sharing portal hands Firefox its PipeWire connection).
+  test "a reply passes a file descriptor (unix_fds: true)" do
+    path = Path.join(System.tmp_dir!(), "lepton-dbus-#{:rand.uniform(1_000_000_000)}")
+    File.rm(path)
+    {:ok, listen} = :socket.open(:local, :stream, :default)
+    :ok = :socket.bind(listen, %{family: :local, path: path})
+    :ok = :socket.listen(listen)
+    test = self()
+
+    server =
+      spawn_link(fn ->
+        {:ok, s} = :socket.accept(listen, 5000)
+        {:ok, <<0, "AUTH EXTERNAL ", _::binary>>} = :socket.recv(s, 0, 5000)
+        :ok = :socket.send(s, "OK 0123456789abcdef\r\n")
+        {:ok, "NEGOTIATE_UNIX_FD\r\n"} = :socket.recv(s, 0, 5000)
+        :ok = :socket.send(s, "AGREE_UNIX_FD\r\n")
+        {:ok, "BEGIN\r\n" <> got} = :socket.recv(s, 0, 5000)
+        {:ok, %{member: "Hello", serial: n}, ""} = read_message(s, got)
+        :ok = :socket.send(s, Wire.message(%{type: :method_return, serial: 1, reply_serial: n, destination: ":1.9", signature: "s", body: [":1.9"]}))
+        send(test, :ready)
+
+        receive do
+          :call ->
+            :ok = :socket.send(s, Wire.message(%{type: :method_call, serial: 2, sender: ":1.2", path: "/fd", interface: "test.Fd", member: "Open", destination: ":1.9"}))
+            {:ok, msg} = :socket.recvmsg(s, 0, 64, [], 5000)
+            send(test, {:reply, msg})
+        end
+      end)
+
+    {:ok, conn} = Lepton.DBus.connect(path, unix_fds: true)
+    assert_receive :ready, 5000
+    assert Enum.find_value(1..50, fn _ -> Lepton.DBus.name(conn) || (Process.sleep(20) && nil) end) == ":1.9"
+
+    # (a descriptor to pass: a socket's)
+    {:ok, passed} = :socket.open(:local, :stream, :default)
+    {:ok, fd} = :socket.getopt(passed, {:otp, :fd})
+    :ok = Lepton.DBus.export(conn, "/fd", fn "Open", [], _msg -> {:reply, "h", [0], [fd]} end)
+    send(server, :call)
+
+    assert_receive {:reply, %{iov: iov} = msg}, 5000
+    assert {:ok, %{type: :method_return, reply_serial: 2, signature: "h", body: [0], unix_fds: 1}, ""} = Wire.split(IO.iodata_to_binary(iov))
+    assert [%{level: :socket, type: :rights, data: <<got::native-32>>}] = msg.ctrl
+    assert got > 2
+    Lepton.FD.close(got)
+    # (the connection ends with the test's bus)
+    :socket.close(passed)
+    File.rm(path)
+  end
+
+  # (a message may come in pieces)
+  defp read_message(s, got) do
+    case Wire.split(got) do
+      :more ->
+        {:ok, more} = :socket.recv(s, 0, 5000)
+        read_message(s, got <> more)
+
+      done ->
+        done
+    end
+  end
 end
