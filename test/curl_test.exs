@@ -29,12 +29,16 @@ defmodule Lepton.CurlTest do
   defp reply(c, port) do
     {:ok, req} = :gen_tcp.recv(c, 0, 5000)
     [_, path | _] = String.split(req, " ", parts: 3)
+    # /slow: never answers (curl -m)
+    if path == "/slow", do: Process.sleep(:infinity)
 
     resp =
       case path do
         "/latest/lepton.iso" -> "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:#{port}/files/lepton.iso\r\ncontent-length: 0\r\n"
         "/files/lepton.iso" -> "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: #{byte_size(@iso)}\r\n"
         "/text" -> "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n"
+        # /echo: the request, as it came
+        "/echo" -> "HTTP/1.1 200 OK\r\ncontent-length: #{byte_size(req)}\r\n"
         _ -> "HTTP/1.1 404 Not Found\r\ncontent-length: 10\r\n"
       end
 
@@ -42,6 +46,7 @@ defmodule Lepton.CurlTest do
       case path do
         "/files/lepton.iso" -> @iso
         "/text" -> "hello\n"
+        "/echo" -> req
         "/latest/lepton.iso" -> ""
         _ -> "not found\n"
       end
@@ -67,6 +72,24 @@ defmodule Lepton.CurlTest do
       {:io_request, from, ref, _} -> send(from, {:io_reply, ref, {:error, :request}}); tty_loop(acc)
       {:written, pid} -> send(pid, {:written, acc}); tty_loop(acc)
     end
+  end
+
+  test "curl -H sends headers (several, and a User-Agent of yours), -X a method, -m gives up in time" do
+    port = server()
+    {out, 0} = sh(~s(curl -s -H "Icy-MetaData: 1" -H "X-Two: b" -H "User-Agent: Mine/1" http://127.0.0.1:#{port}/echo))
+    assert out =~ ~r/^GET \/echo /
+    assert out =~ ~r/icy-metadata: 1/i and out =~ ~r/x-two: b/i and out =~ ~r/user-agent: Mine\/1/i
+    refute out =~ "curl/8.0"
+    {out, 0} = sh(~s(curl -s -X PUT -H "Content-Type: application/json" -d '{"a":1}' http://127.0.0.1:#{port}/echo))
+    assert out =~ ~r/^PUT \/echo / and out =~ ~r/content-type: application\/json/i and out =~ ~s({"a":1})
+    {out, 0} = sh("curl -s --request=DELETE --header='X-Long: yes' http://127.0.0.1:#{port}/echo")
+    assert out =~ ~r/^DELETE / and out =~ ~r/x-long: yes/i
+    assert Lepton.Commands.Network.curl_headers(["-HA: 1", "-H", "B:2", "--header=C: three", "-H"]) == [{"A", "1"}, {"B", "2"}, {"C", "three"}]
+
+    t = System.monotonic_time(:millisecond)
+    {_, 28} = sh("curl -m 1 http://127.0.0.1:#{port}/slow")
+    assert System.monotonic_time(:millisecond) - t < 10_000
+    {_, 28} = sh("curl --max-time=0.5 http://127.0.0.1:#{port}/slow")
   end
 
   test "curl -LO saves the redirected file under the URL's name; -o names it" do

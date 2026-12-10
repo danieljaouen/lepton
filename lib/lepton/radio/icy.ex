@@ -7,6 +7,14 @@ defmodule Lepton.Radio.ICY do
   gets the sound alone, and each new title is reported. (ffmpeg reads the
   title a stream starts with, not the next ones.)
 
+  Titles in iHeartRadio's form (`Artist - text="Song" song_spot="M"
+  ...`) are given as `Artist - Song`.
+
+  The stream's format, from its `Content-Type`, is reported before its
+  audio (`{:format, f}`, ffmpeg's name for it, or nil when ffmpeg should
+  tell for itself): ffmpeg guessing from the first bytes it gets can take
+  AAC (iHeartRadio's stations) for MP3, and play static.
+
   Redirects are followed; playlists (`.pls`, `.m3u`) give the stream
   they list. HLS (`.m3u8` with `#EXT-X-` lines) is handed back to ffmpeg,
   which reads it itself.
@@ -52,6 +60,7 @@ defmodule Lepton.Radio.ICY do
           {:error, "that address is a web page, not a stream"}
 
         true ->
+          notify.({:format, format(type)})
           if headers["icy-name"], do: notify.({:name, headers["icy-name"]})
           metaint = headers["icy-metaint"] && String.to_integer(String.trim(headers["icy-metaint"]))
           stream(conn, rest, metaint, sink, notify)
@@ -162,13 +171,38 @@ defmodule Lepton.Radio.ICY do
     end
   end
 
+  @doc """
+  ffmpeg's name for a stream's format, from its content type, when it
+  can only be that (AAC, Ogg, FLAC); nil for the rest, MP3 among them
+  (stations call AAC `audio/mpeg` too): ffmpeg tells those itself.
+  """
+  def format(type) when type in ["audio/aac", "audio/aacp", "audio/x-aac", "audio/x-aacp"], do: "aac"
+  def format(type) when type in ["audio/ogg", "application/ogg", "audio/opus", "audio/vorbis", "audio/x-ogg"], do: "ogg"
+  def format(type) when type in ["audio/flac", "audio/x-flac"], do: "flac"
+  def format(_type), do: nil
+
   @doc "The title in a metadata block (`StreamTitle='...';`), or nil when it has none."
   def title(block) do
     text = block |> String.trim_trailing(<<0>>) |> to_utf8()
 
     case Regex.run(~r/StreamTitle='(.*?)';/s, text, capture: :all_but_first) do
-      [t] -> if String.trim(t) == "", do: nil, else: String.trim(t)
+      [t] -> if String.trim(t) == "", do: nil, else: tidy(String.trim(t))
       _ -> nil
+    end
+  end
+
+  # iHeartRadio's titles: `Artist - text="Song"`, then its own fields
+  # (song_spot="M" MediaBaseId="..." ...): `Artist - Song`.
+  defp tidy(t) do
+    case Regex.run(~r/^(.*?)\s*(?:-\s*)?\btext="([^"]*)"(?:\s+[\w.-]+="[^"]*")*\s*$/s, t, capture: :all_but_first) do
+      [artist, song] ->
+        case Enum.reject([String.trim(artist), String.trim(song)], &(&1 == "")) do
+          [] -> nil
+          parts -> Enum.join(parts, " - ")
+        end
+
+      _ ->
+        t
     end
   end
 

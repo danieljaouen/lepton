@@ -176,9 +176,9 @@ defmodule Lepton.Torrent.CLI do
     bar_w = min(30, max(width - 50, 10))
     pct = t.progress && min(t.progress, 1.0)
     bar = if pct, do: "[" <> String.duplicate("#", round(bar_w * pct)) <> String.duplicate(".", bar_w - round(bar_w * pct)) <> "] " <> String.pad_leading("#{Float.round(pct * 100, 1)}%", 6), else: ""
-    title = String.slice("#{i + 1}. #{name}", 0, width)
-    first = if i == sel, do: "\e[7m #{String.pad_trailing(title, width)} \e[0m", else: " \e[1m#{title}\e[0m"
-    [first, "    " <> String.slice(Enum.join(Enum.reject([bar, detail], &(&1 == "")), "  "), 0, width)]
+    title = Lepton.Width.cut("#{i + 1}. #{name}", width)
+    first = if i == sel, do: "\e[7m #{Lepton.Width.pad(title, width)} \e[0m", else: " \e[1m#{title}\e[0m"
+    [first, "    " <> Lepton.Width.cut(Enum.join(Enum.reject([bar, detail], &(&1 == "")), "  "), width)]
   end
 
   @doc "A torrent's name and a line about it: state, size, speeds, peers."

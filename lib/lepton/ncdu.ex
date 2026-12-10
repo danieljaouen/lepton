@@ -380,10 +380,10 @@ defmodule Lepton.Ncdu do
 
   # A box in the middle of the screen.
   defp overlay(screen, box, cols) do
-    w = min(Enum.max(Enum.map(box, &String.length/1)) + 4, cols)
+    w = min(Enum.max(Enum.map(box, &Lepton.Width.string/1)) + 4, cols)
     left = max(div(cols - w, 2), 0)
     first = max(div(length(screen) - length(box) - 2, 2), 0)
-    framed = ["+" <> String.duplicate("-", w - 2) <> "+"] ++ Enum.map(box, &("| " <> String.pad_trailing(String.slice(&1, 0, w - 4), w - 4) <> " |")) ++ ["+" <> String.duplicate("-", w - 2) <> "+"]
+    framed = ["+" <> String.duplicate("-", w - 2) <> "+"] ++ Enum.map(box, &("| " <> Lepton.Width.pad(&1, w - 4) <> " |")) ++ ["+" <> String.duplicate("-", w - 2) <> "+"]
 
     Enum.with_index(screen)
     |> Enum.map(fn {line, i} ->
@@ -395,7 +395,7 @@ defmodule Lepton.Ncdu do
     end)
   end
 
-  defp fit(s, cols), do: s |> String.slice(0, cols) |> String.pad_trailing(cols)
+  defp fit(s, cols), do: Lepton.Width.pad(s, cols)
   defp inverse(s), do: "\e[7m" <> s <> "\e[0m"
 
   @doc "A size as ncdu shows it: B, KiB, MiB, GiB."

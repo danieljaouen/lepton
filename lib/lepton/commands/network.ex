@@ -594,9 +594,16 @@ defmodule Lepton.Commands.Network do
   defp pad_even(b) when rem(byte_size(b), 2) == 1, do: b <> <<0>>
   defp pad_even(b), do: b
 
-  defcmd "curl", "transfer a URL (HTTP/HTTPS)", usage: "curl [-L] [-o FILE | -O] [-I] [-s] [-k] [-d DATA] [-x PROXY] URL" do
-    {opts, urls} = getopt(args, "o:OIsLkX:H:d:x:")
-    opts = opts |> Map.put_new("o", opts["output"]) |> Map.put("O", opts["O"] || opts["remote-name"])
+  defcmd "curl", "transfer a URL (HTTP/HTTPS)", usage: "curl [-L] [-o FILE | -O] [-I] [-s] [-k] [-d DATA] [-H HEADER]... [-X METHOD] [-m SECONDS] [-x PROXY] URL" do
+    {opts, urls} = getopt(args, "o:OIsLkX:H:d:x:m:")
+
+    opts =
+      opts
+      |> Map.put_new("o", opts["output"])
+      |> Map.put("O", opts["O"] || opts["remote-name"])
+      |> Map.put("H", curl_headers(args))
+      |> Map.put("m", opts["m"] || opts["max-time"])
+      |> Map.put("X", opts["X"] || opts["request"])
 
     case urls do
       [url | _] ->
@@ -636,6 +643,27 @@ defmodule Lepton.Commands.Network do
     end
   end
 
+  @doc false
+  # Every -H (curl takes several): `-H "Name: value"`, `-H"..."`, `--header=...`.
+  def curl_headers(args) do
+    args
+    |> Enum.chunk_every(2, 1, [nil])
+    |> Enum.flat_map(fn
+      ["-H", v] when is_binary(v) -> [v]
+      ["--header=" <> v, _] -> [v]
+      ["-H" <> v, _] when v != "" -> [v]
+      _ -> []
+    end)
+    |> Enum.flat_map(fn h ->
+      case String.split(h, ":", parts: 2) do
+        [k, v] -> [{String.trim(k), String.trim(v)}]
+        _ -> []
+      end
+    end)
+  end
+
+  @methods %{"GET" => :get, "POST" => :post, "PUT" => :put, "DELETE" => :delete, "PATCH" => :patch, "HEAD" => :head, "OPTIONS" => :options}
+
   defp curl(url, opts, ctx) do
     # -O: the file named as the URL's last part, in this folder.
     dest =
@@ -657,9 +685,20 @@ defmodule Lepton.Commands.Network do
     :inets.start()
     :ssl.start()
     ssl = if opts["k"], do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
-    method = if opts["I"], do: :head, else: (if opts["d"], do: :post, else: :get)
-    headers = [{~c"user-agent", ~c"curl/8.0 (lepton)"}]
-    req = if method == :post, do: {String.to_charlist(url), headers, ~c"application/x-www-form-urlencoded", opts["d"]}, else: {String.to_charlist(url), headers}
+    method =
+      cond do
+        opts["I"] -> :head
+        is_binary(opts["X"]) -> Map.get(@methods, String.upcase(opts["X"]), :get)
+        opts["d"] -> :post
+        true -> :get
+      end
+
+    # -H: the request's headers (a User-Agent or Content-Type of yours wins).
+    own = for {k, v} <- opts["H"] || [], do: {String.downcase(k), v}
+    type = Enum.find_value(own, ~c"application/x-www-form-urlencoded", fn {k, v} -> if k == "content-type", do: String.to_charlist(v) end)
+    headers = for({k, v} <- own, k != "content-type", do: {String.to_charlist(k), String.to_charlist(v)})
+    headers = if List.keymember?(headers, ~c"user-agent", 0), do: headers, else: [{~c"user-agent", ~c"curl/8.0 (lepton)"} | headers]
+    req = if opts["d"] || method in [:post, :put, :patch], do: {String.to_charlist(url), headers, type, opts["d"] || ""}, else: {String.to_charlist(url), headers}
 
     # -x/--proxy wins over the environment and the system's; --noproxy '*' goes direct.
     env =
@@ -670,11 +709,12 @@ defmodule Lepton.Commands.Network do
       end
 
     # A file is written as it arrives (an ISO needn't fit in memory); a
-    # download takes as long as it takes (no overall time limit).
+    # download takes as long as it takes (no overall time limit), unless
+    # -m says how long (a radio stream never ends).
     path = dest && Ctx.path(ctx, dest)
     stream = if path && method != :head, do: [stream: String.to_charlist(path)], else: []
     # Redirects are followed with -L only, as curl (wget always follows them).
-    http = [ssl: ssl, timeout: :infinity, connect_timeout: 30_000, autoredirect: opts["L"] == true || opts["location"] == true]
+    http = [ssl: ssl, timeout: curl_timeout(opts["m"]), connect_timeout: 30_000, autoredirect: opts["L"] == true || opts["location"] == true]
 
     result = fn -> :httpc.request(method, req, http, [body_format: :binary] ++ stream, Lepton.Proxy.httpc_profile(url, env)) end
     result = if path, do: Lepton.Users.own_new(ctx, path, result), else: result.()
@@ -714,6 +754,15 @@ defmodule Lepton.Commands.Network do
         code
     end
   end
+
+  defp curl_timeout(s) when is_binary(s) do
+    case Float.parse(s) do
+      {n, ""} when n > 0 -> round(n * 1000)
+      _ -> :infinity
+    end
+  end
+
+  defp curl_timeout(_), do: :infinity
 
   @doc false
   # httpc's error, as curl says it: `{exit status, message}` (curl's codes:

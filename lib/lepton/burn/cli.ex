@@ -102,9 +102,9 @@ defmodule Lepton.Burn.CLI do
     lines =
       for {item, i} <- items |> Enum.with_index() |> Enum.slice(top, height) do
         {text, dim} = render.(item)
-        text = String.slice(text, 0, cols - 2)
+        text = Lepton.Width.cut(text, cols - 2)
         cond do
-          i == sel -> "\e[7m " <> String.pad_trailing(text, cols - 2) <> "\e[0m"
+          i == sel -> "\e[7m " <> Lepton.Width.pad(text, cols - 2) <> "\e[0m"
           dim -> "\e[2m " <> text <> "\e[0m"
           true -> " " <> text
         end
@@ -119,7 +119,7 @@ defmodule Lepton.Burn.CLI do
     else
       {lines, view} =
         list_lines(st.images, st, rows, cols, fn img ->
-          {String.pad_trailing(Path.basename(img.path), 40) <> " " <> String.pad_leading(Burn.human(img.size), 9) <> "  " <> Ctx.tildify(st.ctx, Path.dirname(img.path)), false}
+          {Lepton.Width.pad(Path.basename(img.path), 40) <> " " <> String.pad_leading(Burn.human(img.size), 9) <> "  " <> Ctx.tildify(st.ctx, Path.dirname(img.path)), false}
         end)
 
       {"1. Choose an image", lines, "Enter: choose   /: find another   r: look again   q: quit", view}

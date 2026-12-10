@@ -48,8 +48,8 @@ defmodule Lepton.FileBrowser do
 
     body =
       for {{kind, name}, i} <- list |> Enum.with_index() |> Enum.slice(st.top, height) do
-        label = (if kind == :dir, do: name <> "/", else: name) |> String.slice(0, cols - 3)
-        if i == sel, do: "\e[7m #{String.pad_trailing(label, cols - 2)}\e[0m", else: " #{label}"
+        label = (if kind == :dir, do: name <> "/", else: name) |> Lepton.Width.cut(cols - 3)
+        if i == sel, do: "\e[7m #{Lepton.Width.pad(label, cols - 2)}\e[0m", else: " #{label}"
       end
 
     none = if n == 1 && opts[:empty], do: ["", " " <> opts.empty], else: []

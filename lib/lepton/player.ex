@@ -275,24 +275,59 @@ defmodule Lepton.Player do
   # reporting what has been played (a few times a second).
   @doc false
   def run_audio(player, url, opts, icy, env, log) do
-    {input, feeder} = if icy, do: {"pipe:0", url}, else: {url, nil}
-    port = FFmpeg.open("ffmpeg", FFmpeg.audio_args(input, opts), log: log, user: opts[:user])
+    open = fn input, opts -> FFmpeg.open("ffmpeg", FFmpeg.audio_args(input, opts), log: log, user: opts[:user]) end
 
-    if feeder do
-      me = self()
+    if icy do
+      case feed(player, url, env) do
+        {:ok, feeder, format} ->
+          port = open.("pipe:0", Keyword.put(opts, :format, format))
+          send(feeder, {:port, port})
+          play_audio(player, port)
 
+        result ->
+          send(player, {:audio_done, self(), result})
+      end
+    else
+      play_audio(player, open.(url, opts))
+    end
+  end
+
+  # A radio stream, read by Lepton (its titles taken out): ffmpeg starts
+  # once the station has said what the stream is (its format, so that
+  # ffmpeg needn't guess), then gets the audio on its input.
+  # `{:ok, feeder, format}`, or how it ended before any audio.
+  defp feed(player, url, env) do
+    me = self()
+
+    feeder =
       spawn_link(fn ->
-        result = Lepton.Radio.ICY.run(feeder, &Port.command(port, &1), &send(player, {:icy, &1}), env)
+        sink = fn data ->
+          port = Process.get(:port) || receive(do: ({:port, p} -> Process.put(:port, p) && p))
+          Port.command(port, data)
+        end
 
-        case result do
+        notify = fn
+          {:format, f} -> send(me, {:format, f})
+          other -> send(player, {:icy, other})
+        end
+
+        case Lepton.Radio.ICY.run(url, sink, notify, env) do
           # HLS: ffmpeg reads it itself (this ffmpeg reads stdin: start one that doesn't)
           {:hls, u} -> send(me, {:hls, u})
           {:error, why} -> send(me, {:feed_error, why})
           _ -> send(me, {:feed_done})
         end
       end)
-    end
 
+    receive do
+      {:format, f} -> {:ok, feeder, f}
+      {:hls, u} -> {:hls, u}
+      {:feed_error, why} -> {:error, why}
+      {:feed_done} -> :ok
+    end
+  end
+
+  defp play_audio(player, port) do
     chunks = samples(port, player)
 
     result =

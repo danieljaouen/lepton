@@ -102,4 +102,28 @@ defmodule Lepton.Width do
     {text, used} = slice(s, 0, width)
     text <> String.duplicate(" ", max(width - used, 0))
   end
+
+  @doc "Spaces, then `s`, to `width` columns (right-aligned; cut if it's wider)."
+  def pad_leading(s, width) do
+    {text, used} = slice(s, 0, width)
+    String.duplicate(" ", max(width - used, 0)) <> text
+  end
+
+  @doc """
+  `s` cut to `width` columns, unpadded; with `ellipsis`, a cut one ends
+  in it (within the width).
+  """
+  def cut(s, width, ellipsis \\ nil)
+  def cut(_s, width, _) when width <= 0, do: ""
+
+  def cut(s, width, ellipsis) do
+    cond do
+      string(s) <= width -> s
+      ellipsis -> trim(elem(slice(s, 0, width - string(ellipsis)), 0)) <> ellipsis
+      true -> elem(slice(s, 0, width), 0)
+    end
+  end
+
+  # (a wide character cut at the edge leaves a space: not before "…")
+  defp trim(s), do: String.trim_trailing(s, " ")
 end

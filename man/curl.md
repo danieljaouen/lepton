@@ -23,14 +23,22 @@ To save to a file by default, use `wget`.
 - `-O`, `--remote-name`: write the body to a file named after the last
   part of the URL's path, in the current folder.
 - `-I`: send a HEAD request and print the status line and headers.
-- `-d DATA`: send DATA as a form POST.
+- `-d DATA`: send DATA as a form POST (with `-H "Content-Type: ..."`,
+  as that type).
+- `-H HEADER`, `--header=HEADER`: send HEADER (`"Name: value"`) with the
+  request; give it again for more. Yours win over curl's own
+  (`User-Agent`).
+- `-X METHOD`, `--request=METHOD`: GET, POST, PUT, PATCH, DELETE, HEAD
+  or OPTIONS (with `-d`, PUT and PATCH send DATA too).
+- `-m SECONDS`, `--max-time=SECONDS`: give up after SECONDS (status
+  28), as for a stream that never ends. Without it, a download takes as
+  long as it takes.
 - `-s`: silent: do not report where the body was saved.
 - `-k`: do not verify the server's certificate.
 - `-x PROXY`, `--proxy=PROXY`: go through PROXY (`http://`, `socks5://`,
   `socks5h://`, ...) instead of the configured one.
 - `--noproxy=HOSTS`: reach these hosts directly (`*` for all).
 - `-L`, `--location`: follow redirects.
-- `-H`, `-X`: accepted for compatibility.
 
 ## PROXIES
 
@@ -54,6 +62,8 @@ connects anyway), 52 the server sent nothing, 56 receiving failed.
     curl -I https://github.com/
     curl -LO https://github.com/danieljaouen/lepton.iso/releases/latest/download/lepton.iso
     curl -sL https://example.com/file.tar.gz | tar xz
+    curl -X PUT -H "Content-Type: application/json" -d '{"on":true}' http://127.0.0.1:8080/api
+    curl -m 5 -o sample.bin -H "Icy-MetaData: 1" http://radio.example/stream
 
 ## SEE ALSO
 

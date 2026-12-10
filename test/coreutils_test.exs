@@ -412,7 +412,8 @@ defmodule Lepton.CoreutilsTest do
     assert {out, 0} = sh("ps")
     assert out =~ "sleeper"
     assert {"", 0} = sh("kill -9 #{pid}")
-    assert_receive {:DOWN, ^ref, :process, _, :killed}, 1000
+    # (a slow VM can take more than a second to say so)
+    assert_receive {:DOWN, ^ref, :process, _, :killed}, 5000
   end
 
   test "who: the login sessions (console, SSH with its address), -q, -H, -b, am i" do

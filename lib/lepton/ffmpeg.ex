@@ -152,6 +152,8 @@ defmodule Lepton.FFmpeg do
     seek = if start > 0, do: ["-ss", :erlang.float_to_binary(start * 1.0, decimals: 3)], else: []
     pace = if opts[:live], do: [], else: ["-re"]
     stdin = if url == "pipe:0", do: [], else: ["-nostdin"]
-    ["-hide_banner", "-loglevel", "error"] ++ stdin ++ pace ++ seek ++ ["-i", url]
+    # (a stream on its input says what it is: ffmpeg needn't guess)
+    format = if opts[:format], do: ["-f", opts[:format]], else: []
+    ["-hide_banner", "-loglevel", "error"] ++ stdin ++ pace ++ seek ++ format ++ ["-i", url]
   end
 end

@@ -202,12 +202,24 @@ defmodule Lepton.Sound do
   # wait for it): a pipe holds a third of a second, and the Media Player
   # counts what it has handed over as played.
   defp feed(sink, data, rate, channels) do
+    # Whole samples (frames) only: what a piece ends with that isn't one
+    # waits for the next. (Changed sample by sample, a byte left out would
+    # put every later one a byte off: loud static.)
+    {data, rest} = whole(Map.get(sink, :rest, "") <> data, channels * 2)
+    sink = Map.put(sink, :rest, rest)
     data = convert(data, rate, channels, sink.target, sink.gain)
 
     case write(sink, data) do
       :ok -> {:ok, if(sink.kind == :card, do: sink, else: pace(sink, div(byte_size(data), 2 * sink.target.channels)))}
       {:error, why} -> {:error, why, sink}
     end
+  end
+
+  @doc false
+  def whole(data, frame) do
+    n = byte_size(data) - rem(byte_size(data), frame)
+    <<a::binary-size(^n), rest::binary>> = data
+    {a, rest}
   end
 
   defp write(%{kind: :card, pcm: pcm}, data) do

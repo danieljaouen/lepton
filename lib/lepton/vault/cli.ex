@@ -177,7 +177,7 @@ defmodule Lepton.Vault.CLI do
   defp kind_note(%{"kind" => kind}), do: "(#{kind})"
 
   defp row([id, title, user, url]), do: String.trim_trailing(Enum.join([String.pad_trailing(id, 10), cell(title, 24), cell(user, 22), url], ""))
-  defp cell(s, w), do: String.pad_trailing(if(String.length(s) > w - 2, do: String.slice(s, 0, w - 3) <> "~", else: s), w)
+  defp cell(s, w), do: Lepton.Width.pad(if(Lepton.Width.string(s) > w - 2, do: Lepton.Width.cut(s, w - 2, "~"), else: s), w)
 
   defp show(ctx, path, rest) do
     {opts, refs} = Lepton.Args.getopt(rest, "r")

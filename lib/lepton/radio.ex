@@ -309,8 +309,10 @@ defmodule Lepton.Radio do
         extra = Enum.join(Enum.reject([s.country, s.codec, if(s.bitrate > 0, do: "#{s.bitrate}k")], &(&1 in [nil, ""])), " ")
         playing = st.playing && st.playing.url == s.url
         mark = if playing, do: "♪ ", else: "  "
-        label = String.slice(mark <> s.name, 0, max(cols - String.length(extra) - 4, 10))
-        text = String.pad_trailing(label, max(cols - String.length(extra) - 3, 0)) <> extra
+        # (in columns: a Chinese or Japanese name's characters take two)
+        ew = Lepton.Width.string(extra)
+        label = Lepton.Width.cut(mark <> s.name, max(cols - ew - 4, 10))
+        text = Lepton.Width.pad(label, max(cols - ew - 3, 0)) <> extra
         if i == st.sel, do: "\e[7m #{text} \e[0m", else: " #{text}"
       end
 
@@ -322,7 +324,7 @@ defmodule Lepton.Radio do
         s -> " " <> Lepton.Player.CLI.line(s, 0, 1, cols - 1)
       end
 
-    prompt = if st.search, do: "\e[1m Search: \e[0m#{st.search}\e[7m \e[0m", else: "\e[2m" <> String.slice(st.message || "Enter: play   Space: stop/start   /: search   a: add   d: remove   Tab: yours/found   9/0: volume   q: quit", 0, cols) <> "\e[0m"
+    prompt = if st.search, do: "\e[1m Search: \e[0m#{st.search}\e[7m \e[0m", else: "\e[2m" <> Lepton.Width.cut(st.message || "Enter: play   Space: stop/start   /: search   a: add   d: remove   Tab: yours/found   9/0: volume   q: quit", cols) <> "\e[0m"
     lines = [head, "" | body ++ empty]
     lines ++ List.duplicate("", max(height + 2 - length(lines), 0)) ++ ["", now, prompt]
   end

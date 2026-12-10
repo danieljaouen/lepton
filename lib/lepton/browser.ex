@@ -169,9 +169,9 @@ defmodule Lepton.Browser do
     h = rows - 2
     page = st.page
     visible = Enum.slice(page.lines, st.top, h)
-    head = "\e[1;1H\e[48;5;24;38;5;231;1m" <> String.pad_trailing(" " <> String.slice(page.title, 0, cols - 2), cols) <> "\e[0m"
+    head = "\e[1;1H\e[48;5;24;38;5;231;1m" <> Lepton.Width.pad(" " <> Lepton.Width.cut(page.title, cols - 2), cols) <> "\e[0m"
     body = for i <- 0..(h - 1), do: ["\e[#{i + 2};1H\e[2K", Enum.at(visible, i) || ""]
-    foot = "\e[#{rows};1H\e[2K\e[7m" <> String.pad_trailing(" #{String.slice(page.url, 0, cols - 40)}  #{if st.number != "", do: "link " <> st.number, else: "q quit · g go · H back · N RET follow"}", cols) <> "\e[0m"
+    foot = "\e[#{rows};1H\e[2K\e[7m" <> Lepton.Width.pad(" #{Lepton.Width.cut(page.url, cols - 40)}  #{if st.number != "", do: "link " <> st.number, else: "q quit · g go · H back · N RET follow"}", cols) <> "\e[0m"
     TTY.write(st.ctx.tty, [head, body, foot])
     max_top = max(length(page.lines) - h, 0)
 

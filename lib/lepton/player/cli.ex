@@ -251,8 +251,8 @@ defmodule Lepton.Player.CLI do
       end
 
     left = "#{icon} #{which}"
-    room = max(cols - String.length(left) - String.length(right) - 1, 8)
-    title = if String.length(title) > room, do: String.slice(title, 0, room - 1) <> "…", else: title
+    room = max(cols - Lepton.Width.string(left) - Lepton.Width.string(right) - 1, 8)
+    title = Lepton.Width.cut(title, room, "…")
     left <> title <> right
   end
 

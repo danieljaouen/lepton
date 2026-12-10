@@ -143,6 +143,19 @@ defmodule Lepton.MediaPlayerTest do
     screen = Radio.screen(st, {24, 80})
     assert length(screen) <= 24 and Enum.any?(screen, &(&1 =~ "Jazz FM")) and Enum.any?(screen, &(&1 =~ "GB MP3 128k"))
     assert Enum.join(Radio.screen(%{st | search: "lof"}, {24, 80})) =~ "Search: "
+
+    # A Chinese name (two columns a character): its details end in the
+    # same column as an English one's (the selected row has a space more).
+    zh = %{name: "中国国际广播电台 古典音乐", url: "https://c.example/s", country: "CN", codec: "AAC", bitrate: 64}
+    rows = Radio.screen(%{st | found: [zh | st.found], sel: 1}, {24, 80})
+    [row] = Enum.filter(rows, &(&1 =~ "CN AAC 64k"))
+    assert Lepton.Width.string(row) == 78 and String.ends_with?(row, "CN AAC 64k")
+    [jazz] = Enum.filter(rows, &(&1 =~ "Jazz FM"))
+    assert Lepton.Style.width(jazz) == 79 and Lepton.Style.strip(jazz) |> String.ends_with?("GB MP3 128k ")
+    # A name too long for the row is cut by columns.
+    long = %{zh | name: String.duplicate("古典", 40)}
+    [row] = Enum.filter(Radio.screen(%{st | found: [long]}, {24, 80}), &(&1 =~ "CN AAC 64k"))
+    assert Lepton.Style.width(row) <= 80
     ctx = %Lepton.Ctx{env: %{"HOME" => tmp_dir("radiohome")}}
     st = Radio.ui_key(ctx, %{st | search: ""}, "j")
     assert st.search == "j"
@@ -175,6 +188,29 @@ defmodule Lepton.MediaPlayerTest do
     assert ICY.title("StreamTitle='Band - Song';StreamUrl='';" <> <<0, 0>>) == "Band - Song"
     assert ICY.title("StreamTitle='';") == nil
     assert ICY.title(<<"StreamTitle='Caf", 0xE9, "';">>) == "Café"
+
+    # iHeartRadio's titles (Z100's, as it sends them): the artist and the song, not its fields.
+    iheart = ~S{StreamTitle='Tate Mcrae - text="Housewife" song_spot="M" MediaBaseId="3269359" itunesTrackId="0" amgTrackId="-1" amgArtistId="0" TAID="0" TPID="440475016" cartcutId="0448801001" amgArtworkURL="https://i.iheart.com/v3/catalog/track/440475016?ops=fit(200,200),format(%22jpeg%22)" length="00:03:28" unsID="-1" spotInstanceId="-1"';}
+    assert ICY.title(iheart) == "Tate Mcrae - Housewife"
+    assert ICY.title(~S(StreamTitle='Adela - text="Ain't In Love" song_spot="M" length="00:03:29"';)) == "Adela - Ain't In Love"
+    assert ICY.title(~S(StreamTitle='text="Z100" song_spot="T"';)) == "Z100"
+    assert ICY.title(~S(StreamTitle=' - text="" song_spot="T"';)) == nil
+    # (a title that only has "text=" in it stays as it is)
+    assert ICY.title("StreamTitle='The text=\"x\" Band - Song (live)';") == ~S{The text="x" Band - Song (live)}
+
+    # The format ffmpeg is told: AAC (which it can take for MP3: static), Ogg, FLAC; MP3 and the rest it tells itself.
+    assert ICY.format("audio/aac") == "aac" and ICY.format("audio/aacp") == "aac"
+    assert ICY.format("application/ogg") == "ogg" and ICY.format("audio/flac") == "flac"
+    assert ICY.format("audio/mpeg") == nil and ICY.format("") == nil
+    args = FFmpeg.audio_args("pipe:0", live: true, format: "aac")
+    assert Enum.drop_while(args, &(&1 != "-f")) |> Enum.take(4) == ["-f", "aac", "-i", "pipe:0"]
+    refute "-f" in Enum.take_while(FFmpeg.audio_args("pipe:0", live: true), &(&1 != "-i"))
+  end
+
+  test "sound: whole frames only, what's left of one kept for the next piece" do
+    assert Lepton.Sound.whole(<<1, 2, 3, 4, 5, 6, 7>>, 4) == {<<1, 2, 3, 4>>, <<5, 6, 7>>}
+    assert Lepton.Sound.whole(<<1, 2, 3, 4>>, 4) == {<<1, 2, 3, 4>>, ""}
+    assert Lepton.Sound.whole(<<1>>, 4) == {"", <<1>>}
   end
 
   # A station on this machine: SHOUTcast's "ICY 200 OK", a metadata block
@@ -215,7 +251,7 @@ defmodule Lepton.MediaPlayerTest do
     assert result == :done
     sound = collect(:sound, "")
     assert sound == "0123456789abcdefghijklmnopqrstuvwxyzWXYZ01234567tail"
-    assert notes([]) == [{:name, "Test FM"}, {:title, "One - First"}, {:title, "Two - Second"}]
+    assert notes([]) == [{:format, nil}, {:name, "Test FM"}, {:title, "One - First"}, {:title, "Two - Second"}]
     assert {:error, "that address is a web page" <> _} = ICY.run("http://127.0.0.1:#{port}/page", fn _ -> :ok end, fn _ -> :ok end)
   end
 

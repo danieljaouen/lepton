@@ -16,6 +16,15 @@ defmodule Lepton.WidthTest do
     assert Width.slice("日本語abc", 0, 5) == {"日本 ", 5}
     assert Width.slice("日本語abc", 1, 4) == {" 本 ", 4}
     assert Width.pad("中", 4) == "中  "
+    assert Width.pad_leading("中", 4) == "  中"
+    # Cut by columns: a wide character that doesn't fit leaves a space;
+    # with an ellipsis, it ends the text, within the width.
+    assert Width.cut("古典音乐", 5) == "古典 "
+    assert Width.cut("古典音乐", 8) == "古典音乐"
+    assert Width.cut("古典音乐", 5, "…") == "古典…"
+    assert Width.string(Width.cut("古典音乐", 6, "…")) == 5
+    assert Width.cut("abcdef", 4, "~") == "abc~"
+    assert Width.cut("abc", 0) == ""
   end
 
   test "the screen: a wide character takes two cells, wraps whole, and half of one overwritten blanks the other" do

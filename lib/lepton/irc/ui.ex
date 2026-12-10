@@ -375,8 +375,8 @@ defmodule Lepton.IRC.UI do
   defp effect({:channel_list, net, []}, st, ui), do: {st, %{ui | message: "#{net} listed no channels (for those filters)"}}
 
   defp effect({:channel_list, net, entries}, st, ui) do
-    width = entries |> Enum.map(&String.length(&1.name)) |> Enum.max() |> min(30)
-    lines = Enum.map(entries, fn e -> String.pad_trailing(e.name, width) <> String.pad_leading(Integer.to_string(e.users), 7) <> "  " <> e.topic end)
+    width = entries |> Enum.map(&Lepton.Width.string(&1.name)) |> Enum.max() |> min(30)
+    lines = Enum.map(entries, fn e -> Lepton.Width.pad(e.name, width) <> String.pad_leading(Integer.to_string(e.users), 7) <> "  " <> e.topic end)
     header = "#{length(entries)} channels on #{net}, busiest first. Type parts of a name or topic; Enter joins, Esc goes back"
 
     result = fzf(ui, lines, prompt: "Join: ", header: header, tiebreak: :index)

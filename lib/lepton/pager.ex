@@ -89,12 +89,12 @@ defmodule Lepton.Pager do
 
   @doc false
   def fit(line, cols) do
-    if String.length(Lepton.Style.strip(line)) <= cols, do: line, else: cut(Regex.split(@sgr, line, include_captures: true), cols, [])
+    if Lepton.Width.string(Lepton.Style.strip(line)) <= cols, do: line, else: cut(Regex.split(@sgr, line, include_captures: true), cols, [])
   end
 
   defp cut([], _room, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
   defp cut(["\e[" <> _ = esc | rest], room, acc), do: cut(rest, room, [esc | acc])
-  defp cut([text | rest], room, acc), do: if(room <= 0, do: cut(rest, 0, acc), else: cut(rest, room - String.length(text), [String.slice(text, 0, room) | acc]))
+  defp cut([text | rest], room, acc), do: if(room <= 0, do: cut(rest, 0, acc), else: cut(rest, room - Lepton.Width.string(text), [Lepton.Width.cut(text, room) | acc]))
 
   @doc false
   def highlight(line, re) do

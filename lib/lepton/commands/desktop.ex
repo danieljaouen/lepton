@@ -884,7 +884,7 @@ defmodule Lepton.Commands.Desktop do
             win[:minimized] -> "_"
             true -> " "
           end
-          IO.puts(ctx, " #{mark} #{String.pad_trailing(win.title || "(untitled)", 30)} #{String.pad_trailing(win.app_id || "", 14)} #{win.width}x#{win.height} at #{win.x},#{win.y}")
+          IO.puts(ctx, " #{mark} #{Lepton.Width.pad(Lepton.Width.cut(win.title || "(untitled)", 30, "…"), 30)} #{String.pad_trailing(win.app_id || "", 14)} #{win.width}x#{win.height} at #{win.x},#{win.y}")
         end
 
         0
