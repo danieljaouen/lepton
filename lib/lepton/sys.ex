@@ -103,6 +103,24 @@ defmodule Lepton.Sys do
 
   # -- mount(2) ----------------------------------------------------------------
 
+  @doc """
+  Mount Lepton's ext2 file system (the data partition, an encrypted
+  home) with the ext4 driver where the kernel has it, which reads and
+  writes ext2 as it is, and gives room back: holes punched in a file
+  (`fallocate`: an encrypted home's image, when a file in it is
+  deleted) and discards. The Asahi kernel serves ext2 with it already;
+  the lts one has the old ext2 driver too, which can do neither: used
+  when ext4's fails.
+  """
+  def mount_ext2(source, target, opts \\ nil) do
+    Lepton.Kmod.modprobe("ext4")
+
+    case mount("ext4", source, target, opts) do
+      :ok -> :ok
+      {:error, _} -> mount("ext2", source, target, opts)
+    end
+  end
+
   def mount(type, source, target, opts \\ nil) do
     File.mkdir_p(target)
     args = ["-t", type] ++ if(opts, do: ["-o", opts], else: []) ++ [source, target]

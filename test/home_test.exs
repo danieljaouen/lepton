@@ -105,7 +105,7 @@ defmodule Lepton.HomeTest do
 
     master = :binary.copy(<<0xAB>>, 64)
     params = Home.crypt_params(master, "/dev/loop3")
-    assert params == "aes-xts-plain64 #{String.duplicate("ab", 64)} 0 /dev/loop3 0"
+    assert params == "aes-xts-plain64 #{String.duplicate("ab", 64)} 0 /dev/loop3 0 1 allow_discards"
     t = Home.dm_target("crypt", 2048, params)
     assert rem(byte_size(t), 8) == 0
     assert <<0::native-64, 2048::native-64, 0::native-32, next::native-32, "crypt", 0::size(11 * 8), _::binary>> = t
@@ -128,6 +128,56 @@ defmodule Lepton.HomeTest do
     assert Home.choose_size(1 <<< 30, 10 <<< 20) == {:ok, 1 <<< 30}
     assert {:error, msg} = Home.choose_size(70 <<< 20, 10 <<< 20)
     assert msg =~ "too small"
+  end
+
+  test "room on the disk: what the image may still take against what is free; warned once, until there is room" do
+    g = 1 <<< 30
+    assert Home.short(%{size: 80 * g, on_disk: 10 * g, avail: 90 * g}) == nil
+    assert Home.short(%{size: 80 * g, on_disk: 10 * g, avail: 70 * g}) == nil
+    assert Home.short(%{size: 80 * g, on_disk: 10 * g, avail: 60 * g}) == 10 * g
+    # (more on the disk than its size: blocks of the filesystem's own; never negative)
+    assert Home.short(%{size: 1 * g, on_disk: 2 * g, avail: 0}) == nil
+    assert Home.short(%{size: 80 * g, on_disk: nil, avail: 60 * g}) == nil
+    text = Home.short_text("alice", %{size: 80 * g, on_disk: 10 * g, avail: 60 * g}, 10 * g)
+    assert text =~ "can grow by 70.0 GiB more, but the disk has only 60.0 GiB free"
+    assert text =~ "free 10.0 GiB outside the home"
+
+    if File.exists?("/bin/busybox") do
+      # An image far bigger than any disk: short, warned, and kept in the set (not warned again).
+      recovery = Home.new_recovery_key()
+      :ok = Home.write_key("alice", :crypto.strong_rand_bytes(64), "wonderland", recovery, 1 <<< 50)
+      File.write!(Home.image_path("alice"), :binary.copy(<<1>>, 8192))
+      s = Home.status("alice")
+      assert s.on_disk >= 8192 and is_integer(s.avail)
+      assert MapSet.to_list(Home.check_space(MapSet.new())) == ["alice"]
+      assert MapSet.to_list(Home.check_space(MapSet.new(["alice"]))) == ["alice"]
+      assert {out, err, 0} = run("home alice", user: "root")
+      assert out =~ "  on the disk: "
+      assert err =~ "warning: alice's encrypted home can grow by"
+      # Room enough: no longer short.
+      :ok = Home.write_key("alice", :crypto.strong_rand_bytes(64), "wonderland", recovery, 1 <<< 20)
+      assert MapSet.to_list(Home.check_space(MapSet.new(["alice"]))) == []
+    end
+  end
+
+  test "the programs using a home: a file open there, or their working directory" do
+    proc = tmp_dir("homeproc")
+    pretend = fn pid, comm, cwd, fds ->
+      dir = Path.join(proc, pid)
+      File.mkdir_p!(Path.join(dir, "fd"))
+      File.write!(Path.join(dir, "comm"), comm <> "\n")
+      File.ln_s!(cwd, Path.join(dir, "cwd"))
+      for {fd, target} <- fds, do: File.ln_s!(target, Path.join([dir, "fd", fd]))
+    end
+
+    pretend.("10", "firefox", "/", [{"3", "/home/alice/.mozilla/places.sqlite"}, {"4", "/dev/null"}])
+    pretend.("11", "firefox", "/", [{"3", "/home/alice/.cache/x"}])
+    pretend.("12", "bash", "/home/alice/src", [])
+    pretend.("13", "sh", "/home/alicesmith", [{"1", "/home/alicesmith/log"}])
+    pretend.("14", "radio", "/", [{"5", "socket:[123]"}])
+    File.mkdir_p!(Path.join(proc, "self"))
+    assert Home.programs_using("/home/alice", proc) == ["bash", "firefox"]
+    assert Home.programs_using("/home/bob", proc) == []
   end
 
   test "home: status, and only root may change another user's" do
@@ -210,6 +260,25 @@ defmodule Lepton.HomeTest do
   # loop device, a crypt mapping, ext2 inside.
   @tag :native
   test "encrypt, lock, unlock (password, recovery key), passwd, SSH, decrypt", %{alice: alice, home: home} = ctx do
+    # The state directory (where the image goes) on an ext2 file system,
+    # as on an installed system's data partition, mounted as Lepton mounts
+    # that: a deleted file's room must come back through both.
+    outer = Path.join(tmp_dir("homeouter"), "data.img")
+    {:ok, f} = :file.open(String.to_charlist(outer), [:read, :write, :raw, :binary])
+    {:ok, _} = :file.position(f, 256 <<< 20)
+    :ok = :file.truncate(f)
+    Lepton.Install.Ext2.format(f, 0, 256 <<< 20, "data")
+    :file.close(f)
+    {:ok, dev, loop_fd} = Home.loop_attach(outer)
+    data = tmp_dir("homedata")
+    assert :ok = Lepton.Sys.mount_ext2(dev, data)
+    # (loop_fd closes with the test's process: the loop device goes once unmounted)
+    _ = loop_fd
+    on_exit(fn -> Lepton.Sys.umount(data) end)
+    state = Path.join(data, "lepton")
+    File.cp_r!(ctx.state, state)
+    System.put_env("LEPTON_STATE_DIR", state)
+
     on_exit(fn -> System.put_env("LEPTON_HOME_ROOT", ctx.homes); System.put_env("LEPTON_STATE_DIR", ctx.state); Home.lock("alice"); Home.remove("alice") end)
     File.write!(Path.join(home, "diary.txt"), "dear diary\n")
     File.mkdir_p!(Path.join(home, ".ssh"))
@@ -228,6 +297,19 @@ defmodule Lepton.HomeTest do
     # (and nothing of the diary in it, as it is on the disk)
     refute :binary.match(File.read!(Home.image_path("alice")), "dear diary") != :nomatch
     assert {:ok, :already} = Home.unlock("alice", "anything")
+
+    # A file deleted gives its room back to the disk (discards through
+    # dm-crypt and the loop device: holes in the image).
+    junk = Path.join(home, "junk")
+    File.write!(junk, :crypto.strong_rand_bytes(16 <<< 20))
+    Lepton.Sys.sync()
+    full = Home.status("alice").on_disk
+    assert full >= 16 <<< 20
+    File.rm!(junk)
+    Lepton.Sys.sync()
+    _ = Home.trim(home)
+    Lepton.Sys.sync()
+    assert Home.status("alice").on_disk < full - (12 <<< 20)
 
     assert :ok = Home.lock("alice")
     assert Home.locked?("alice")
@@ -272,7 +354,20 @@ defmodule Lepton.HomeTest do
     end
 
     assert Home.unlocked?("alice")
+    # A copy left by a decrypt that stopped half-way (its link already
+    # made: :eexist, the second time, before): started again.
+    File.ln_s!("diary.txt", Path.join(home, "link"))
+    stale = Path.join(Path.dirname(home), ".alice.decrypted")
+    File.mkdir_p!(stale)
+    File.ln_s!("diary.txt", Path.join(stale, "link"))
+    # In use (a program with a file open there): refused before copying.
+    {:ok, f} = File.open(Path.join(home, "diary.txt"), [:read])
+    assert {:error, msg} = Home.decrypt("alice")
+    assert msg =~ "in use by "
+    File.close(f)
     assert :ok = Home.decrypt("alice")
+    refute File.exists?(stale)
+    assert File.read_link!(Path.join(home, "link")) == "diary.txt"
     refute Home.encrypted?("alice")
     refute File.exists?(Home.image_path("alice"))
     assert File.read!(Path.join(home, "diary.txt")) == "dear diary\n"

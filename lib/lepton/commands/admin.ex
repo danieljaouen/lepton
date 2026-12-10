@@ -746,6 +746,15 @@ defmodule Lepton.Commands.Admin do
             IO.puts(ctx, "#{name}: encrypted, locked (#{Lepton.Home.mib(s.size)} image; a login with the password unlocks it)")
         end
 
+        # The image's room on the disk: what it takes, what it may still take, what is free.
+        if s.encrypted && s.on_disk && s.avail do
+          IO.puts(ctx, "  on the disk: #{Lepton.Home.mib(s.on_disk)} of #{Lepton.Home.mib(s.size)}; #{Lepton.Home.mib(s.avail)} free outside it")
+        end
+
+        if missing = s.encrypted && Lepton.Home.short(s) do
+          IO.err(ctx, "home: warning: " <> Lepton.Home.short_text(name, s, missing))
+        end
+
         0
     end
   end

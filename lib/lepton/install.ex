@@ -66,7 +66,7 @@ defmodule Lepton.Persist do
           end
         end
 
-        case Sys.mount("ext2", dev, "/persist") do
+        case Sys.mount_ext2(dev, "/persist") do
           :ok ->
             first = not File.dir?("/persist/root")
             if first, do: File.cp_r!("/root", "/persist/root")

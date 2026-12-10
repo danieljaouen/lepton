@@ -28,8 +28,13 @@ whether it is unlocked. root may run every subcommand for another user.
 `home encrypt`
 :   Encrypt the home (you are asked for the password). The image's size
     defaults to what the home holds and half the free space; it is
-    sparse, so it takes room only as files are written to it. Close the
-    programs using the home (Firefox) first.
+    sparse, so it takes room only as files are written to it, and a file
+    deleted gives its room back. Nothing keeps that room for it: `home`
+    shows what the image takes on the disk and what is free outside it,
+    and warns (as does a notification, checked every 10 minutes) when the
+    free room can't hold what the image may still take. A full disk
+    makes writing in the home fail with I/O errors. Close the programs
+    using the home (Firefox) first.
 
 `home unlock`
 :   Unlock it with the password, or with the recovery key: after the
@@ -46,7 +51,11 @@ whether it is unlocked. root may run every subcommand for another user.
 
 `home decrypt`
 :   Copy the home out of the image into a plain folder again, and delete
-    the image and its keys. It must be unlocked.
+    the image and its keys. It must be unlocked, and no program may be
+    using it (Firefox, Claude Code, a terminal's native program in it):
+    it says which are, before copying anything. If it stops half-way,
+    the home stays encrypted as it was, and running it again starts
+    over.
 
 ## OPTIONS
 

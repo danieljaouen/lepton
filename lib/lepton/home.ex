@@ -40,7 +40,11 @@ defmodule Lepton.Home do
   @aad "lepton-home-v1"
   @min_size 64 <<< 20
 
-  def start_link(_), do: Agent.start_link(fn -> %{} end, name: __MODULE__)
+  def start_link(_) do
+    # (the homes' room on the disk: a warning when one can't grow any more)
+    if Sys.native?(), do: spawn(fn -> watch() end)
+    Agent.start_link(fn -> %{} end, name: __MODULE__)
+  end
 
   # -- where things are ----------------------------------------------------------------------------
 
@@ -274,7 +278,7 @@ defmodule Lepton.Home do
       result =
         with {:ok, dev} <- open_image(user.name, master),
              :ok <- format(dev, user.name),
-             :ok <- Sys.mount("ext2", dev, staging),
+             :ok <- Sys.mount_ext2(dev, staging),
              :ok <- copy_tree(home, staging),
              _ <- Users.repair_home(user, staging),
              :ok <- File.chmod(staging, 0o750),
@@ -284,7 +288,7 @@ defmodule Lepton.Home do
              _ = File.rmdir(staging),
              :ok <- File.rename(home, aside),
              :ok <- make_mount_point(home),
-             :ok <- Sys.mount("ext2", dev, home) do
+             :ok <- mount_home(dev, home) do
           remember(user.name, dev, master)
           save_keys_copy(user)
           File.rm_rf(aside)
@@ -342,9 +346,11 @@ defmodule Lepton.Home do
          {:ok, master, how} <- open_key(name, secret),
          {:ok, dev} <- open_image(name, master),
          :ok <- make_mount_point(home_of(user)),
-         :ok <- Sys.mount("ext2", dev, home_of(user)) do
+         :ok <- mount_home(dev, home_of(user)) do
       remember(name, dev, master)
       save_keys_copy(user)
+      # (room freed before discards came along, or while one failed: given back now)
+      spawn(fn -> trim(home_of(user)) end)
       Logger.info("home: #{name}'s home unlocked")
       {:ok, how}
     else
@@ -426,23 +432,72 @@ defmodule Lepton.Home do
   def decrypt(name) do
     user = Users.get(name)
 
+    plain = user && Path.join(Path.dirname(home_of(user)), ".#{name}.decrypted")
+
+    # (before copying it all: the home must be free to unmount at the end)
     with true <- unlocked?(name) || {:error, "#{name}'s home must be unlocked first (home unlock)"},
-         plain = Path.join(Path.dirname(home_of(user)), ".#{name}.decrypted"),
-         :ok <- File.mkdir_p(plain),
-         :ok <- copy_tree(home_of(user), plain),
-         _ <- Users.repair_home(user, plain),
-         :ok <- lock(name),
-         :ok <- File.rmdir(home_of(user)),
-         :ok <- File.rename(plain, home_of(user)) do
-      File.chmod(home_of(user), 0o750)
-      File.chown(home_of(user), user.uid)
-      File.chgrp(home_of(user), user.gid)
-      for p <- [image_path(name), key_path(name), keys_copy_path(name)], do: File.rm(p)
-      Logger.info("home: #{name}'s home decrypted")
-      :ok
+         [] <- programs_using(home_of(user)) do
+      # (a copy left by an attempt that stopped half-way: started again)
+      File.rm_rf(plain)
+
+      with :ok <- File.mkdir_p(plain),
+           :ok <- copy_tree(home_of(user), plain),
+           _ <- Users.repair_home(user, plain),
+           :ok <- lock(name),
+           :ok <- File.rmdir(home_of(user)),
+           :ok <- File.rename(plain, home_of(user)) do
+        :ok
+      else
+        error ->
+          # The home stays encrypted, as it was; the half-made copy goes.
+          if unlocked?(name), do: File.rm_rf(plain)
+          error
+      end
     else
-      error -> error_text(error)
+      programs when is_list(programs) -> {:error, "#{name}'s home is in use by #{Enum.join(programs, ", ")}: close #{if length(programs) == 1, do: "it", else: "them"} first"}
+      error -> error
     end
+    |> case do
+      :ok ->
+        File.chmod(home_of(user), 0o750)
+        File.chown(home_of(user), user.uid)
+        File.chgrp(home_of(user), user.gid)
+        for p <- [image_path(name), key_path(name), keys_copy_path(name)], do: File.rm(p)
+        Logger.info("home: #{name}'s home decrypted")
+        :ok
+
+      error ->
+        error_text(error)
+    end
+  end
+
+  @doc """
+  The programs (native ones: Firefox, Claude Code, a shell's commands)
+  with a file open, or their working directory, under `path`: their
+  names, sorted, without repeats. Lepton's own commands run inside its VM
+  and hold nothing there.
+  """
+  def programs_using(path, proc \\ "/proc") do
+    prefix = String.trim_trailing(path, "/") <> "/"
+    inside? = fn link -> match?({:ok, _}, link) and (elem(link, 1) == path or String.starts_with?(elem(link, 1), prefix)) end
+
+    pids =
+      case File.ls(proc) do
+        {:ok, names} -> Enum.filter(names, &(&1 =~ ~r/^\d+$/))
+        _ -> []
+      end
+
+    for pid <- pids,
+        dir = Path.join(proc, pid),
+        fds = (case File.ls(Path.join(dir, "fd")) do {:ok, l} -> l; _ -> [] end),
+        inside?.(File.read_link(Path.join(dir, "cwd"))) or Enum.any?(fds, &inside?.(File.read_link(Path.join([dir, "fd", &1])))),
+        uniq: true do
+      case File.read(Path.join(dir, "comm")) do
+        {:ok, comm} -> String.trim(comm)
+        _ -> "process #{pid}"
+      end
+    end
+    |> Enum.sort()
   end
 
   @doc "An encrypted home removed with its user (`userdel -r`): locked, its image and keys deleted."
@@ -464,7 +519,121 @@ defmodule Lepton.Home do
       end
 
     used = if unlocked?(name), do: with({:ok, s} <- Sys.statfs(home_of(Users.get(name))), do: s.used, else: (_ -> nil))
-    %{encrypted: encrypted?(name), unlocked: unlocked?(name), size: size, used: used}
+    space = if size, do: space(name, size), else: %{on_disk: nil, avail: nil}
+    Map.merge(%{encrypted: encrypted?(name), unlocked: unlocked?(name), size: size, used: used}, space)
+  end
+
+  # -- room on the disk ----------------------------------------------------------------------------
+  #
+  # The image is sparse: it takes room on the disk as the home's files
+  # are written, up to its size, and nothing keeps that room for it. If
+  # the disk fills first (apps, Docker images, updates: what is outside
+  # the home), writing in the home fails with I/O errors, not "disk
+  # full", and a file being written is lost. `home` shows the figures;
+  # `watch/1` warns when the room outside can't hold what the image may
+  # still take.
+
+  @doc "`%{on_disk, avail}`: what `name`'s image takes on the disk, and the disk's free room (bytes; nil when unknown)."
+  def space(name, _size) do
+    on_disk =
+      case Sys.shim("stat", ["-c", "%b %B", image_path(name)]) do
+        {out, 0} ->
+          case out |> String.split() |> Enum.map(&Integer.parse/1) do
+            [{blocks, ""}, {bs, ""}] -> blocks * bs
+            _ -> nil
+          end
+
+        _ ->
+          nil
+      end
+
+    avail = with({:ok, s} <- Sys.statfs(dir_or_parent(dir())), do: s.avail, else: (_ -> nil))
+    %{on_disk: on_disk, avail: avail}
+  end
+
+  @doc """
+  How much the disk lacks for an image of `size` with `on_disk` of it
+  taken, `avail` being free: the bytes short (positive), or nil when the
+  image can grow to its size.
+  """
+  def short(%{size: size, on_disk: on_disk, avail: avail}) when is_integer(size) and is_integer(on_disk) and is_integer(avail) do
+    missing = max(size - on_disk, 0) - avail
+    if missing > 0, do: missing
+  end
+
+  def short(_), do: nil
+
+  @doc "What to say when the disk is `short` for `name`'s home (see `short/1`)."
+  def short_text(name, s, missing) do
+    "#{name}'s encrypted home can grow by #{mib(max(s.size - s.on_disk, 0))} more, but the disk has only #{mib(s.avail)} free: " <>
+      "free #{mib(missing)} outside the home (apps, Docker images), or a file written there when the disk is full is lost"
+  end
+
+  @doc """
+  Every 10 minutes, check the encrypted homes' room on the disk: a
+  notification (and the log) when one can't grow to its size any more;
+  once, until there is room again. Started with Lepton on its own kernel.
+  """
+  def watch(interval \\ 600_000) do
+    # (a minute after the start: the desktop is there to show it)
+    Process.sleep(60_000)
+    watch_loop(interval, MapSet.new())
+  end
+
+  defp watch_loop(interval, warned) do
+    warned = check_space(warned)
+    Process.sleep(interval)
+    watch_loop(interval, warned)
+  end
+
+  @doc false
+  # The homes short of room now, after warning those newly so (`warned`: the ones warned before).
+  def check_space(warned) do
+    names =
+      case File.ls(dir()) do
+        {:ok, files} -> for f <- files, String.ends_with?(f, ".key"), do: Path.rootname(f)
+        _ -> []
+      end
+
+    short =
+      for name <- names, s = status(name), missing = short(s), missing != nil, into: MapSet.new() do
+        unless MapSet.member?(warned, name), do: warn_space(short_text(name, s, missing))
+        name
+      end
+
+    short
+  end
+
+  defp warn_space(text) do
+    Logger.warning("home: " <> text)
+
+    if Process.whereis(Lepton.Photon) do
+      try do
+        Lepton.Photon.notify(Lepton.Photon, "Disk nearly full", body: text <> ".", app: "Home", urgency: :critical)
+      catch
+        :exit, _ -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  # The home mounted with discards (a file deleted gives its room back to
+  # the disk: the ext4 driver, which mounts ext2 too); without them where
+  # the filesystem doesn't take them (the old ext2 driver).
+  defp mount_home(dev, path) do
+    case Sys.mount_ext2(dev, path, "discard") do
+      :ok -> :ok
+      {:error, _} -> Sys.mount_ext2(dev, path)
+    end
+  end
+
+  @doc "Give the room `path`'s filesystem has free back to the disk (`fstrim`). `:ok` or `{:error, why}`."
+  def trim(path) do
+    case Sys.shim("fstrim", [path]) do
+      {_, 0} -> :ok
+      {out, _} -> {:error, String.trim(out)}
+    end
   end
 
   defp remember(name, dev, master) do
@@ -616,7 +785,9 @@ defmodule Lepton.Home do
     <<file_fd::native-32, 0::native-32, info::binary, 0::size(64 * 8)>>
   end
 
-  defp loop_attach(image) do
+  @doc false
+  # `{:ok, "/dev/loopN", fd}`: the file through a free loop device (let go when fd closes, after its last user).
+  def loop_attach(image) do
     with {:ok, ctl} <- :file.open(~c"/dev/loop-control", [:read, :write, :raw, :binary]),
          {:ok, n, _} <- FD.ioctl(ctl, @loop_ctl_get_free, <<>>) |> tap(fn _ -> :file.close(ctl) end),
          dev = "/dev/loop#{n}",
@@ -670,7 +841,11 @@ defmodule Lepton.Home do
   end
 
   @doc false
-  def crypt_params(master, device), do: "#{@cipher} #{Base.encode16(master, case: :lower)} 0 #{device} 0"
+  # (allow_discards: a file deleted in the home gives its room back to the
+  # disk, through the loop device, as a hole in the sparse image. It
+  # shows which parts of the image are free, which the image's holes
+  # showed already.)
+  def crypt_params(master, device), do: "#{@cipher} #{Base.encode16(master, case: :lower)} 0 #{device} 0 1 allow_discards"
 
   defp dm_open(name, device, sectors, master) do
     with {:ok, ctl} <- :file.open(~c"/dev/mapper/control", [:read, :write, :raw, :binary]) do

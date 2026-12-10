@@ -223,9 +223,16 @@ defmodule Lepton.AppsTest do
   test "apps' libraries go on musl's search path, after the system's, once" do
     file = Path.join(tmp_dir("muslpath"), "ld-musl-aarch64.path")
     File.write!(file, "/usr/lib/musl\n")
-    Apps.musl_path("/var/lib/lepton/apps/firefox", file)
-    Apps.musl_path("/var/lib/lepton/apps/firefox", file)
-    assert File.read!(file) == "/usr/lib/musl\n/var/lib/lepton/apps/firefox/usr/lib\n/var/lib/lepton/apps/firefox/lib\n"
+    # (an app of its own: the machine's Firefox may have PulseAudio, or not)
+    ff = tmp_dir("muslpathapp")
+    Apps.musl_path(ff, file)
+    Apps.musl_path(ff, file)
+    assert File.read!(file) == "/usr/lib/musl\n#{ff}/usr/lib\n#{ff}/lib\n"
+    # With PulseAudio: its own folder too (libpulse's common part), once
+    File.mkdir_p!(Path.join(ff, "usr/lib/pulseaudio"))
+    Apps.musl_path(ff, file)
+    Apps.musl_path(ff, file)
+    assert File.read!(file) == "/usr/lib/musl\n#{ff}/usr/lib\n#{ff}/lib\n#{ff}/usr/lib/pulseaudio\n"
   end
 
   test "Firefox's policies: Photon's title bar, and no OpenH264 (a glibc build), tabs unloaded when memory is short" do

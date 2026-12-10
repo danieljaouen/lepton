@@ -138,6 +138,28 @@ free space; `home encrypt --size 20G` chooses one). It can't grow later:
 `home decrypt` and encrypt it again. Root's home isn't encrypted (it
 holds what Lepton needs at boot).
 
+Nothing keeps that room for the image: what is outside your home (apps,
+Docker images, updates) takes from the same free space. If the disk
+fills before the image has reached its size, writing in your home fails
+with I/O errors, not "disk full", and a file being written is lost. So
+`home` shows what the image takes on the disk and what is free outside
+it, and warns when the free room can't hold what the image may still
+take:
+
+```
+alice: encrypted, unlocked (80.0 GiB image, 12.4 GiB used)
+  on the disk: 13.1 GiB of 80.0 GiB; 76.2 GiB free outside it
+```
+
+Lepton checks every 10 minutes too, and shows a notification ("Disk
+nearly full") once, until there is room again: then free room outside
+the home (`sudo app remove NAME`, `docker image prune`). A file you
+delete in the home gives its room back to the disk: Lepton mounts its
+ext2 file systems (the data partition and the homes) with the kernel's
+ext4 driver, which can (since 1.118.0, from the first start with it;
+what was deleted before comes back at the next unlock). That shows
+which parts of the image are free, which its holes showed already.
+
 ## How far this goes
 
 Accounts and sudo are enforced by Lepton's own commands, not by the
