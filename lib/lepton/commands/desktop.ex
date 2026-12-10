@@ -37,7 +37,7 @@ defmodule Lepton.Commands.Desktop do
     widevine(args, ctx)
   end
 
-  defcmd "keyboard", "input sources on the desktop: keyboard layouts (Thai, Hindi, Arabic, ...) and Korean; accents (Alt+e e: é); Caps Lock as Ctrl; Alt and Super (Cmd) swapped",
+  defcmd "keyboard", "input sources on the desktop: keyboard layouts (Thai, Hindi, Arabic, Hebrew, ...), Korean and Japanese; accents (Alt+e e: é); Caps Lock as Ctrl; Alt and Super (Cmd) swapped",
     usage: "keyboard [list] | use ID | next | add ID... | remove ID... | set ID... | accents [on | off] | caps [ctrl | lock] | swap-alt [on | off]" do
     keyboard(args, ctx)
   end
@@ -1336,27 +1336,38 @@ defmodule Lepton.Commands.Desktop do
 
     for id <- kb.sources do
       mark = if id == kb.current, do: "*", else: " "
-      extra = if id == "ko" and id == kb.current, do: if(kb.hangul, do: " (typing Hangul)", else: " (typing English)"), else: ""
+
+      extra =
+        cond do
+          id != kb.current or Lepton.Keyboard.ime(id) == nil -> ""
+          kb.native -> if(id == "ko", do: " (typing Hangul)", else: " (typing Japanese)")
+          true -> " (typing English)"
+        end
+
       IO.puts(ctx, "#{mark} #{String.pad_trailing(id, 4)}#{Lepton.Keyboard.name(id)}#{extra}")
     end
 
     if length(kb.sources) > 1, do: IO.puts(ctx, "Super+Space: the next one.")
     if "ko" in kb.sources, do: IO.puts(ctx, "Korean: the Hangul key, Right Alt or Shift+Space switch between Hangul and English.")
+    if "ja" in kb.sources, do: IO.puts(ctx, "Japanese: type romaji, Space converts to kanji, Return enters; Right Alt or Shift+Space switch to English.")
     0
   end
 
   defp keyboard(["list"], ctx) do
     kb = Lepton.Keyboard.state()
-    for {id, name} <- Lepton.Keyboard.known(), do: IO.puts(ctx, "#{if id in kb.sources, do: "+", else: " "} #{String.pad_trailing(id, 4)}#{name}")
+
+    for {id, name} <- Lepton.Keyboard.known(),
+        do: IO.puts(ctx, "#{if id in kb.sources, do: "+", else: " "} #{String.pad_trailing(id, 4)}#{Lepton.Width.pad(Lepton.Keyboard.native_name(id), 12)}#{name}")
+
     0
   end
 
   defp keyboard(["use", id], ctx), do: keyboard_result(Lepton.Keyboard.use(id), ctx)
   defp keyboard(["next"], ctx), do: keyboard_result(Lepton.Keyboard.next(), ctx)
-  defp keyboard(["set" | ids], ctx) when ids != [], do: keyboard_result(Lepton.Keyboard.set_sources(ids), ctx)
+  defp keyboard(["set" | ids], ctx) when ids != [], do: keyboard_result(Lepton.Keyboard.set_sources(japanese_first(ids, ctx)), ctx)
 
   defp keyboard(["add" | ids], ctx) when ids != [],
-    do: keyboard_result(Lepton.Keyboard.set_sources(Lepton.Keyboard.state().sources ++ ids), ctx)
+    do: keyboard_result(Lepton.Keyboard.set_sources(Lepton.Keyboard.state().sources ++ japanese_first(ids, ctx)), ctx)
 
   defp keyboard(["remove" | ids], ctx) when ids != [] do
     case Lepton.Keyboard.state().sources -- ids do
@@ -1409,6 +1420,21 @@ defmodule Lepton.Commands.Desktop do
   defp keyboard(_, ctx) do
     IO.err(ctx, "usage: keyboard [list] | use ID | next | add ID... | remove ID... | set ID... | accents [on | off] | caps [ctrl | lock] | swap-alt [on | off]")
     2
+  end
+
+  # Adding Japanese: its dictionary first (once), so Space converts to
+  # kanji from the start. Without it (offline) Japanese types kana.
+  defp japanese_first(ids, ctx) do
+    if "ja" in ids and not Lepton.Japanese.Dict.installed?() do
+      IO.puts(ctx, "Downloading the Japanese dictionary (SKK-JISYO.L, about 10 MB)...")
+
+      case Lepton.Japanese.Dict.install() do
+        :ok -> IO.puts(ctx, "Done: Space converts to kanji.")
+        {:error, why} -> IO.err(ctx, "keyboard: couldn't download the dictionary (#{inspect(why)}): Japanese types kana only for now (keyboard add ja again later).")
+      end
+    end
+
+    ids
   end
 
   defp keyboard_result({:ok, _}, ctx), do: keyboard([], ctx)

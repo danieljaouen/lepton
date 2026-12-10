@@ -4,7 +4,7 @@ Start the classic desktop: Photon with a window manager styled after
 Windows 95. It has grey window frames with minimize, maximize and close
 buttons; desktop icons for Firefox, the Terminal, the Text Editor, the
 System Monitor and each mounted USB drive or SD card; a taskbar with a
-button for each window, the Wi-Fi signal, Bluetooth, the volume, an
+button for each window, the keyboard, the Wi-Fi signal, Bluetooth, the volume, an
 emoji picker and a clock; and the Start menu (click Start or press
 Ctrl+Esc).
 
@@ -25,6 +25,11 @@ you click into the focused window: a text field in Firefox or a
 terminal window. A window that can't take it gets it on the clipboard
 instead, to paste.
 
+The keyboard beside them shows the input source in use (EN, あ, 한,
+HE, ...); click it for the menu of input sources, each named in its own
+language (English, 日本語, עברית, 한국어, ...), and pick one to type with
+it (see keyboard(1)).
+
 The keys of `photon` work here too. Exit Desktop in the Start menu, or
 Ctrl+Alt+Backspace, returns to the console.
 
@@ -43,4 +48,4 @@ desktop yourself keeps nothing.
 
 ## SEE ALSO
 
-photon(1), firefox(1), top(1), https://trylepton.app/docs/desktop.html#the-classic-desktop
+photon(1), keyboard(1), firefox(1), top(1), https://trylepton.app/docs/desktop.html#the-classic-desktop

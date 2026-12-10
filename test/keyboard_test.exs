@@ -45,9 +45,9 @@ defmodule Lepton.KeyboardTest do
 
   test "input sources: set, use, next, kept in the state directory; layouts become XKB groups" do
     assert {:ok, %{sources: ["us", "ko", "th"], current: "us"}} = Keyboard.set_sources(["us", "ko", "th"])
-    assert {:ok, %{current: "ko", hangul: true}} = Keyboard.next()
-    assert {:ok, %{hangul: false}} = Keyboard.toggle_hangul()
-    assert {:ok, %{current: "th", hangul: true}} = Keyboard.next()
+    assert {:ok, %{current: "ko", native: true}} = Keyboard.next()
+    assert {:ok, %{native: false}} = Keyboard.toggle_native()
+    assert {:ok, %{current: "th", native: true}} = Keyboard.next()
     assert {:ok, %{current: "us"}} = Keyboard.next()
     assert {:ok, %{current: "th"}} = Keyboard.use("th")
     assert {:error, _} = Keyboard.use("hi")
@@ -60,7 +60,7 @@ defmodule Lepton.KeyboardTest do
     assert Keyboard.group(%{sources: ["us", "ko", "th"], current: "th"}) == 1
     assert Keyboard.group(%{sources: ["us", "ko", "th"], current: "ko"}) == 0
     assert Keyboard.group_layout(1) == "th"
-    assert length(Keyboard.known()) == 2 + length(Layouts.ids())
+    assert length(Keyboard.known()) == 3 + length(Layouts.ids())
 
     # Lepton's own windows: the group's character, but Ctrl+key is still the US one.
     assert Keymap.key_name(16, 0, 1) == "ๆ"
@@ -76,16 +76,39 @@ defmodule Lepton.KeyboardTest do
     assert xkb =~ ~s(key <K1> { type = "ONE_LEVEL", [ Escape ] };)
   end
 
-  test "the classic taskbar: an indicator with more than one source, and a click moves to the next" do
+  test "the classic taskbar: a keyboard and the source in use; its menu, each source in its own language, picks one (adding it)" do
     alias Lepton.Photon.WM.Classic
     Keyboard.set_sources(["us"])
     s = Classic.init(1024, 768, {1024, 768})
-    assert Classic.tray(s).keyboard == nil
-    Keyboard.set_sources(["us", "ko"])
+    # Always there (to add a source), with what it types.
     x = Classic.tray(s).keyboard
-    assert is_integer(x)
-    assert {:handled, _, []} = Classic.click(s, [], {x + 4, 768 - 10}, 0x110, false)
-    assert Keyboard.state().current == "ko"
+    assert is_integer(x) and Keyboard.label(Keyboard.state()) == "EN"
+
+    Keyboard.set_sources(["us", "ko"])
+    assert {:handled, s, []} = Classic.click(s, [], {x + 4, 768 - 10}, 0x110, false)
+    assert s.keyboard
+    assert Enum.any?(Classic.layers(s, []) |> Tuple.to_list() |> List.flatten(), &(&1.w == 220))
+
+    # The sources in use first, then the others; by their own names.
+    %{rows: rows, added: ["us", "ko"]} = Classic.keyboard_layout(s)
+    assert Enum.map(rows, &elem(&1, 0)) == ["us", "ko" | Enum.map(Keyboard.known(), &elem(&1, 0)) -- ["us", "ko"]]
+    assert Enum.map(~w(us ko ja he ar th), &Keyboard.native_name/1) == ["English", "한국어", "日本語", "עברית", "العربية", "ไทย"]
+
+    # Hebrew, not one of them yet: Photon gets {:keyboard, "he"} (Keyboard.pick/1 adds and uses it).
+    {_, {rx, ry, _, _}} = List.keyfind(rows, "he", 0)
+    assert {:handled, s, [{:keyboard, "he"}]} = Classic.click(s, [], {rx + 5, ry + 5}, 0x110, false)
+    refute s.keyboard
+    assert {:ok, %{current: "he", sources: ["us", "ko", "he"]}} = Keyboard.pick("he")
+    assert Keyboard.label(Keyboard.state()) == "HE"
+    assert {:ok, %{current: "ko"}} = Keyboard.pick("ko")
+    assert Keyboard.label(Keyboard.state()) == "한"
+    assert {:ok, %{native: false}} = Keyboard.toggle_native()
+    assert Keyboard.label(Keyboard.state()) == "A"
+    assert {:error, _} = Keyboard.pick("xx")
+
+    # A click outside the menu closes it, and goes on.
+    {:handled, s, []} = Classic.click(s, [], {x + 4, 768 - 10}, 0x110, false)
+    assert {:pass, %{keyboard: false}, []} = Classic.click(s, [], {300, 200}, 0x110, false)
   end
 
   test "keyboard: lists, adds, switches and removes input sources" do
@@ -93,7 +116,7 @@ defmodule Lepton.KeyboardTest do
     assert {out, 0} = sh("keyboard")
     assert out =~ "* us  English (US)"
     assert {out, 0} = sh("keyboard list")
-    assert out =~ "  ko  Korean (Hangul, 2-set)" and out =~ "  th  Thai" and out =~ "+ us  English (US)"
+    assert out =~ ~r"  ko  한국어 +Korean \(Hangul, 2-set\)"u and out =~ ~r"  th  ไทย +Thai"u and out =~ ~r"  he  עברית +Hebrew"u and out =~ ~r"\+ us  English +English \(US\)"
     assert {out, 0} = sh("keyboard add ko hi")
     assert out =~ "  ko  Korean" and out =~ "  hi  Hindi (InScript)" and out =~ "Super+Space"
     assert {out, 0} = sh("keyboard use ko")

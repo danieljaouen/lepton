@@ -75,6 +75,26 @@ defmodule Lepton.Hangul do
     out <> text(keys)
   end
 
+
+  # -- as an input method (Lepton.Photon: the same keys as Lepton.Japanese) --------------------
+
+  @doc """
+  A key, as `Lepton.Japanese.key/2` takes them: `{:ok, state, committed,
+  preedit}` when Korean used it, `{:pass, state, committed}` when it goes
+  on to the program (after the syllable being composed).
+  """
+  def key(keys, {:text, ch}) do
+    case jamo(ch) do
+      nil -> {:pass, new(), text(keys)}
+      j -> type(keys, j) |> then(fn {k, done, preedit} -> {:ok, k, done, preedit} end)
+    end
+  end
+
+  def key([_ | _] = keys, :backspace), do: backspace(keys) |> then(fn {k, preedit} -> {:ok, k, "", preedit} end)
+  def key(keys, _), do: {:pass, new(), text(keys)}
+
+  def empty?(keys), do: keys == []
+  def candidates(_), do: nil
   def vowel?(j), do: j in @jung
 
   # A whole syllable's text, or nil when `keys` aren't one syllable.

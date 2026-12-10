@@ -25,7 +25,9 @@ defmodule Lepton.Photon.WM do
   (also restores a minimized window), `{:minimize, key}`,
   `{:spawn, opts}` (open a terminal; `opts[:command]`), `{:type, text}`
   (type text into the focused window, or copy it when the window can't
-  take it; the optional `typed/3` then hears `:typed` or `:copied`) and
+  take it; the optional `typed/3` then hears `:typed` or `:copied`),
+  `{:keyboard, id}` (use input source `id`, added when it isn't one; see
+  `Lepton.Keyboard.pick/1`) and
   `:quit`.
 
   `info` is the toplevel windows in the order they opened:

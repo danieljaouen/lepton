@@ -77,19 +77,73 @@ defmodule Lepton.Photon.Canvas do
     |> fill(x + w - 1 - i, y + i, 1, h - 2 * i, br)
   end
 
-  @doc "Text in the 8x16 font on a known background colour; clipped to `max_w` pixels."
+  @doc """
+  Text in the 8x16 font on a known background colour; clipped to `max_w`
+  pixels. Marks go on their letters, Arabic joins and Hebrew and Arabic
+  run right to left (`Lepton.Visual`).
+  """
   def text(c, x, y, text, fg, bg, opts \\ []) do
     max_w = opts[:max_w] || c.w - x
     bold? = opts[:bold] == true
     text
-    |> Font.fit(max(max_w, 0))
-    |> Enum.reduce({c, x}, fn cp, {c, x} ->
-      {blit(c, x, y, Font.rows(cp, fg, bg, bold?)), x + Font.char_width(cp)}
+    |> fit(max(max_w, 0))
+    |> Enum.reduce({c, x}, fn unit, {c, x} ->
+      rows = Font.grapheme_rows(unit, fg, bg, bold?)
+
+      rows =
+        case ink(unit) do
+          {from, w} -> Enum.map(rows, &binary_part(&1, from * 4, min(w, div(byte_size(&1), 4) - from) * 4))
+          nil -> rows
+        end
+
+      {blit(c, x, y, rows), x + unit_width(unit)}
     end)
     |> elem(0)
   end
 
-  def text_width(text), do: Font.text_width(text)
+  # Indic, Burmese, Khmer, Hebrew and Arabic letters are drawn as wide as
+  # their ink (and a pixel between them; none between joined Arabic
+  # letters, or Hindi and Bengali ones, whose top line joins): Unifont gives
+  # each a whole 16-pixel cell.
+  # `{first column, width}`, or nil for the others.
+  defp ink(<<cp::utf8, _::binary>> = unit) do
+    if cp in 0x0590..0x0DFF or cp in 0x1000..0x109F or cp in 0x1780..0x17FF or cp in 0xFB1D..0xFEFC do
+      mask = Font.grapheme_rows(unit, <<1>>, <<0>>)
+
+      cols =
+        for row <- mask, {1, i} <- Enum.with_index(:binary.bin_to_list(row)), reduce: nil do
+          nil -> {i, i}
+          {a, b} -> {min(a, i), max(b, i)}
+        end
+
+      case cols do
+        nil -> nil
+        {a, b} -> {a, b - a + 1 + if(cp in 0xFE70..0xFEFC or cp in 0x0900..0x09FF, do: 0, else: 1)}
+      end
+    end
+  end
+
+  # The drawing units of `text` that fit in `width` pixels.
+  defp fit(text, width) do
+    text
+    |> Lepton.Visual.units()
+    |> Enum.reject(&(&1 in ["​", "‌", "‍", "‎", "‏"]))
+    |> Enum.reduce_while({[], 0}, fn u, {acc, used} ->
+      w = unit_width(u)
+      if used + w > width, do: {:halt, {acc, used}}, else: {:cont, {[u | acc], used + w}}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  defp unit_width(<<cp::utf8, _::binary>> = unit) do
+    case ink(unit) do
+      {_, w} -> w
+      nil -> Font.char_width(cp)
+    end
+  end
+
+  def text_width(text), do: text |> fit(1_000_000) |> Enum.map(&unit_width/1) |> Enum.sum()
 
   @doc """
   Pixel art: rows of characters, each looked up in `palette` (a colour

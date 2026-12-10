@@ -34,7 +34,7 @@ When you quit, the text console comes back as you left it.
 | Ctrl+Alt+F | maximize the window on its display (again: put it back) |
 | Ctrl+Alt+H / L | the window fills the left / right half of its display (again: put it back) |
 | Ctrl+Alt+K / J | the window fills the top / bottom half of its display (again: put it back) |
-| Super+Space | the next input source: keyboard layout or Korean ([Languages and keyboards](keyboard.html)) |
+| Super+Space | the next input source: keyboard layout, Korean or Japanese ([Languages and keyboards](keyboard.html)) |
 | the volume keys | mute, quieter, louder ([Sound](sound.html)) |
 | Print, or Super+Shift+3 | [screenshot](#screenshots) of the whole desktop |
 | Alt+Print, or Super+Shift+5 | screenshot of the focused window |
@@ -339,7 +339,7 @@ protocol and `xdg-shell`:
 | `wl_shm`, `wl_shm_pool`, `wl_buffer` | 1 | ARGB8888 and XRGB8888, shown opaque |
 | `wl_seat`, `wl_pointer`, `wl_keyboard` | 5 | US keymap (XKB), key repeat info |
 | `wl_output` | 2 | |
-| `xdg_wm_base`, `xdg_surface`, `xdg_toplevel`, `xdg_popup` | 1 | |
+| `xdg_wm_base`, `xdg_surface`, `xdg_toplevel`, `xdg_popup`, `xdg_positioner` | 1 | menus near a screen edge flip or slide back onto it (constraint adjustment) |
 | `wl_subcompositor`, `wl_subsurface` | 1 | |
 | `wl_data_device_manager`, `wl_data_source`, `wl_data_offer` | 3 | the clipboard (shared with Lepton's), drag and drop |
 | `org_kde_kwin_server_decoration_manager` | 1 | Photon draws the title bars |
@@ -357,8 +357,8 @@ programs leave theirs out.
   what's selected with the middle button), touch, and HiDPI scaling.
 - Fonts other than the built-in 8x16 Terminus bitmap font and, for what
   it lacks (Chinese, Japanese, Korean, ...), GNU Unifont's bitmaps.
-- Japanese and Chinese input ([other languages](keyboard.html) and
-  Korean work).
+- Chinese input ([other languages](keyboard.html), Korean and Japanese
+  work).
 - GPU acceleration: Photon and programs draw with the CPU (Mesa, OpenGL
   composition and buffers shared with the GPU, `linux-dmabuf`, would come
   first).

@@ -148,11 +148,15 @@ defmodule Lepton.Photon do
     selection: nil,
     selection_text: nil,
     selection_fetch: nil,
-    # input sources (Lepton.Keyboard's state), the Hangul being composed
-    # (Lepton.Hangul), the accent waiting for its letter (Lepton.Accents)
+    # input sources (Lepton.Keyboard's state), what is being composed
+    # ({Lepton.Hangul or Lepton.Japanese, its state}; the candidates list
+    # showing, and the Japanese dictionary being downloaded),
+    # the accent waiting for its letter (Lepton.Accents)
     # and the keys they took (their releases go nowhere)
-    kb: %{sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock, swap_alt: false},
-    compose: [],
+    kb: %{sources: ["us"], current: "us", native: true, accents: true, caps: :lock, swap_alt: false},
+    compose: nil,
+    ime_layer: nil,
+    ime_fetching: false,
     accent: nil,
     consumed: MapSet.new(),
     # screenshots: the function that saves one taken with the keys
@@ -662,6 +666,7 @@ defmodule Lepton.Photon do
   end
 
   def handle_info({:keyboard, kb}, st), do: {:noreply, set_keyboard(st, kb)}
+  def handle_info(:ime_fetched, st), do: {:noreply, %{st | ime_fetching: false}}
 
   def handle_info({:clipboard, text}, st) do
     if text == st.selection_text,
@@ -782,8 +787,12 @@ defmodule Lepton.Photon do
     end)
   end
 
+  # Where the text cursor is (surface coordinates): Japanese candidates go below it.
+  defp request(st, sock, id, %{iface: "zwp_text_input_v3"}, :set_cursor_rectangle, [x, y, w, h]),
+    do: update_in(st.clients[sock].objects[id].data, &Map.put(&1, :rect, {x, y, w, h}))
+
   defp request(st, _sock, _id, %{iface: "zwp_text_input_v3"}, op, _args)
-       when op in [:set_surrounding_text, :set_text_change_cause, :set_content_type, :set_cursor_rectangle],
+       when op in [:set_surrounding_text, :set_text_change_cause, :set_content_type],
        do: st
 
   defp request(st, sock, _id, obj, :create_surface, [new]), do: new_object(st, sock, new, "wl_surface", obj.version, %Surface{})
@@ -911,7 +920,7 @@ defmodule Lepton.Photon do
   defp request(st, _sock, _id, _obj, :release, []), do: st
 
   # xdg_wm_base
-  defp request(st, sock, _id, _obj, :create_positioner, [new]), do: new_object(st, sock, new, "xdg_positioner", 1, %{size: {1, 1}, anchor_rect: {0, 0, 1, 1}, anchor: 0, gravity: 0, offset: {0, 0}})
+  defp request(st, sock, _id, _obj, :create_positioner, [new]), do: new_object(st, sock, new, "xdg_positioner", 1, %{size: {1, 1}, anchor_rect: {0, 0, 1, 1}, anchor: 0, gravity: 0, offset: {0, 0}, adjust: 0})
 
   defp request(st, sock, _id, _obj, :get_xdg_surface, [new, sid]) do
     case surface(st, {sock, sid}) do
@@ -935,6 +944,7 @@ defmodule Lepton.Photon do
         {:set_anchor, [a]} -> {:anchor, a}
         {:set_gravity, [g]} -> {:gravity, g}
         {:set_offset, [x, y]} -> {:offset, {x, y}}
+        {:set_constraint_adjustment, [a]} -> {:adjust, a}
         {_, _} -> {:ignored, nil}
       end
 
@@ -1438,7 +1448,7 @@ defmodule Lepton.Photon do
         else
           {_, _, _, pos} = s.role
           {w, h} = pos.size
-          {x, y} = popup_position(pos, w, h)
+          {x, y} = place_popup(st, sock, s.role, w, h)
           emit(st, sock, role_id, "xdg_popup", :configure, [x, y, w, h])
           emit(st, sock, s.xdg, "xdg_surface", :configure, [next_serial(st)])
           bump(st)
@@ -1600,7 +1610,7 @@ defmodule Lepton.Photon do
 
   defp map_popup(st, key) do
     s = surface(st, key)
-    {:popup, _, parent, pos} = s.role
+    {:popup, _, parent, _pos} = s.role
     {cw, ch} = content_size(s)
 
     {x, y} =
@@ -1610,12 +1620,65 @@ defmodule Lepton.Photon do
 
         pw ->
           {ox, oy} = content_origin(st, pw)
-          {dx, dy} = popup_position(pos, cw, ch)
+          {dx, dy} = place_popup(st, elem(key, 0), s.role, cw, ch)
           {ox + dx, oy + dy}
       end
 
     win = %Win{key: key, kind: :popup, x: x, y: y, parent: parent}
     damage_window(%{st | windows: st.windows ++ [win]}, key)
+  end
+
+  # Where a popup goes, relative to its parent's content: where the
+  # positioner says, then, when that leaves the display's work area (a
+  # menu opened near the right or bottom edge), flipped to the other
+  # side or slid back onto it, as the positioner allows (Firefox's menus
+  # allow both): xdg_positioner's constraint adjustment.
+  @slide_x 1
+  @slide_y 2
+  @flip_x 4
+  @flip_y 8
+
+  defp place_popup(st, sock, {:popup, _, parent, pos}, w, h) do
+    {x, y} = popup_position(pos, w, h)
+
+    with adjust when adjust > 0 <- Map.get(pos, :adjust, 0),
+         %Win{} = pw <- window(st, {sock, parent}) do
+      {ox, oy} = content_origin(st, pw)
+      {rx, ry, rw, rh} = pos.anchor_rect
+      area = display_area(st, {ox + rx + div(rw, 2), oy + ry + div(rh, 2)})
+      x = constrain(x, ox, w, area, :x, adjust, fn -> elem(popup_position(flip(pos, :x), w, h), 0) end)
+      y = constrain(y, oy, h, area, :y, adjust, fn -> elem(popup_position(flip(pos, :y), w, h), 1) end)
+      {x, y}
+    else
+      _ -> {x, y}
+    end
+  end
+
+  defp place_popup(_st, _sock, _role, _w, _h), do: {0, 0}
+
+  # One axis: `v` (relative to the parent's origin `o`), `size` long, in
+  # the area's span; flipped when that fits better, else slid in.
+  defp constrain(v, o, size, {ax, ay, aw, ah}, axis, adjust, flipped) do
+    {lo, len, flip_bit, slide_bit} = if axis == :x, do: {ax, aw, @flip_x, @slide_x}, else: {ay, ah, @flip_y, @slide_y}
+    fits? = fn v -> o + v >= lo and o + v + size <= lo + len end
+
+    cond do
+      fits?.(v) -> v
+      band(adjust, flip_bit) != 0 and fits?.(flipped.()) -> flipped.()
+      band(adjust, slide_bit) != 0 -> (v + o) |> min(lo + len - size) |> max(lo) |> Kernel.-(o)
+      true -> v
+    end
+  end
+
+  # The positioner mirrored on one axis: anchor and gravity on the other side, the offset negated.
+  @flip_x_map %{3 => 4, 4 => 3, 5 => 7, 7 => 5, 6 => 8, 8 => 6}
+  @flip_y_map %{1 => 2, 2 => 1, 5 => 6, 6 => 5, 7 => 8, 8 => 7}
+
+  defp flip(pos, axis) do
+    map = if axis == :x, do: @flip_x_map, else: @flip_y_map
+    {dx, dy} = pos.offset
+    offset = if axis == :x, do: {-dx, dy}, else: {dx, -dy}
+    %{pos | anchor: Map.get(map, pos.anchor, pos.anchor), gravity: Map.get(map, pos.gravity, pos.gravity), offset: offset}
   end
 
   defp popup_position(pos, w, h) do
@@ -2472,8 +2535,18 @@ defmodule Lepton.Photon do
       {:minimize, key}, st -> minimize(st, key)
       {:spawn, opts}, st -> launch(st, opts)
       {:type, text}, st -> type_text(st, text)
+      {:keyboard, id}, st -> pick_source(st, id)
       :quit, st -> run_binding(st, :quit)
     end)
+  end
+
+  # A source picked in the taskbar's keyboard menu: used, after adding it
+  # when it isn't one of the sources (a notice says why not, when it can't be).
+  defp pick_source(st, id) do
+    case Lepton.Keyboard.pick(id) do
+      {:ok, kb} -> set_keyboard(st, kb)
+      {:error, why} -> (send(self(), {:notify, "Keyboard: " <> why, [], nil}); st)
+    end
   end
 
   # Text from the desktop (the emoji picker) for the focused window: into
@@ -2813,7 +2886,17 @@ defmodule Lepton.Photon do
   @key_3 4
   @key_4 5
   @key_5 6
+  @key_up 103
+  @key_down 108
+  # (a Korean keyboard's 한/영 and 한자; a Japanese Mac's かな and 英数;
+  # a Japanese PC's 半角/全角, 変換, ひらがな and 無変換)
   @key_hangeul 122
+  @key_hanja 123
+  @key_zenkaku 85
+  @key_henkan 92
+  @key_hiragana 93
+  @key_muhenkan 94
+  @ime_keys [@key_hangeul, @key_hanja, @key_zenkaku, @key_henkan, @key_hiragana, @key_muhenkan]
 
   @key_capslock 58
   @key_ctrl_l 29
@@ -2837,13 +2920,13 @@ defmodule Lepton.Photon do
   defp key(%{selecting: %{to: {:share, _}}} = st, @key_return, true), do: %{st | consumed: MapSet.put(st.consumed, @key_return)} |> finish_selecting({:pick, :screen})
 
   defp key(st, code, pressed?) do
-    korean? = st.kb.current == "ko"
+    ime? = Lepton.Keyboard.ime(st.kb.current) != nil
 
     cond do
-      # In Korean, the Hangul key and Right Alt (where a Korean keyboard has
-      # its 한/영 key) switch between Hangul and English.
-      code == @key_hangeul or (code == @key_alt_r and korean?) ->
-        if pressed? and korean?, do: run_binding(st, :toggle_hangul), else: st
+      # In Korean and Japanese, the input method keys and Right Alt (where
+      # a Korean keyboard has its 한/영 key) switch to its script or English.
+      code == @key_hangeul or (ime? and (code in @ime_keys or code == @key_alt_r)) ->
+        if pressed? and ime?, do: native_key(st, code), else: st
 
       # The keys composition took: their releases go nowhere too.
       not pressed? and MapSet.member?(st.consumed, code) ->
@@ -2891,7 +2974,8 @@ defmodule Lepton.Photon do
         ctrl? and code == @key_esc -> :menu
         ctrl_alt? and code == @key_space -> :search
         band(st.mods, Keymap.super()) != 0 and code == @key_space -> :next_source
-        shift? and not ctrl? and not alt? and code == @key_space and st.kb.current == "ko" -> :toggle_hangul
+        # (Shift+Space: in Japanese, while converting, the candidate before)
+        shift? and not ctrl? and not alt? and code == @key_space and Lepton.Keyboard.ime(st.kb.current) != nil and st.compose == nil -> :toggle_native
         true -> nil
       end
 
@@ -3005,65 +3089,171 @@ defmodule Lepton.Photon do
       end
 
     # (the classic taskbar's indicator)
-    schedule(st)
+    st |> japanese_dictionary() |> schedule()
+  end
+
+  # Japanese converts with SKK's dictionary: fetched when Japanese is one
+  # of the sources and it isn't here yet (`keyboard add ja` fetches it
+  # too), and read before the first conversion.
+  defp japanese_dictionary(st) do
+    cond do
+      "ja" not in st.kb.sources or st.ime_fetching ->
+        st
+
+      Lepton.Japanese.Dict.installed?() ->
+        if st.kb.current == "ja", do: spawn(&Lepton.Japanese.Dict.preload/0)
+        st
+
+      true ->
+        me = self()
+
+        spawn(fn ->
+          msg =
+            case Lepton.Japanese.Dict.install() do
+              :ok -> "Japanese: the dictionary is ready (Space converts to kanji)."
+              {:error, why} -> "Japanese: couldn't download the dictionary (#{inspect(why)}): kana only. Try keyboard add ja."
+            end
+
+          send(me, {:notify, msg, [], nil})
+          send(me, :ime_fetched)
+        end)
+
+        %{st | ime_fetching: true}
+    end
   end
 
   defp text_inputs(st, sock), do: objects_of(st, sock, "zwp_text_input_v3")
   defp enabled_inputs(st, sock), do: Enum.filter(text_inputs(st, sock), &st.clients[sock].objects[&1].data.enabled)
 
-  # Korean composes Hangul when the focused program has a text field on;
-  # elsewhere (shortcuts, Lepton's own windows) the keys are the US ones.
+  # Korean and Japanese compose when the focused program has a text field
+  # on; elsewhere (shortcuts, Lepton's own windows) the keys are the US ones.
   defp composing?(st) do
     case st.keyboard_focus do
-      {sock, _} -> st.kb.current == "ko" and st.kb.hangul and enabled_inputs(st, sock) != []
+      {sock, _} -> Lepton.Keyboard.ime(st.kb.current) != nil and Map.get(st.kb, :native, true) and enabled_inputs(st, sock) != []
       nil -> false
     end
   end
 
-  # A key while composing: a letter is a jamo, Backspace takes one back;
-  # anything else finishes the syllable and goes to the program (nil: as it is).
+  # A key while composing, for the input method (Lepton.Hangul,
+  # Lepton.Japanese: `key/2`), which uses it or finishes what it has and
+  # lets it go on to the program (nil: the key goes on as it is).
   defp compose(st, code) do
     {sock, _} = st.keyboard_focus
-    plain? = band(st.mods, Keymap.ctrl() ||| Keymap.alt() ||| Keymap.super()) == 0
-    letter = if plain?, do: Keymap.text(code, band(st.mods, Keymap.shift()))
+    mod = Lepton.Keyboard.ime(st.kb.current)
+    state = case st.compose do {^mod, s} -> s; _ -> mod.new() end
 
-    cond do
-      Keymap.modifier(code) != nil or code == Keymap.capslock() ->
+    case ime_event(st, code) do
+      nil ->
         nil
 
-      jamo = letter && Lepton.Hangul.jamo(letter) ->
-        {keys, done, preedit} = Lepton.Hangul.type(st.compose, jamo)
-        %{st | compose: keys, consumed: MapSet.put(st.consumed, code)} |> text_input_send(sock, done, preedit)
+      ev ->
+        case mod.key(state, ev) do
+          {:ok, new, done, preedit} ->
+            %{st | compose: if(mod.empty?(new), do: nil, else: {mod, new}), consumed: MapSet.put(st.consumed, code)}
+            |> text_input_send(sock, done, preedit)
+            |> show_candidates()
 
-      code == @key_backspace and plain? and st.compose != [] ->
-        {keys, preedit} = Lepton.Hangul.backspace(st.compose)
-        %{st | compose: keys, consumed: MapSet.put(st.consumed, code)} |> text_input_send(sock, "", preedit)
-
-      true ->
-        st |> flush_compose() |> send_key(code, true)
+          {:pass, _new, done} ->
+            st = if st.compose != nil or done != "", do: text_input_send(st, sock, done, ""), else: st
+            %{st | compose: nil} |> show_candidates() |> send_key(code, true)
+        end
     end
   end
 
-  defp flush_compose(%{compose: []} = st), do: st
+  # A key as the input methods take it: `{:text, "a"}`, `:space`, ... (`Lepton.Japanese`).
+  defp ime_event(st, code) do
+    shift? = band(st.mods, Keymap.shift()) != 0
 
-  defp flush_compose(st) do
-    text = Lepton.Hangul.text(st.compose)
-    st = %{st | compose: []}
+    cond do
+      Keymap.modifier(code) != nil or code == Keymap.capslock() -> nil
+      band(st.mods, Keymap.ctrl() ||| Keymap.alt() ||| Keymap.super()) != 0 -> :other
+      code == @key_space -> if shift?, do: :shift_space, else: :space
+      code == @key_return -> :enter
+      code == @key_backspace -> :backspace
+      code == @key_esc -> :esc
+      code == @key_left -> if shift?, do: :shift_left, else: :left
+      code == @key_right -> if shift?, do: :shift_right, else: :right
+      code == @key_up -> :up
+      code == @key_down -> :down
+      code in 59..68 -> {:f, code - 58}
+      (text = Keymap.text(code, band(st.mods, Keymap.shift()))) && not control?(text) -> {:text, text}
+      true -> :other
+    end
+  end
+
+  # (Tab, Return and the like: keys, not text)
+  defp control?(text), do: String.match?(text, ~r/[\x00-\x1f\x7f]/)
+
+  defp flush_compose(%{compose: nil} = st), do: st
+
+  defp flush_compose(%{compose: {mod, state}} = st) do
+    st = %{st | compose: nil} |> show_candidates()
 
     case st.keyboard_focus do
-      {sock, _} -> text_input_send(st, sock, text, "")
+      {sock, _} -> text_input_send(st, sock, mod.text(state), "")
       nil -> st
     end
   end
 
+  # The input method keys: Korean's 한/영 (the Hangul key), 半角/全角 and Right
+  # Alt switch between its script and English; a Japanese keyboard's かな
+  # (the same key as 한/영), ひらがな and 変換 type kana, 英数 and 無変換 English.
+  defp native_key(st, code) do
+    japanese? = st.kb.current == "ja"
+
+    cond do
+      japanese? and code in [@key_hangeul, @key_hiragana, @key_henkan] -> run_binding(st, {:native, true})
+      japanese? and code in [@key_hanja, @key_muhenkan] -> run_binding(st, {:native, false})
+      code in [@key_hangeul, @key_zenkaku, @key_alt_r] -> run_binding(st, :toggle_native)
+      true -> st
+    end
+  end
+
+  # The Japanese candidates, while their list is open (Lepton.Photon.Candidates),
+  # under the text field's cursor.
+  defp show_candidates(st) do
+    layer =
+      with {mod, state} <- st.compose,
+           {_, _, _} = c <- mod.candidates(state),
+           {sock, _} = key <- st.keyboard_focus do
+        Lepton.Photon.Candidates.layer(c, candidate_place(st, sock, key), {st.output.width, st.output.height})
+      else
+        _ -> nil
+      end
+
+    if layer == st.ime_layer, do: st, else: %{st | ime_layer: nil} |> damage_overlays() |> Map.put(:ime_layer, layer) |> damage_overlays() |> schedule()
+  end
+
+  # Below the text field's cursor (as the program said, set_cursor_rectangle),
+  # in screen coordinates; without one, near the window's top-left.
+  defp candidate_place(st, sock, key) do
+    with %Win{} = win <- window(st, key),
+         %Surface{} = s <- surface(st, key) do
+      {ox, oy} = content_origin(st, win)
+      {gx, gy} = geometry_origin(s)
+
+      case Enum.find_value(enabled_inputs(st, sock), &st.clients[sock].objects[&1].data[:rect]) do
+        {x, y, _w, h} -> {ox - gx + x, oy - gy + y + h + 2}
+        nil -> {ox + 16, oy + 32}
+      end
+    else
+      _ -> {16, 16}
+    end
+  end
+
+  # (preedit: "", the text with the cursor after it, or {text, from, to}:
+  # the bytes from..to are the word being converted, highlighted)
   defp text_input_send(st, sock, done, preedit) do
+    {text, from, to} =
+      case preedit do
+        {_, _, _} = p -> p
+        "" -> {nil, 0, 0}
+        p -> {p, byte_size(p), byte_size(p)}
+      end
+
     for id <- enabled_inputs(st, sock) do
       if done != "", do: emit(st, sock, id, "zwp_text_input_v3", :commit_string, [done])
-
-      if preedit == "",
-        do: emit(st, sock, id, "zwp_text_input_v3", :preedit_string, [nil, 0, 0]),
-        else: emit(st, sock, id, "zwp_text_input_v3", :preedit_string, [preedit, byte_size(preedit), byte_size(preedit)])
-
+      emit(st, sock, id, "zwp_text_input_v3", :preedit_string, [text, from, to])
       emit(st, sock, id, "zwp_text_input_v3", :done, [st.clients[sock].objects[id].data.commits])
     end
 
@@ -3086,8 +3276,13 @@ defmodule Lepton.Photon do
     set_keyboard(st, kb)
   end
 
-  defp run_binding(st, :toggle_hangul) do
-    {:ok, kb} = Lepton.Keyboard.toggle_hangul()
+  defp run_binding(st, :toggle_native) do
+    {:ok, kb} = Lepton.Keyboard.toggle_native()
+    set_keyboard(st, kb)
+  end
+
+  defp run_binding(st, {:native, on?}) do
+    {:ok, kb} = Lepton.Keyboard.set_native(on?)
     set_keyboard(st, kb)
   end
   defp run_binding(st, :menu), do: %{st | wm_state: st.wm.menu(st.wm_state, wm_info(st))} |> schedule()
@@ -3250,7 +3445,7 @@ defmodule Lepton.Photon do
             _ -> st
           end
 
-        if match?({^sock, _}, st.keyboard_focus), do: %{st | keyboard_focus: nil, compose: [], accent: nil}, else: st
+        if match?({^sock, _}, st.keyboard_focus), do: %{st | keyboard_focus: nil, compose: nil, accent: nil} |> show_candidates(), else: st
     end
   end
 
@@ -3262,7 +3457,7 @@ defmodule Lepton.Photon do
   # screenshot: they go before one is read back.
   defp shot_layers(st) do
     outline = with(%{rect: r} when r != nil <- st.selecting, do: Shot.outline(r), else: (_ -> []))
-    outline ++ Enum.map(Enum.reverse(st.notice_layers), &elem(&1, 1))
+    outline ++ Enum.map(Enum.reverse(st.notice_layers), &elem(&1, 1)) ++ List.wrap(st.ime_layer)
   end
 
   defp rect_of(l), do: {l.x, l.y, l.w, l.h}

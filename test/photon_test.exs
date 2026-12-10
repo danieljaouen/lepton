@@ -754,7 +754,7 @@ defmodule Lepton.PhotonTest do
     tap.(34)
     {evs, c} = events(c)
     assert key_events.(evs) == [{34, 1}, {34, 0}] and ti_events.(evs) == []
-    assert Lepton.Keyboard.state().hangul == false
+    assert Lepton.Keyboard.state().native == false
 
     # Super+Space: Thai, group 1 (the keymap already has it as group 2).
     Photon.input(ph, {:key, 125, true})
@@ -772,6 +772,137 @@ defmodule Lepton.PhotonTest do
     {:ok, f} = Lepton.Wayland.Conn.open_fd(fd)
     {:ok, text} = :file.pread(f, 0, 200_000)
     assert text =~ ~s(name[Group2] = "Arabic";)
+  end
+
+  test "popups: a menu that would leave the screen flips or slides back onto it, as its positioner allows" do
+    {ph, _out, env} = start_photon()
+    win = window(env, 100, 60, Render.px(0, 0, 255))
+    {c, wm} = Client.bind(win.c, "xdg_wm_base", 1)
+    {c, comp} = Client.bind(c, "wl_compositor", 4)
+
+    st = :sys.get_state(ph)
+    pw = Enum.find(st.windows, &(&1.kind == :toplevel))
+    {dx, dy} = st.wm.content_offset()
+    {ox, oy} = {pw.x + dx, pw.y + dy}
+    {_, _, aw, ah} = st.wm.work_area(st.wm_state)
+
+    # Firefox's context menu: anchored at the pointer (top-left corner,
+    # growing right and down), 200 x 150; `adjust`: 1 slide x, 2 slide y,
+    # 4 flip x, 8 flip y. The pointer is near the bottom-right corner.
+    {px, py} = {aw - 40, ah - 30}
+
+    popup = fn c, adjust ->
+      {c, pos} = Client.create(c, wm, :create_positioner, "xdg_positioner")
+      c =
+        c
+        |> Client.request(pos, :set_size, [200, 150])
+        |> Client.request(pos, :set_anchor_rect, [px - ox, py - oy, 1, 1])
+        |> Client.request(pos, :set_anchor, [5])
+        |> Client.request(pos, :set_gravity, [8])
+        |> Client.request(pos, :set_constraint_adjustment, [adjust])
+
+      {c, surf} = Client.create(c, comp, :create_surface, "wl_surface")
+      {c, xdg} = Client.create(c, wm, :get_xdg_surface, "xdg_surface", [:new, surf])
+      {c, pop} = Client.create(c, xdg, :get_popup, "xdg_popup", [:new, win.xdg, pos])
+      c = Client.request(c, surf, :commit, [])
+      {evs, c} = events_until(c, fn evs -> Enum.any?(evs, &match?({^pop, "xdg_popup", :configure, _}, &1)) end)
+      {_, _, :configure, [x, y, 200, 150]} = Enum.find(evs, &match?({^pop, "xdg_popup", :configure, _}, &1))
+      {c, {ox + x, oy + y}}
+    end
+
+    # Flips allowed: to the left of the pointer and above it (from the
+    # anchor rectangle's other corner: it is 1 x 1).
+    {c, at} = popup.(c, 15)
+    assert at == {px + 1 - 200, py + 1 - 150}
+    # Only slides: moved in against the right and bottom edges.
+    {c, at} = popup.(c, 3)
+    assert at == {aw - 200, ah - 150}
+    # No adjustment asked for: where the positioner says.
+    {_c, at} = popup.(c, 0)
+    assert at == {px, py}
+  end
+
+  test "input sources: Japanese composes kana, converts with Space, lists candidates under the cursor; かな and 英数" do
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("jastate"))
+    Lepton.Japanese.Dict.forget()
+    Lepton.Japanese.Dict.put(%{"にほんご" => ["日本語"]}, %{})
+
+    on_exit(fn ->
+      Lepton.Keyboard.set_sources(["us"])
+      Lepton.Japanese.Dict.forget()
+      System.delete_env("LEPTON_STATE_DIR")
+    end)
+
+    {:ok, _} = Lepton.Keyboard.set_sources(["ja", "us"])
+    {:ok, _} = Lepton.Keyboard.use("ja")
+    {ph, _out, env} = start_photon()
+    win = window(env, 100, 60, Render.px(0, 0, 255))
+    {c, kbd} = Client.create(win.c, win.seat, :get_keyboard, "wl_keyboard")
+    {c, tim} = Client.bind(c, "zwp_text_input_manager_v3", 1)
+    {c, ti} = Client.create(c, tim, :get_text_input, "zwp_text_input_v3", [:new, win.seat])
+    {_evs, c} = events(c)
+
+    tap = fn code -> Photon.input(ph, {:key, code, true}); Photon.input(ph, {:key, code, false}) end
+    ti_events = fn evs -> for {^ti, _, ev, args} <- evs, do: {ev, args} end
+    key_events = fn evs -> for {^kbd, _, :key, [_, _, code, state]} <- evs, do: {code, state} end
+    preedits = fn evs -> for {:preedit_string, [p | _]} <- ti_events.(evs), do: p end
+
+    # A text field, its cursor at (10, 20), 16 high: n i h o n g o is にほんご, as preedit.
+    c = c |> Client.request(ti, :enable, []) |> Client.request(ti, :set_cursor_rectangle, [10, 20, 2, 16]) |> Client.request(ti, :commit, [])
+    {c, _} = Client.roundtrip(c)
+    Enum.each([49, 23, 35, 24, 49, 34, 24], tap)
+    {evs, c} = events(c)
+    assert key_events.(evs) == []
+    assert List.last(preedits.(evs)) == "にほんご"
+    assert {:preedit_string, ["にほんご", 12, 12]} in ti_events.(evs)
+
+    # Space: 日本語, highlighted; Space again: the next, and the list, under the cursor.
+    tap.(57)
+    {evs, c} = events(c)
+    assert {:preedit_string, ["日本語", 0, 9]} in ti_events.(evs)
+    assert :sys.get_state(ph).ime_layer == nil
+    tap.(57)
+    {evs, c} = events(c)
+    assert {:preedit_string, ["にほんご", 0, 12]} in ti_events.(evs)
+    st = :sys.get_state(ph)
+    w = Enum.find(st.windows, &(&1.key == st.keyboard_focus))
+    {dx, dy} = st.wm.content_offset()
+    assert %{x: x, y: y} = st.ime_layer
+    assert {x, y} == {w.x + dx + 10, w.y + dy + 20 + 16 + 2}
+
+    # Return: entered; the list goes; the key doesn't reach the program.
+    tap.(28)
+    {evs, c} = events(c)
+    assert ti_events.(evs) == [{:commit_string, ["にほんご"]}, {:preedit_string, [nil, 0, 0]}, {:done, [1]}]
+    assert key_events.(evs) == [] and :sys.get_state(ph).ime_layer == nil
+
+    # Space with nothing typed: a space, for the program.
+    tap.(57)
+    {evs, c} = events(c)
+    assert key_events.(evs) == [{57, 1}, {57, 0}] and ti_events.(evs) == []
+
+    # Tab: a key, not text: what is typed is entered, and Tab goes on.
+    tap.(30)
+    tap.(15)
+    {evs, c} = events(c)
+    assert {:commit_string, ["あ"]} in ti_events.(evs) and key_events.(evs) == [{15, 1}, {15, 0}]
+
+    # 英数 (a Japanese Mac's key, Linux's Hanja): English; かな (Hangul): Japanese again.
+    tap.(123)
+    tap.(23)
+    {evs, c} = events(c)
+    assert Lepton.Keyboard.state().native == false
+    assert key_events.(evs) == [{23, 1}, {23, 0}]
+    tap.(122)
+    tap.(30)
+    {evs, c} = events(c)
+    assert Lepton.Keyboard.state().native == true
+    assert List.last(preedits.(evs)) == "あ"
+    # Right Alt: English (what was typed is entered).
+    tap.(100)
+    {evs, _c} = events(c)
+    assert Lepton.Keyboard.state().native == false
+    assert {:commit_string, ["あ"]} in ti_events.(evs)
   end
 
   test "accents over text-input v3: Alt+e then e commits é, Alt+u u ü; without a text field the keys go on" do

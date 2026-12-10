@@ -5,7 +5,8 @@ defmodule Lepton.Photon.WM.Classic do
   Grey 3D window frames with a navy title bar and minimize, maximize and
   close buttons; a teal desktop with icons (double-click to open); a
   taskbar with a Start button and menu, a button for each window (click
-  to focus, again to minimize), a tray (Wi-Fi, Bluetooth, the volume,
+  to focus, again to minimize), a tray (the keyboard and its menu of
+  input sources, Wi-Fi, Bluetooth, the volume,
   an emoji picker) and a clock. Ctrl+Esc opens the Start menu; Ctrl+Alt+Space, the search (apps and open windows). Drawn with `Lepton.Photon.Canvas` and Lepton's own pixel art.
   """
 
@@ -74,7 +75,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   # The taskbar is on the primary display (`bar_w` wide); the desktop may extend past it.
-  def init(w, h, {pw, _ph}), do: %{w: w, h: h, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil, spot: nil}
+  def init(w, h, {pw, _ph}), do: %{w: w, h: h, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil, spot: nil, keyboard: false}
 
   # -- frames ----------------------------------------------------------------------------------
 
@@ -169,7 +170,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   def signature(s, info) do
-    {s.menu, s.hover, s.selected, s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
+    {s.menu, s.hover, s.selected, s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
   end
 
   @impl true
@@ -190,7 +191,7 @@ defmodule Lepton.Photon.WM.Classic do
 
     above =
       [taskbar(s, info)] ++
-        if(s.menu, do: [menu(s)], else: []) ++ if(s.volume, do: [volume_popup(s)], else: []) ++ if(s.wifi, do: [wifi_popup(s)], else: []) ++ if(s.bluetooth, do: [bt_popup(s)], else: []) ++
+        if(s.menu, do: [menu(s)], else: []) ++ if(s.keyboard, do: [keyboard_popup(s)], else: []) ++ if(s.volume, do: [volume_popup(s)], else: []) ++ if(s.wifi, do: [wifi_popup(s)], else: []) ++ if(s.bluetooth, do: [bt_popup(s)], else: []) ++
         if(s.emoji, do: [emoji_popup(s)], else: []) ++ if(s.spot, do: [spot_layer(s, info)], else: [])
     {icons, above}
   end
@@ -268,7 +269,7 @@ defmodule Lepton.Photon.WM.Classic do
         |> Canvas.text(x + 24, 7, win.title || "", Render.rgb(@dark), face, bold: active?, max_w: bw - 28)
       end)
 
-    # The tray: the input source (with more than one), Wi-Fi (with Wi-Fi
+    # The tray: the keyboard (and the input source in use), Wi-Fi (with Wi-Fi
     # hardware), Bluetooth, the volume's speaker, the emoji picker, the
     # battery (with one) and the clock.
     tray = tray(s)
@@ -277,7 +278,8 @@ defmodule Lepton.Photon.WM.Classic do
 
     c
     |> Canvas.bevel(tray.x, 4, w - tray.x - 4, 22, :thin_sunken)
-    |> then(&if(tray.keyboard, do: Canvas.text(&1, tray.keyboard, 7, keyboard_label(), Render.rgb(@dark), face), else: &1))
+    |> keyboard_icon(tray.keyboard, 7, s.keyboard)
+    |> Canvas.text(tray.keyboard + 19, 7, keyboard_label(), Render.rgb(@dark), face)
     |> then(&if(tray.wifi, do: wifi_icon(&1, tray.wifi, 8, if(wifi.ssid, do: Lepton.Wifi.bars(wifi.signal) |> max(1), else: 0)), else: &1))
     |> then(&if(tray.bluetooth, do: bt_icon(&1, tray.bluetooth + 2, 7, bt_on?()), else: &1))
     |> speaker(tray.speaker, 7, muted)
@@ -287,21 +289,22 @@ defmodule Lepton.Photon.WM.Classic do
     |> layer(0, s.h - @taskbar)
   end
 
-  # Where the tray starts and its icons are (taskbar x coordinates).
+  # Where the tray starts and its icons are (taskbar x coordinates): the
+  # keyboard (its icon and the source in use: `keyboard_w` wide), Wi-Fi and
+  # Bluetooth (with their hardware), the speaker, the emoji picker, the battery.
   @doc false
   def tray(s) do
     # (each icon only with its hardware: Wi-Fi, a Bluetooth adapter)
-    icons =
-      Enum.filter(
-        [keyboard: length(Lepton.Keyboard.state().sources) > 1, wifi: Lepton.Wifi.summary().iface != nil, bluetooth: Lepton.Bluetooth.summary().controllers != []],
-        &elem(&1, 1)
-      )
-
+    icons = Enum.filter([wifi: Lepton.Wifi.summary().iface != nil, bluetooth: Lepton.Bluetooth.summary().controllers != []], &elem(&1, 1))
+    kw = keyboard_w()
     battery_w = if b = battery(), do: 20 + Canvas.text_width(battery_label(b)) + 8, else: 0
-    x = s.bar_w - Canvas.text_width(clock()) - 62 - 20 * length(icons) - battery_w
-    at = icons |> Enum.with_index() |> Map.new(fn {{name, _}, i} -> {name, x + 4 + 20 * i} end)
-    %{x: x, keyboard: at[:keyboard], wifi: at[:wifi], bluetooth: at[:bluetooth], speaker: x + 4 + 20 * length(icons), emoji: x + 24 + 20 * length(icons),
-      battery: if(battery_w > 0, do: x + 44 + 20 * length(icons))}
+    x = s.bar_w - Canvas.text_width(clock()) - 62 - kw - 20 * length(icons) - battery_w
+    first = x + 4 + kw
+    at = icons |> Enum.with_index() |> Map.new(fn {{name, _}, i} -> {name, first + 20 * i} end)
+    n = length(icons)
+
+    %{x: x, keyboard: x + 4, keyboard_w: kw, wifi: at[:wifi], bluetooth: at[:bluetooth], speaker: first + 20 * n, emoji: first + 20 + 20 * n,
+      battery: if(battery_w > 0, do: first + 40 + 20 * n)}
   end
 
   # The battery (nil without one): what the tray shows of it.
@@ -335,11 +338,100 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.text(x + 19, y, battery_label(b), Render.rgb(@dark), face)
   end
 
-  # The input source: EN, KO (Hangul; "A" when Korean types English), TH, ...
-  defp keyboard_label do
-    case Lepton.Keyboard.state() do
-      %{current: "ko", hangul: false} -> "A"
-      %{current: id} -> Lepton.Keyboard.label(id)
+  # The input source in use: EN, あ or 한 (A when Japanese or Korean types
+  # English), TH, HE, ...
+  defp keyboard_label, do: Lepton.Keyboard.label(Lepton.Keyboard.state())
+
+  # The keyboard's room in the tray: its icon and the label.
+  defp keyboard_w, do: 19 + Canvas.text_width(keyboard_label()) + 5
+
+  @keyboard_art [
+    "kkkkkkkkkkkkkkkk",
+    "kwwwwwwwwwwwwwwk",
+    "kwkwkwkwkwkwkwwk",
+    "kwwwwwwwwwwwwwwk",
+    "kwwkwkwkwkwkwkwk",
+    "kwwwwwwwwwwwwwwk",
+    "kwwwkkkkkkkkwwwk",
+    "kwwwwwwwwwwwwwwk",
+    "kkkkkkkkkkkkkkkk"
+  ]
+
+  # A keyboard: navy keys while its menu is open.
+  defp keyboard_icon(c, x, y, open?), do: Canvas.art(c, x, y + 3, @keyboard_art, %{"k" => if(open?, do: @navy, else: @dark), "w" => @white})
+
+  # -- the keyboard menu (click the keyboard) --------------------------------------------------------
+
+  @kb_w 220
+  @row_h 20
+
+  @doc false
+  # The input sources menu, in screen coordinates: `%{rect, rows: [{id,
+  # rect}], added, separator_y}`: the sources in use first (in their
+  # order), then the others, each by its name in its own language.
+  def keyboard_layout(s) do
+    kb = Lepton.Keyboard.state()
+    added = kb.sources
+    others = for {id, _} <- Lepton.Keyboard.known(), id not in added, do: id
+    sep_y = 26 + length(added) * @row_h + 2
+    h = sep_y + 6 + length(others) * @row_h + 4 + 20 + 6
+    x = min(s.bar_w - @kb_w - 2, tray(s).keyboard - 60) |> max(0)
+    y = max(s.h - @taskbar - h, 0)
+    row = fn i, y0 -> {x + 4, y + y0 + i * @row_h, @kb_w - 8, @row_h} end
+    rows = Enum.with_index(added, &{&1, row.(&2, 26)}) ++ Enum.with_index(others, &{&1, row.(&2, sep_y + 6)})
+    %{rect: {x, y, @kb_w, h}, rows: rows, added: added, current: kb.current, separator_y: sep_y}
+  end
+
+  defp keyboard_popup(s) do
+    %{rect: {x, y, w, h}, rows: rows, added: added, current: current, separator_y: sep_y} = keyboard_layout(s)
+    face = Render.rgb(@face)
+    dark = Render.rgb(@dark)
+    grey = Render.rgb(@shadow)
+    white = Render.rgb(@white)
+    navy = Render.rgb(@navy)
+
+    c =
+      Canvas.new(w, h, face)
+      |> Canvas.bevel(0, 0, w, h, :raised)
+      |> Canvas.text(8, 6, "Keyboard", dark, face, bold: true)
+      |> Canvas.fill(6, sep_y + 2, w - 12, 1, grey)
+      |> Canvas.fill(6, sep_y + 3, w - 12, 1, white)
+
+    c =
+      Enum.reduce(rows, c, fn {id, {_, ry, _, _}}, c ->
+        here? = id == current
+        added? = id in added
+        {fg, bg} = cond do
+          here? -> {white, navy}
+          added? -> {dark, face}
+          true -> {grey, face}
+        end
+
+        r = ry - y
+        tag = if added?, do: Lepton.Keyboard.label(id), else: "+"
+
+        c
+        |> Canvas.fill(4, r, w - 8, @row_h, bg)
+        |> then(&if(here?, do: Canvas.fill(&1, 10, r + 8, 4, 4, white), else: &1))
+        |> Canvas.text(22, r + 2, Lepton.Keyboard.native_name(id), fg, bg, max_w: w - 64)
+        |> Canvas.text(w - 12 - Canvas.text_width(tag), r + 2, tag, fg, bg)
+      end)
+
+    c
+    |> Canvas.text(8, h - 22, "Super+Space: the next one", grey, face, max_w: w - 16)
+    |> layer(x, y)
+  end
+
+  # A click in the menu: a source to use (added first, when it isn't one
+  # of yours), or outside it.
+  defp keyboard_click(s, {px, py}) do
+    %{rect: rect, rows: rows} = keyboard_layout(s)
+    inside? = fn {x, y, w, h} -> px >= x and px < x + w and py >= y and py < y + h end
+
+    cond do
+      not inside?.(rect) -> :outside
+      row = Enum.find(rows, fn {_, r} -> inside?.(r) end) -> {:pick, elem(row, 0)}
+      true -> :ok
     end
   end
 
@@ -390,7 +482,6 @@ defmodule Lepton.Photon.WM.Classic do
   # -- Wi-Fi networks (click the signal bars) ----------------------------------------------------------
 
   @wifi_w 300
-  @row_h 20
   @max_rows 10
 
   @lock ["  kkk  ", " k   k ", " k   k ", "kkkkkkk", "kkk kkk", "kkk kkk", "kkkkkkk"]
@@ -876,7 +967,7 @@ defmodule Lepton.Photon.WM.Classic do
     on_speaker? = on_bar? and px >= tray.speaker - 2 and px < tray.speaker + 18
     on_wifi? = on_bar? and tray.wifi != nil and px >= tray.wifi - 2 and px < tray.wifi + 18
     on_bt? = on_bar? and tray.bluetooth != nil and px >= tray.bluetooth - 2 and px < tray.bluetooth + 18
-    on_keyboard? = on_bar? and tray.keyboard != nil and px >= tray.keyboard - 2 and px < tray.keyboard + 18
+    on_keyboard? = on_bar? and px >= tray.keyboard - 2 and px < tray.keyboard + tray.keyboard_w - 2
     on_emoji? = on_bar? and px >= tray.emoji - 2 and px < tray.emoji + 18
 
     cond do
@@ -888,17 +979,24 @@ defmodule Lepton.Photon.WM.Classic do
           _ -> {:handled, s, []}
         end
 
-      # The input source: the next one (Photon hears of it and tells the programs).
+      # The keyboard: its menu of input sources.
       on_keyboard? ->
-        _ = Lepton.Keyboard.next()
-        {:handled, %{s | volume: false, wifi: false, bluetooth: false, emoji: nil, menu: false, hover: nil}, []}
+        {:handled, %{s | keyboard: not s.keyboard, volume: false, wifi: false, bluetooth: false, emoji: nil, menu: false, hover: nil}, []}
+
+      # A source picked: used (Photon hears of it and tells the programs).
+      s.keyboard ->
+        case keyboard_click(s, pos) do
+          :outside -> click(%{s | keyboard: false}, info, pos, 0, double?)
+          {:pick, id} -> {:handled, %{s | keyboard: false}, [{:keyboard, id}]}
+          _ -> {:handled, s, []}
+        end
 
       on_speaker? ->
-        {:handled, %{s | volume: not s.volume, wifi: false, bluetooth: false, emoji: nil, menu: false, hover: nil}, []}
+        {:handled, %{s | volume: not s.volume, wifi: false, bluetooth: false, keyboard: false, emoji: nil, menu: false, hover: nil}, []}
 
       on_emoji? ->
         emoji = if s.emoji, do: nil, else: %{tab: 0, hover: nil, status: nil}
-        {:handled, %{s | emoji: emoji, volume: false, wifi: false, bluetooth: false, menu: false, hover: nil}, []}
+        {:handled, %{s | emoji: emoji, volume: false, wifi: false, bluetooth: false, keyboard: false, menu: false, hover: nil}, []}
 
       s.emoji ->
         case emoji_click(s, pos) do
@@ -912,7 +1010,7 @@ defmodule Lepton.Photon.WM.Classic do
         # Opening the list looks for devices nearby.
         # (from a process of its own: the desktop never waits for Bluetooth)
         if not s.bluetooth, do: spawn(fn -> Lepton.Bluetooth.discover(30) end)
-        {:handled, %{s | bluetooth: not s.bluetooth, wifi: false, volume: false, emoji: nil, menu: false, hover: nil}, []}
+        {:handled, %{s | bluetooth: not s.bluetooth, keyboard: false, wifi: false, volume: false, emoji: nil, menu: false, hover: nil}, []}
 
       s.bluetooth ->
         case bt_click(s, pos) do
@@ -924,7 +1022,7 @@ defmodule Lepton.Photon.WM.Classic do
       on_wifi? ->
         # Opening the list looks for networks again.
         if not s.wifi, do: Lepton.Wifi.scan_async()
-        {:handled, %{s | wifi: not s.wifi, bluetooth: false, volume: false, emoji: nil, menu: false, hover: nil}, []}
+        {:handled, %{s | wifi: not s.wifi, bluetooth: false, keyboard: false, volume: false, emoji: nil, menu: false, hover: nil}, []}
 
       s.wifi ->
         case wifi_click(s, pos) do
@@ -1025,7 +1123,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   # Ctrl+Alt+Space opens it (closing the other menus), and closes it again.
-  def search(%{spot: nil} = s, _info), do: %{s | spot: %{query: "", sel: 0, top: 0}, menu: false, hover: nil, volume: false, wifi: false, bluetooth: false, emoji: nil}
+  def search(%{spot: nil} = s, _info), do: %{s | spot: %{query: "", sel: 0, top: 0}, menu: false, hover: nil, volume: false, wifi: false, bluetooth: false, keyboard: false, emoji: nil}
   def search(s, _info), do: %{s | spot: nil}
 
   @impl true

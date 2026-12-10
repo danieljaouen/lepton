@@ -2,7 +2,7 @@
 title: Languages and keyboards
 order: 13
 section: desktop
-summary: Type Korean, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard, switch with Super+Space, compose Hangul in Firefox, make Caps Lock a Ctrl, swap Alt and Cmd, set the pointer's speed and choose natural or traditional scrolling, in Settings or with commands.
+summary: Type Japanese, Korean, Hebrew, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard or the taskbar's keyboard menu, switch with Super+Space, type romaji into kana and kanji and compose Hangul in Firefox, make Caps Lock a Ctrl, swap Alt and Cmd, set the pointer's speed and choose natural or traditional scrolling, in Settings or with commands.
 ---
 
 # Languages and keyboards
@@ -83,8 +83,16 @@ UTM has captured the keyboard; those never reach Lepton.
 ## Input sources
 
 The desktop types US English until you add other input sources: a
-keyboard layout (Thai, Hindi, Arabic, ...) or Korean. Add them with
-`keyboard`:
+keyboard layout (Hebrew, Thai, Hindi, Arabic, ...), Korean or Japanese.
+
+The classic taskbar's **keyboard**, beside the clock, shows the one in
+use (EN, あ for Japanese, 한 for Korean, HE, TH, ...). Click it for the
+menu of sources, each by its name in its own language (English, 日本語,
+עברית, 한국어, ไทย, العربية, ...): yours first, the one in use
+highlighted, then the others, greyed. Click one to type with it; one
+that isn't yours yet is added first.
+
+Or add them with `keyboard`:
 
     keyboard add ko th
     keyboard
@@ -97,10 +105,8 @@ Super+Space: the next one.
 Korean: the Hangul key, Right Alt or Shift+Space switch between Hangul and English.
 ```
 
-With more than one, **Super+Space** moves to the next source, and the
-classic taskbar shows the one in use (EN, KO, TH, ...) beside the clock:
-click it to move to the next. The choice is the system's, and is kept
-across reboots.
+With more than one, **Super+Space** moves to the next source. The
+choice is the system's, and is kept across reboots.
 
 <!-- commands: keyboard -->
 
@@ -110,6 +116,7 @@ across reboots.
 |---|---|
 | `us` | English (US) |
 | `ko` | Korean: the 2-set (Dubeolsik) keyboard, composed into Hangul |
+| `ja` | Japanese: romaji typed into kana, converted to kanji |
 | `th` | Thai (Kedmanee) |
 | `hi` | Hindi (InScript) |
 | `bn` | Bengali |
@@ -123,8 +130,17 @@ across reboots.
 
 The layouts are xkeyboard-config's, the ones other Linux desktops use,
 with their plain and Shift characters. You can have up to three besides
-English. English stays the first layout, so shortcuts (Ctrl+C, Ctrl+T in
+English (Korean and Japanese don't count: they type with the US keys).
+English stays the first layout, so shortcuts (Ctrl+C, Ctrl+T in
 Firefox) are where they always are, whatever you type with.
+
+## Hebrew
+
+Hebrew (`he`) is the standard Israeli layout, as printed on Hebrew
+keyboards: `t` is א, `c` is ב, `d` is ג, `a` is ש, and so on; the number
+row stays. It types in every window, Firefox and terminal windows
+alike. Firefox lays Hebrew out right to left; terminal windows show the
+letters in the order typed (left to right), as most terminals do.
 
 ## Korean
 
@@ -146,12 +162,69 @@ click or another window finish the syllable.
 
 To type English without leaving Korean, press the **Hangul** key, **Right
 Alt** (where a Korean keyboard has its 한/영 key) or **Shift+Space**; the
-indicator shows `A`. Press it again for Hangul.
+taskbar shows `A`. Press it again for Hangul.
 
-Hangul is composed in programs that take composed text: Firefox and other
-GTK programs, through Wayland's text-input protocol. In Lepton's own
-windows (terminal windows, `le`) the keys type English: they don't take
-composed text yet, though they show Korean text. To show Korean pages, Firefox comes with the fonts
+## Japanese
+
+Japanese types romaji, as Japanese input methods do: the kana show
+underlined as you type (`nihongo` is にほんご), and **Space** converts
+them to kanji (日本語). Return enters the text.
+
+    keyboard add ja
+
+The first time, `keyboard add ja` (or picking 日本語 in the taskbar's
+menu) downloads the dictionary conversion uses: SKK-JISYO.L, the SKK
+project's large dictionary (about 10 MB; GPL), kept in Lepton's state
+directory. Until it is there (offline, say) Japanese types kana, and
+Space offers hiragana or katakana.
+
+| Keys | Kana | Space |
+|---|---|---|
+| `nihongo` | にほんご | 日本語 |
+| `kanji` | かんじ | 漢字 |
+| `watashihagakuseidesu` | わたしはがくせいです | 私は学生です |
+| `toukyouniikimasu` | とうきょうにいきます | 東京に行きます |
+
+Romaji as usual: `shi` or `si` し, `chi` or `ti` ち, `tsu` or `tu` つ,
+`fu` ふ, `ja` じゃ, `kya` きゃ; a doubled consonant is っ (`kitte` きって);
+`n` before a consonant is ん (`kanji`), and `nn` or `n'` ん before a
+vowel or `y` (`konnnichiha` こんにちは, `kin'en` きんえん); `xa` or `la`
+small ぁ, `xtu` っ. `-` is ー, `.` 。, `,` 、, `[` and `]` 「」, `/` ・.
+
+**Converting.** Space splits the reading into words and converts each,
+leaving particles and endings in kana (は, を, です, ます), the word
+being changed highlighted. Then:
+
+| Key | Does |
+|---|---|
+| Space or ↓ | the word's next candidate; the second time, the list of them, under the text cursor |
+| Shift+Space or ↑ | the candidate before |
+| 1 to 9 | the candidate with that number in the list |
+| ← → | the word before or after |
+| Shift+← Shift+→ | the word one kana shorter or longer (the rest is split again) |
+| F7, F6 | the word in katakana, in hiragana |
+| Return | enters it all |
+| Backspace or Esc | back to the kana |
+
+Typing on enters what is converted and starts anew. The words you
+choose are remembered and come first next time.
+
+Before converting: Return enters the kana as they are, Backspace takes
+back a letter, Esc throws the reading away, F7 makes it katakana
+(`konpyu-ta-` F7 is コンピューター).
+
+To type English without leaving Japanese, press **Right Alt** or
+**Shift+Space** (the taskbar shows `A`; again for Japanese), or on a
+Japanese keyboard **英数** (Eisū) for English and **かな** (Kana) for
+Japanese, as on a Mac; 半角/全角 switches too.
+
+## Where they compose
+
+Korean and Japanese compose in programs that take composed text:
+Firefox and other GTK programs, through Wayland's text-input protocol.
+In Lepton's own windows (terminal windows, `le`) the keys type English:
+they don't take composed text yet, though they show Korean and Japanese
+text. To show Korean and Japanese pages, Firefox comes with the fonts
 (see [Apps](apps.html)).
 
 ## In Lepton's own windows
@@ -159,11 +232,14 @@ composed text yet, though they show Korean text. To show Korean pages, Firefox c
 The layouts type in terminal windows too: the shell and `le` get the
 characters. Terminal windows, title bars and the taskbar draw with the
 built-in Terminus font, and with GNU Unifont's glyphs for what Terminus
-lacks: Chinese, Japanese and Korean, Thai, Devanagari, Arabic and the
-rest of Unicode's first 65,536 characters. They are bitmaps, one glyph
-per character: scripts whose letters join or reorder (Devanagari,
-Arabic) show their characters one by one, not shaped as Firefox shows
-them.
+lacks: Chinese, Japanese and Korean, Thai, Devanagari, Hebrew, Arabic
+and the rest of Unicode's first 65,536 characters. They are bitmaps,
+one glyph per character. Terminal windows show scripts whose letters
+join or reorder (Devanagari, Arabic) one character at a time, left to
+right, not shaped as Firefox shows them. The taskbar and its menus do
+a little more, enough for a word: marks go on their letters, vowel
+signs written first come first, Arabic letters join, and Hebrew and
+Arabic run right to left.
 
 Chinese, Japanese and Korean characters take two columns, as in other
 terminals: the shell's line editor, `le`, `ls` and terminal windows
@@ -171,8 +247,8 @@ count them so, and so do terminals you reach Lepton from over SSH.
 
 ## Not yet
 
-- Japanese and Chinese input, which needs converting from kana or pinyin
-  with a dictionary.
+- Chinese input, which needs converting from pinyin with a dictionary.
+- Japanese and Korean in Lepton's own windows (terminal windows, `le`).
 - Layouts' AltGr (third level) characters and dead keys (the accents
   above work in every layout).
 - Layouts on the text console (outside the desktop).

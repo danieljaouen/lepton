@@ -244,9 +244,9 @@ about as long as on the Mac; see docs/virtual-machines.md.
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
-Current results: 848 tests, 0 failures inside the VM (run from the live
+Current results: 857 tests, 0 failures inside the VM (run from the live
 ISO; the 27 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 822 tests plus 53 excluded (native/network) on the host.
+host-only), and 831 tests plus 53 excluded (native/network) on the host.
 
 ## Version updates
 
@@ -326,7 +326,9 @@ lib/lepton/            the operating system
   vault.ex vault/                 the password manager: the encrypted vault, its agent, `vault`, the Passwords window
   ipp.ex print.ex print/          printing: IPP, mDNS discovery, text to PDF, cupsd (IPP server on :631)
   photon.ex photon/ wayland/      Photon: Wayland compositor, displays, window managers, terminal windows, protocol
-  keyboard.ex hangul.ex           input sources (keyboard layouts, Korean) and the Hangul composer
+  keyboard.ex hangul.ex           input sources (keyboard layouts, Korean, Japanese) and the Hangul composer
+  japanese.ex japanese/ kana.ex   Japanese: romaji to kana, kanji conversion (SKK's dictionary)
+  visual.ex                       text in drawing order for the desktop (marks, Arabic joining, right to left)
   apps.ex alpine.ex fd.ex         native apps (Firefox) from Alpine packages; the NIF: close, ioctl
   run_as.ex                       running native programs as the logged-in user
   man.ex pager.ex                 man (pages from man/), less, top

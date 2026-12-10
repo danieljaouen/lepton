@@ -1,13 +1,16 @@
 defmodule Lepton.Keyboard do
   @moduledoc """
-  The desktop's input sources: the keyboard layouts (and Korean) you
-  type with in Photon, and which one is in use.
+  The desktop's input sources: the keyboard layouts (and Korean and
+  Japanese) you type with in Photon, and which one is in use.
 
-  A source is `"us"` (English), `"ko"` (Korean: the US keys, composed
-  into Hangul by `Lepton.Hangul`), or a layout of `Lepton.Wayland.Layouts`
-  (Thai, Hindi, Arabic, ...). Super+Space (and the classic taskbar's
-  indicator) moves to the next one; in Korean, the Hangul key, Shift+Space
-  or a tap of Right Alt switch between Hangul and English.
+  A source is `"us"` (English), an input method that types through the
+  US keys (`"ko"`, Korean: composed into Hangul by `Lepton.Hangul`;
+  `"ja"`, Japanese: romaji to kana and kanji by `Lepton.Japanese`), or a
+  layout of `Lepton.Wayland.Layouts` (Thai, Hindi, Arabic, Hebrew, ...).
+  Super+Space (and the classic taskbar's keyboard menu) moves to another
+  one. In Korean and Japanese, `native` says whether they type their
+  own script or English: the Hangul key (Kana on a Japanese keyboard),
+  Shift+Space or a tap of Right Alt switch.
 
   The mouse's scrolling is set here too (`scroll`): `:natural` (the
   default, as on a Mac or an iPad, where UTM passes the wheel on as it
@@ -25,9 +28,18 @@ defmodule Lepton.Keyboard do
   alias Lepton.Wayland.Layouts
 
   @max_layouts 3
-  @public [:sources, :current, :hangul, :accents, :caps, :swap_alt, :scroll, :speed]
+  @public [:sources, :current, :native, :accents, :caps, :swap_alt, :scroll, :speed]
 
-  defstruct sources: ["us"], current: "us", hangul: true, accents: true, caps: :lock, swap_alt: false, scroll: :natural, speed: 5, watchers: []
+  defstruct sources: ["us"], current: "us", native: true, accents: true, caps: :lock, swap_alt: false, scroll: :natural, speed: 5, watchers: []
+
+  # The input methods: sources typed through the US keys.
+  @imes %{"ko" => Lepton.Hangul, "ja" => Lepton.Japanese}
+
+  # Each source's name in its own language (the taskbar's keyboard menu).
+  @native_names %{
+    "us" => "English", "ko" => "한국어", "ja" => "日本語", "th" => "ไทย", "hi" => "हिंदी", "bn" => "বাংলা", "ta" => "தமிழ்",
+    "km" => "ខ្មែរ", "lo" => "ລາວ", "my" => "မြန်မာ", "ar" => "العربية", "he" => "עברית", "vi" => "Tiếng Việt"
+  }
 
   def start_link(_), do: Agent.start_link(fn -> load() |> console() end, name: __MODULE__)
 
@@ -50,19 +62,33 @@ defmodule Lepton.Keyboard do
 
   @doc "Every source there is: `[{id, name}]`."
   def known do
-    [{"us", "English (US)"}, {"ko", "Korean (Hangul, 2-set)"}] ++ Enum.map(Layouts.ids(), &{&1, elem(Layouts.get(&1), 0)})
+    [{"us", "English (US)"}, {"ko", "Korean (Hangul, 2-set)"}, {"ja", "Japanese (romaji to kana and kanji)"}] ++
+      Enum.map(Layouts.ids(), &{&1, elem(Layouts.get(&1), 0)})
   end
 
   def name(id), do: with({_, n} <- List.keyfind(known(), id, 0), do: n)
 
-  @doc "The taskbar's label for a source (`EN`, `KO`, `TH`, ...)."
+  @doc "A source's name in its own language (`\"ja\"` → 日本語), for menus."
+  def native_name(id), do: @native_names[id] || name(id)
+
+  @doc "The input method a source types with (`Lepton.Hangul`, `Lepton.Japanese`), or nil."
+  def ime(id), do: @imes[id]
+
+  @doc """
+  The taskbar's label for the source in use: `EN`, `TH`, ...; Korean and
+  Japanese show what they type: 한 or あ, or `A` when they type English.
+  """
+  def label(%{current: "ko", native: true}), do: "한"
+  def label(%{current: "ja", native: true}), do: "あ"
+  def label(%{current: id}) when is_map_key(@imes, id), do: "A"
+  def label(%{current: id}), do: label(id)
   def label("us"), do: "EN"
   def label(id), do: String.upcase(id)
 
   @doc """
-  The state: `%{sources: [id], current: id, hangul: bool, accents: bool,
-  caps: :lock | :ctrl, swap_alt: bool, scroll: ...}` (`hangul`: Korean
-  types Hangul, not English; `accents`: the Alt keys type accents,
+  The state: `%{sources: [id], current: id, native: bool, accents: bool,
+  caps: :lock | :ctrl, swap_alt: bool, scroll: ...}` (`native`: Korean
+  or Japanese types its own script, not English; `accents`: the Alt keys type accents,
   `Lepton.Accents`; `caps`: what Caps Lock is, on the desktop and the
   text console; `swap_alt`: Alt and Super (Cmd on a Mac) trade places;
   `speed`: the mouse's and touchpad's speed, 1 to 10).
@@ -73,13 +99,13 @@ defmodule Lepton.Keyboard do
   end
 
   @doc """
-  The XKB groups for `sources`: US English, then each layout (Korean
-  types through the US keys).
+  The XKB groups for `sources`: US English, then each layout (Korean and
+  Japanese type through the US keys).
   """
   def groups(sources), do: ["us" | sources |> Enum.map(&layout/1) |> Enum.reject(&(&1 == "us")) |> Enum.uniq()]
 
   @doc "The layout (XKB group) a source types with."
-  def layout(id) when id in ["us", "ko"], do: "us"
+  def layout(id) when id == "us" or is_map_key(@imes, id), do: "us"
   def layout(id), do: id
 
   @doc "The group number of the current source (0: US)."
@@ -97,23 +123,37 @@ defmodule Lepton.Keyboard do
     cond do
       ids == [] -> {:error, "no input sources"}
       unknown != [] -> {:error, "unknown input source: #{Enum.join(unknown, ", ")} (see `keyboard list`)"}
-      length(groups(ids)) > @max_layouts + 1 -> {:error, "at most #{@max_layouts} layouts besides English (Korean doesn't count)"}
-      true -> change(fn st -> %{st | sources: ids, current: if(st.current in ids, do: st.current, else: hd(ids)), hangul: true} end)
+      length(groups(ids)) > @max_layouts + 1 -> {:error, "at most #{@max_layouts} layouts besides English (Korean and Japanese don't count)"}
+      true -> change(fn st -> %{st | sources: ids, current: if(st.current in ids, do: st.current, else: hd(ids)), native: true} end)
     end
   end
 
   @doc "Switch to source `id` (one of the sources)."
   def use(id) do
     if id in state().sources,
-      do: change(&%{&1 | current: id, hangul: true}),
+      do: change(&%{&1 | current: id, native: true}),
       else: {:error, "#{id} is not one of the input sources (`keyboard add #{id}`)"}
+  end
+
+  @doc """
+  Switch to source `id`, adding it to the sources first when it isn't
+  one (the taskbar's keyboard menu).
+  """
+  def pick(id) do
+    sources = state().sources
+
+    cond do
+      id in sources -> __MODULE__.use(id)
+      name(id) == nil -> {:error, "unknown input source: #{id}"}
+      true -> with({:ok, _} <- set_sources(sources ++ [id]), do: __MODULE__.use(id))
+    end
   end
 
   @doc "Switch to the next source (after the last, the first)."
   def next do
     change(fn st ->
       i = Enum.find_index(st.sources, &(&1 == st.current)) || 0
-      %{st | current: Enum.at(st.sources, rem(i + 1, length(st.sources))), hangul: true}
+      %{st | current: Enum.at(st.sources, rem(i + 1, length(st.sources))), native: true}
     end)
   end
 
@@ -170,8 +210,11 @@ defmodule Lepton.Keyboard do
     end)
   end
 
-  @doc "In Korean: switch between Hangul and English."
-  def toggle_hangul, do: change(&%{&1 | hangul: not &1.hangul})
+  @doc "In Korean or Japanese: switch between its own script and English."
+  def toggle_native, do: change(&%{&1 | native: not &1.native})
+
+  @doc "In Korean or Japanese: type its own script (true) or English (false)."
+  def set_native(on?) when is_boolean(on?), do: change(&%{&1 | native: on?})
 
   @doc "Send `pid` `{:keyboard, state}` whenever the state changes."
   def watch(pid) do
