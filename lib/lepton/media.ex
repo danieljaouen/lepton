@@ -57,7 +57,7 @@ defmodule Lepton.Media do
   # -- block devices ----------------------------------------------------------------------------
 
   @doc """
-  Every block device: `%{name, disk, partition?, bus, size, removable}`,
+  Every block device: `%{name, disk, partition?, bus, size, disk_size, seq, removable}`,
   disks before their partitions. `bus` is `:usb`, `:mmc` or `nil`.
   """
   def block_devices(sys \\ "/sys/class/block") do
@@ -93,6 +93,10 @@ defmodule Lepton.Media do
         true -> nil
       end,
       size: read_int(Path.join(dir, "size")) * 512,
+      # (a card reader's disk is size 0 while it is empty; its diskseq goes
+      # up each time the kernel sees the card change)
+      disk_size: read_int(Path.join([sys, disk, "size"])) * 512,
+      seq: read_int(Path.join([sys, disk, "diskseq"])),
       removable: read_int(Path.join([sys, disk, "removable"])) == 1
     }
   end
@@ -111,7 +115,7 @@ defmodule Lepton.Media do
     with_parts = MapSet.new(for d <- devices, d.partition?, do: d.disk)
 
     Enum.filter(devices, fn d ->
-      d.bus in [:usb, :mmc] and d.size > 0 and d.disk != own_disk and (d.partition? or not MapSet.member?(with_parts, d.name))
+      d.bus in [:usb, :mmc] and d.size > 0 and Map.get(d, :disk_size, d.size) > 0 and d.disk != own_disk and (d.partition? or not MapSet.member?(with_parts, d.name))
     end)
   end
 
@@ -223,7 +227,7 @@ defmodule Lepton.Media do
           :ok ->
             File.rmdir(m.dir)
             Logger.info("media: ejected #{dev} (#{m.dir})")
-            {:cont, {:ok, %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, dev)}}}
+            {:cont, {:ok, %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, skip_key(dev))}}}
 
           {:error, reason} ->
             {:halt, {:error, "#{m.dir}: #{reason} (is a program using it? cd out of it)", st}}
@@ -250,7 +254,7 @@ defmodule Lepton.Media do
 
   # (what was skipped on it, unmounted by hand or by the hold, is looked at afresh)
   def handle_call({:release, disk}, _from, st) do
-    skip = MapSet.reject(st.skip, &(disk_of(&1) == disk or String.starts_with?(&1, disk)))
+    skip = MapSet.reject(st.skip, fn {name, _} -> disk_of(name) == disk or String.starts_with?(name, disk) end)
     {:reply, :ok, %{st | held: MapSet.delete(held(st), disk), skip: skip}}
   end
 
@@ -295,7 +299,7 @@ defmodule Lepton.Media do
       case Sys.umount(m.dir) do
         :ok ->
           File.rmdir(m.dir)
-          {:cont, {:ok, %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, dev)}}}
+          {:cont, {:ok, %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, skip_key(dev))}}}
 
         {:error, reason} ->
           {:halt, {:error, "#{m.dir}: #{reason} (is a program using it? cd out of it)", st}}
@@ -311,14 +315,41 @@ defmodule Lepton.Media do
   end
 
   @doc """
-  The devices of `devices` that hold something: a card reader keeps its
-  device when the card comes out, empty (size 0). An ejected card that
-  goes (its partitions go too) may be mounted when it comes back.
+  The devices of `devices` that hold something, as `{name, seq}` (`seq`:
+  its disk's diskseq): a card reader keeps its device when the card comes
+  out, empty (size 0), and the kernel counts each change of card. An
+  ejected (skipped) card that goes, or is swapped for another, may be
+  mounted when it is back.
   """
-  def present(devices), do: MapSet.new(for d <- devices, d.size > 0, do: d.name)
+  def present(devices), do: MapSet.new(for d <- devices, d.size > 0 and Map.get(d, :disk_size, d.size) > 0, do: {d.name, d.seq})
+
+  # What is skipped (ejected, unmounted by hand, not mountable): the device
+  # with its disk's sequence number, so another card in the reader isn't.
+  defp skip_key(name) do
+    case Enum.find(block_devices(), &(&1.name == name)) do
+      %{seq: seq} -> {name, seq}
+      nil -> {name, 0}
+    end
+  end
+
+  # The kernel sees a card come out of a reader, or go in, only when its
+  # disk is opened (other systems' udisks opens it every two seconds):
+  # each removable USB or SD disk with nothing mounted is opened and
+  # closed (without a card the open fails, and that is enough).
+  defp poke_readers(devices, st) do
+    busy = MapSet.new(Map.keys(st.mounts), &disk_of/1) |> MapSet.union(held(st))
+
+    poked =
+      for d <- devices, not d.partition?, d.removable, d.bus in [:usb, :mmc], not MapSet.member?(busy, d.name) do
+        with {:ok, f} <- :file.open(~c"/dev/" ++ String.to_charlist(d.name), [:read, :raw, :binary]), do: :file.close(f)
+      end
+
+    if poked == [], do: devices, else: block_devices()
+  end
 
   defp scan(st) do
     devices = block_devices()
+    devices = if Sys.native?(), do: poke_readers(devices, st), else: devices
     present = present(devices)
     mounts = Sys.mounts()
     mounted_devs = MapSet.new(mounts, &String.replace_prefix(&1.device, "/dev/", ""))
@@ -336,7 +367,7 @@ defmodule Lepton.Media do
 
           not MapSet.member?(mounted_dirs, m.dir) ->
             File.rmdir(m.dir)
-            %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, dev)}
+            %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, skip_key(dev))}
 
           true ->
             st
@@ -350,7 +381,7 @@ defmodule Lepton.Media do
     |> candidates(own)
     # (a held disk is being written: not mounted)
     |> Enum.reject(&MapSet.member?(Map.get(st, :held, MapSet.new()), &1.disk))
-    |> Enum.reject(&(Map.has_key?(st.mounts, &1.name) or Map.has_key?(st.repairing, &1.name) or MapSet.member?(st.skip, &1.name) or MapSet.member?(mounted_devs, &1.name)))
+    |> Enum.reject(&(Map.has_key?(st.mounts, &1.name) or Map.has_key?(st.repairing, &1.name) or MapSet.member?(st.skip, {&1.name, &1.seq}) or MapSet.member?(mounted_devs, &1.name)))
     |> Enum.reduce(st, &automount(&2, &1))
     |> publish()
   end
@@ -371,7 +402,7 @@ defmodule Lepton.Media do
         # Nothing we can mount (or the device node isn't there yet: try again).
         if File.exists?(path) do
           not_mounted(dev.name, nil)
-          %{st | skip: MapSet.put(st.skip, dev.name)}
+          %{st | skip: MapSet.put(st.skip, {dev.name, dev.seq})}
         else
           st
         end
@@ -379,7 +410,7 @@ defmodule Lepton.Media do
       {type, _} when not is_map_key(@modules, type) ->
         # A filesystem Lepton knows but doesn't mount (APFS, LUKS, ...).
         not_mounted(dev.name, type)
-        %{st | skip: MapSet.put(st.skip, dev.name)}
+        %{st | skip: MapSet.put(st.skip, {dev.name, dev.seq})}
 
       {type, label} ->
         # Left unclean (pulled out without ejecting, a power cut): repaired
@@ -430,7 +461,7 @@ defmodule Lepton.Media do
       {:error, reason} ->
         File.rmdir(dir)
         Logger.warning("media: cannot mount #{name} (#{type}): #{reason}")
-        %{st | skip: MapSet.put(st.skip, name)}
+        %{st | skip: MapSet.put(st.skip, skip_key(name))}
     end
   end
 

@@ -78,9 +78,20 @@ defmodule Lepton.MediaTest do
     # The card taken out: the reader's sdb is still there, size 0, its partition gone.
     File.rm!(Path.join(sys, "sdb1"))
     File.write!(Path.join(sys, "sdb/size"), "0")
-    present = Media.present(Media.block_devices(sys))
-    refute MapSet.member?(present, "sdb") or MapSet.member?(present, "sdb1")
-    assert MapSet.member?(present, "sdc") and MapSet.member?(present, "vda1")
+    names = fn -> MapSet.new(Media.present(Media.block_devices(sys)), &elem(&1, 0)) end
+    refute MapSet.member?(names.(), "sdb") or MapSet.member?(names.(), "sdb1")
+    assert MapSet.member?(names.(), "sdc") and MapSet.member?(names.(), "vda1")
+
+    # Its partition still listed (the kernel drops it later): not there either, nor a candidate.
+    File.ln_s!(Path.join(File.read_link!(Path.join(sys, "sdb")), "sdb1"), Path.join(sys, "sdb1"))
+    refute MapSet.member?(names.(), "sdb1")
+    refute Enum.any?(Media.candidates(Media.block_devices(sys), nil), &(&1.disk == "sdb"))
+
+    # A card swapped for another (the same names, the disk's diskseq one more): present anew.
+    File.write!(Path.join(sys, "sdc/diskseq"), "7")
+    before = Media.present(Media.block_devices(sys))
+    File.write!(Path.join(sys, "sdc/diskseq"), "8")
+    assert {"sdc", 7} in before and {"sdc", 8} in Media.present(Media.block_devices(sys))
   end
 
   test "block devices: disks and partitions, by bus; what is mounted" do
