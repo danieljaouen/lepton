@@ -310,17 +310,23 @@ Firefox plays sound on the [sound card](sound.html) Lepton plays on, at
 the system volume. Set the volume with `volume`, the volume keys or the
 classic desktop's speaker.
 
-Pages that make their sound with Web Audio (Google Translate's
-**Listen**, games, some players) work too. Without PulseAudio, which
-Lepton doesn't run, Firefox told such a page its sound output had no
-channels unless the tab had already played an ordinary sound, and the
-page stayed silent. So Lepton turns on one part of Firefox's
-fingerprinting protection, `AudioChannels`, which answers "stereo"
-itself (`privacy.fingerprintingProtection.overrides` is
-`-AllTargets,+AudioChannels`). The rest of fingerprinting protection is
-off: private windows and strict tracking protection, which turn its
-default parts on, get just this part instead. Change it in
-`about:config` if you prefer theirs.
+Firefox's sound goes through **PulseAudio**, which comes with it: while
+Firefox runs, Lepton runs a PulseAudio server of yours beside it (its
+socket is `$XDG_RUNTIME_DIR/pulse/native`), and stops it when Firefox
+quits. The server plays on ALSA's default device, so through Lepton's
+mixer, card and volume like every other program, and records from the
+microphone Lepton records from. It closes both a second after the last
+sound. It keeps no volumes of its own: the system volume is the only
+one. `pactl` (in `/var/lib/lepton/apps/firefox/usr/bin`, with
+`PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native`) shows what it plays.
+
+Without PulseAudio, pages that make their sound with Web Audio (Google
+Translate's **Listen**, games, some players) stayed silent: Firefox's
+ALSA path told them the output had no channels unless the tab had
+already played an ordinary sound. A Firefox installed before 1.117.0
+gets PulseAudio with its next update: the first start downloads it, the
+next one uses it (`sudo app update firefox`, with Firefox closed, does
+both at once). Until then it plays through ALSA as before.
 
 ## Video calls: Zoom, Meet, Teams
 

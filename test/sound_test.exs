@@ -425,4 +425,46 @@ defmodule Lepton.SoundTest do
     # once nothing has played for three seconds.
     assert Enum.find_value(1..40, fn _ -> not Linger.holding?() || (Process.sleep(200) && nil) end)
   end
+
+  test "Firefox's PulseAudio: on ALSA's default devices, suspended when idle; one per user, started by the app that has it" do
+    alias Lepton.Sound.Pulse
+    dir = Path.join(System.tmp_dir!(), "lepton-pulse-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    rt = Path.join(dir, "run")
+    prefix = Path.join(dir, "firefox")
+    File.mkdir_p!(Path.join(rt, "pulse"))
+    user = %Lepton.Users{uid: 1000, gid: 1000, name: "alice"}
+    sock = Pulse.socket(rt)
+    assert sock == Path.join(rt, "pulse/native")
+
+    script = Pulse.script(sock)
+    # sound on Lepton's mixer (the default device), the microphone optional, the socket, suspend
+    assert script =~ "load-module module-alsa-sink device=default sink_name=lepton"
+    assert script =~ ~r/\.nofail\nload-module module-alsa-source device=default/
+    assert script =~ "module-native-protocol-unix socket=#{sock} "
+    assert script =~ "module-suspend-on-idle timeout=1"
+    args = Pulse.args(prefix, "/x/lepton.pa")
+    assert "-n" in args and "--file=/x/lepton.pa" in args and "--exit-idle-time=-1" in args and "--realtime=no" in args
+    assert "--dl-search-path=#{prefix}/usr/lib/pulseaudio/modules" in args
+    assert Pulse.client_env(%{path: sock}) == %{"PULSE_SERVER" => "unix:" <> sock}
+
+    # A Firefox installed before PulseAudio came with it: none (its ALSA path)
+    assert Pulse.server(prefix, user, %{"XDG_RUNTIME_DIR" => rt}) == nil
+    # With it: started by this Firefox
+    exe = Path.join(prefix, "usr/bin/pulseaudio")
+    File.mkdir_p!(Path.dirname(exe))
+    File.write!(exe, "")
+    assert %{start: true, exe: ^exe, path: ^sock, prefix: ^prefix} = Pulse.server(prefix, user, %{"XDG_RUNTIME_DIR" => rt})
+    # One listening already (a second start): used, not started again
+    {:ok, s} = :socket.open(:local, :stream, :default)
+    :ok = :socket.bind(s, %{family: :local, path: sock})
+    :ok = :socket.listen(s)
+    assert Pulse.server(prefix, user, %{"XDG_RUNTIME_DIR" => rt}) == %{path: sock, start: false}
+    :socket.close(s)
+  end
+
+  test "Firefox comes with PulseAudio" do
+    pkgs = Lepton.Apps.get("firefox").packages
+    assert "pulseaudio" in pkgs and "pulseaudio-alsa" in pkgs
+  end
 end

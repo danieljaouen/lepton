@@ -56,7 +56,9 @@ Sound that is playing (the Radio, the Media Player) moves along when
 this changes.
 
 Everything plays at once, mixed: the Radio, the Media Player, `play`,
-`beep`, games and Firefox's tabs all go through ALSA's mixer (dmix) on
+`beep`, games and Firefox's tabs (through its
+[PulseAudio](apps.html#whats-different-from-firefox-elsewhere)) all go
+through ALSA's mixer (dmix) on
 the card that plays. While it is in use, Lepton keeps the card open, and
 for three seconds after the last sound: the mixer closes the card when
 its last program leaves, and Firefox leaves as soon as it has handed

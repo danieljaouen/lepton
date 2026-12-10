@@ -172,7 +172,7 @@ defmodule Lepton.AppsTest do
     refute Apps.bus_listening?(path)
   end
 
-  @extras ~w(gcompat xz libudev-zero pipewire pipewire-tools gstreamer-tools gst-plugins-base gst-plugin-pipewire)
+  @extras ~w(gcompat xz libudev-zero pipewire pipewire-tools gstreamer-tools gst-plugins-base gst-plugin-pipewire pulseaudio pulseaudio-alsa pulseaudio-utils)
 
   defp app_index(firefox_version) do
     text = """
@@ -204,7 +204,7 @@ defmodule Lepton.AppsTest do
   end
 
   # The Asian fonts, gcompat and xz (for Widevine), libudev-zero (security
-  # keys), PipeWire and GStreamer (sharing the screen).
+  # keys), PipeWire and GStreamer (sharing the screen), PulseAudio (sound).
   defp fonts, do: Enum.map(Apps.asian_fonts() ++ @extras, &{&1, "1-r0"})
 
   defp record(dir, versions) do
@@ -239,9 +239,6 @@ defmodule Lepton.AppsTest do
     assert prefs["media.gmp-gmpopenh264.autoupdate"]["Value"] == false
     # A microphone opened with ALSA's "10000 channels" was silence in calls.
     assert prefs["media.getusermedia.audio.max_channels"]["Value"] == 2
-    # Web Audio's output: stereo, said by Firefox itself (not 0 channels, silent)
-    assert prefs["privacy.fingerprintingProtection"]["Value"] == true
-    assert prefs["privacy.fingerprintingProtection.overrides"]["Value"] == "-AllTargets,+AudioChannels"
     assert prefs["browser.tabs.inTitlebar"]["Value"] == 0
     assert prefs["browser.tabs.unloadOnLowMemory"]["Value"] == true
     # No Speech Dispatcher: no "speech synthesis ... library is missing" bar.

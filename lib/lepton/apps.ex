@@ -47,9 +47,12 @@ defmodule Lepton.Apps do
       # it from PipeWire; GStreamer puts Photon's frames there:
       # Lepton.ScreenCast). Without their session manager (WirePlumber),
       # libcamera and the like: Lepton links the stream itself.
+      # PulseAudio: Firefox's sound (Lepton.Sound.Pulse), on Lepton's ALSA
+      # mixer; pactl (pulseaudio-utils) looks into it.
       packages:
         ["firefox", "font-dejavu", "icu-data-en", "dbus", "gcompat", "xz", "libudev-zero"] ++
-          ["pipewire", "pipewire-tools", "gstreamer-tools", "gst-plugins-base", "gst-plugin-pipewire"] ++ @asian_fonts,
+          ["pipewire", "pipewire-tools", "gstreamer-tools", "gst-plugins-base", "gst-plugin-pipewire"] ++
+          ["pulseaudio", "pulseaudio-alsa", "pulseaudio-utils"] ++ @asian_fonts,
       # 3.24's gdk-pixbuf decodes images through glycin, whose loaders run
       # in a bubblewrap sandbox at fixed paths; 3.23's (2.44 too) has its own.
       pins: %{"gdk-pixbuf" => "v3.23"},
@@ -755,18 +758,6 @@ defmodule Lepton.Apps do
             # with that many: it failed, again and again, and pages heard
             # silence. At most two (`plug` makes them from any microphone).
             "media.getusermedia.audio.max_channels" => %{"Value" => 2, "Status" => "default"},
-            # Web Audio (Google Translate's "Listen", games, players):
-            # without PulseAudio, a tab's AudioContext asked Firefox's
-            # audio server how many channels the output takes and got 0
-            # until that tab had played an <audio> element, so it stayed
-            # suspended, silent. (cubeb answers on its own, two contexts
-            # or one: the fault is in Firefox's ALSA path.) Fingerprinting
-            # protection with only its AudioChannels part: Firefox says
-            # "stereo" itself. (Private windows and strict tracking
-            # protection, which turn on its default parts, get this one
-            # part instead.)
-            "privacy.fingerprintingProtection" => %{"Value" => true, "Status" => "default"},
-            "privacy.fingerprintingProtection.overrides" => %{"Value" => "-AllTargets,+AudioChannels", "Status" => "default"},
             # Open the last session's windows and tabs (Settings > General
             # > "Open previous windows and tabs" can turn it off).
             "browser.startup.page" => %{"Value" => 3, "Status" => "default"},
@@ -1033,6 +1024,9 @@ defmodule Lepton.Apps do
     # Passkeys: the user's virtual security key, there before Firefox looks for one.
     if name == "firefox", do: Lepton.Passkeys.Device.ensure(user, ctx.env)
     env = if bus, do: Map.put(env, "DBUS_SESSION_BUS_ADDRESS", "unix:path=" <> bus.path), else: env
+    # Sound over PulseAudio (Lepton.Sound.Pulse), when the app has it.
+    pulse = Lepton.Sound.Pulse.server(prefix, user, ctx.env)
+    env = if pulse, do: Map.merge(env, Lepton.Sound.Pulse.client_env(pulse)), else: env
     # As the user, not as root (the VM's own user): see Lepton.RunAs.
     {exe, argv} = Lepton.RunAs.command(user, Path.join(prefix, app.exe), args)
 
@@ -1041,6 +1035,7 @@ defmodule Lepton.Apps do
         {:ok, out} = File.open(log, [:write, :binary])
         own(log, user)
         daemon = if bus && bus.start, do: start_bus(bus, user, home)
+        sound = if pulse && pulse.start, do: Lepton.Sound.Pulse.start(pulse, user, home, env, out)
         # Its notifications show on the desktop (Lepton.Photon.NotifyBus).
         if bus, do: Lepton.Photon.NotifyBus.ensure(bus.path)
         # And it can share the screen in calls (Lepton.Photon.ScreenCastPortal).
@@ -1048,6 +1043,7 @@ defmodule Lepton.Apps do
         port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: home, env: charlists(env)])
         status = relay(port, out)
         if daemon, do: stop_bus(daemon, bus)
+        if sound, do: Lepton.Sound.Pulse.stop(sound, pulse)
         status
       end)
 
@@ -1095,7 +1091,9 @@ defmodule Lepton.Apps do
       _ -> []
     end
 
-    want = Enum.uniq(have ++ Enum.map(["usr/lib", "lib"], &Path.join(prefix, &1)))
+    # (and PulseAudio's own folder, for libpulse's common part: Firefox loads libpulse)
+    pulse = Path.join(prefix, "usr/lib/pulseaudio")
+    want = Enum.uniq(have ++ Enum.map(["usr/lib", "lib"], &Path.join(prefix, &1)) ++ if(File.dir?(pulse), do: [pulse], else: []))
     if want != have, do: File.write(file, Enum.join(want, "\n") <> "\n"), else: :ok
   end
 
