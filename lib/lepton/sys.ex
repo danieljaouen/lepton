@@ -500,15 +500,15 @@ defmodule Lepton.Sys do
 
   @doc """
   The mounts `unmount_drives/2` takes down: disks' (a device under /dev)
-  other than the data partition's, and FUSE ones (sshfs), the deepest
-  first.
+  other than the data partition's, FUSE ones (sshfs) and a VM's shared
+  folders (9p), the deepest first.
   """
   def to_unmount(mounts) do
     persist = Enum.find_value(mounts, &(&1.dir == "/persist" && &1.device))
 
     mounts
     |> Enum.filter(fn m ->
-      (String.starts_with?(m.device, "/dev/") and m.device != persist and m.dir != "/") or String.starts_with?(m.type, "fuse")
+      (String.starts_with?(m.device, "/dev/") and m.device != persist and m.dir != "/") or String.starts_with?(m.type, "fuse") or m.type == "9p"
     end)
     |> Enum.sort_by(&(-length(Path.split(&1.dir))))
   end

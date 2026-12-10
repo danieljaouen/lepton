@@ -170,10 +170,11 @@ defmodule Lepton.MediaTest do
       m.("/dev/vda2", "/home", "ext2"),
       m.("/dev/sdb1", "/media/sdb1", "exfat"),
       m.("/dev/sdc2", "/media/sdb1/inner", "vfat"),
-      m.("me@host:", "/home/me/remote", "fuse.sshfs")
+      m.("me@host:", "/home/me/remote", "fuse.sshfs"),
+      m.("share", "/media/share", "9p")
     ]
 
-    assert Enum.map(Lepton.Sys.to_unmount(mounts), & &1.dir) == ["/media/sdb1/inner", "/home/me/remote", "/media/sdb1"]
+    assert Enum.map(Lepton.Sys.to_unmount(mounts), & &1.dir) == ["/media/sdb1/inner", "/home/me/remote", "/media/sdb1", "/media/share"]
   end
 
   # (a tmpfs standing in for a drive: unmounted when free, made read-only while a file is open in it;
@@ -231,5 +232,41 @@ defmodule Lepton.MediaTest do
     assert m.repaired == "repaired"
     assert File.read!("/media/DIRTYSTICK/DIRTY.TXT") == "repaired\n"
     assert {_, 0} = sh("eject /media/DIRTYSTICK")
+  end
+
+  test "a VM's shared folders: 9p devices on virtio, by mount tag" do
+    sys = tmp_dir("virtio")
+    dev = fn name, type, tag ->
+      File.mkdir_p!(Path.join(sys, name))
+      File.write!(Path.join([sys, name, "device"]), type <> "\n")
+      if tag, do: File.write!(Path.join([sys, name, "mount_tag"]), tag <> <<0>>)
+    end
+
+    dev.("virtio0", "0x0001", nil)
+    assert Media.share_tags(sys) == [] and not Media.shares?(sys)
+    # (its driver not loaded yet: no tag, but there is one)
+    dev.("virtio1", "0x0009", nil)
+    assert Media.share_tags(sys) == [] and Media.shares?(sys)
+    File.write!(Path.join([sys, "virtio1", "mount_tag"]), "share" <> <<0>>)
+    dev.("virtio2", "0x0009", "photos")
+    assert Media.share_tags(sys) == ["share", "photos"]
+  end
+
+  # Inside Lepton: `mix lepton.qemu --test` shares a folder, as UTM's
+  # "Shared Directory" does (VirtFS, tag "share").
+  @tag :native
+  test "a VM's shared folder is mounted at /media/share, and ejected" do
+    if Media.shares?() do
+      assert Enum.find_value(1..50, fn _ -> Enum.find(Media.mounted(), &(&1.dir == "/media/share")) || (Process.sleep(200) && nil) end)
+      assert %{type: "9p", device: "share"} = Enum.find(Media.mounted(), &(&1.dir == "/media/share"))
+      assert File.read!("/media/share/hello.txt") == "hello from the host\n"
+      File.write!("/media/share/from-lepton.txt", "written by Lepton\n")
+      assert File.read!("/media/share/from-lepton.txt") == "written by Lepton\n"
+      assert {"Ejected /media/share: it's safe to remove.\n", 0} = sh("eject share")
+      refute Enum.any?(Lepton.Sys.mounts(), &(&1.dir == "/media/share"))
+      # (not mounted again on its own)
+      Process.sleep(2500)
+      refute Enum.any?(Media.mounted(), &(&1.dir == "/media/share"))
+    end
   end
 end

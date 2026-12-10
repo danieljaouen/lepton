@@ -24,7 +24,7 @@ defmodule LeptonBuild.Image do
   @kernel_modules ~w(
     virtio_pci virtio_mmio virtio_console ext2
     simpledrm virtio-gpu
-    xhci-pci ehci-pci ohci-pci usbhid hid-generic virtio_input evdev
+    xhci-pci ehci-pci ohci-pci uhci-hcd usbhid hid-generic virtio_input evdev
     virtio_net af_packet virtio_rng
     virtio_blk virtio_scsi sr_mod isofs
     usb-storage uas sd_mod nvme ext4 overlay
@@ -66,11 +66,13 @@ defmodule LeptonBuild.Image do
 
   # Removable storage (Lepton.Media): SD card slots and USB card readers,
   # and the filesystems USB drives and SD cards come with; encrypted homes
-  # (Lepton.Home: dm-crypt with AES-XTS).
+  # (Lepton.Home: dm-crypt with AES-XTS); a VM's shared folders (UTM's
+  # VirtFS: 9p over virtio).
   @storage_modules ~w(
     mmc_block sdhci-pci sdhci-pltfm sdhci-iproc bcm2835 rtsx_usb_sdmmc ums-realtek
     vfat exfat ntfs3 udf nls_cp437 nls_utf8 nls_iso8859-1 loop
     dm-crypt aes-ce-blk aes-neon-blk
+    9p 9pnet_virtio
     fuse
   )
 

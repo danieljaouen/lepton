@@ -11,6 +11,10 @@ from the system; a card reader (removable media: an SD slot, a USB
 stick) is not, so a card taken out and put back, or another card, is
 mounted again at once.
 
+A virtual machine's shared folder (UTM's Shared Directory, mounted at
+`/media/share`) is unmounted too, named by its mount point or its tag
+(`eject share`); it isn't mounted again until the machine starts again.
+
 ## EXIT STATUS
 
 0 on success, 1 if nothing could be ejected (for example when several
@@ -20,6 +24,7 @@ drives are mounted and none was named).
 
     eject
     eject /media/SANDISK
+    eject share
 
 ## SEE ALSO
 

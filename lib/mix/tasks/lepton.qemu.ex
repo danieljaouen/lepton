@@ -233,6 +233,13 @@ defmodule Mix.Tasks.Lepton.Qemu do
     image = LeptonBuild.FAT.image([{"DIRTY.TXT", "repaired\n"}], nil, "DIRTYSTICK")
     File.write!(dirty, binary_part(image, 0, 37) <> <<1>> <> binary_part(image, 38, byte_size(image) - 38))
 
+    # And a shared folder, as UTM's (VirtFS, tag "share"), with one file.
+    share = scratch("share", opts)
+    File.rm_rf!(share)
+    File.mkdir_p!(share)
+    File.write!(Path.join(share, "hello.txt"), "hello from the host\n")
+
+    ["-virtfs", "local,path=#{share},mount_tag=share,security_model=none,id=share"] ++
     ["-drive", "if=none,id=stick,format=raw,file=#{path}", "-device", "usb-storage,bus=xhci.0,port=1.2,drive=stick"] ++
       ["-drive", "if=none,id=dirty,format=raw,file=#{dirty}", "-device", "usb-storage,bus=xhci.0,port=1.3,drive=dirty"]
   end

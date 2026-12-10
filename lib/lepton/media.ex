@@ -26,6 +26,12 @@ defmodule Lepton.Media do
   is asked to check them for a card every two seconds.
 
   Lepton's own disk (the one holding `LEPTON-DATA`) is never touched.
+
+  A virtual machine's **shared folders** (UTM's "Shared Directory" in
+  VirtFS mode, QEMU's `-virtfs`: 9p over virtio) are mounted the same
+  way, at `/media/TAG` (UTM's tag is `share`), and unmounted when they
+  go; `eject` unmounts one until the machine starts again. A Mac's drive
+  that its USB passthrough can't hand to the VM can be shared this way.
   """
 
   use GenServer
@@ -170,7 +176,7 @@ defmodule Lepton.Media do
       send(self(), :tick)
     end
 
-    {:ok, %{mounts: %{}, skip: MapSet.new(), repairing: %{}, held: MapSet.new()}}
+    {:ok, %{mounts: %{}, skip: MapSet.new(), repairing: %{}, held: MapSet.new(), shares: %{}, share_skip: MapSet.new()}}
   end
 
   @impl true
@@ -217,31 +223,12 @@ defmodule Lepton.Media do
         dev == target or m.dir == target or String.starts_with?(target, m.dir <> "/") or disk_of(dev) == target
       end)
 
-    if hits == [] do
-      {:reply, {:error, "#{target}: not a mounted drive (see lsblk)"}, st}
-    else
-      Sys.shim("sync", [])
+    share = Enum.find(Map.get(st, :shares, %{}), fn {tag, dir} -> target in [tag, dir] or String.starts_with?(target, dir <> "/") end)
 
-      Enum.reduce_while(hits, {:ok, st}, fn {dev, m}, {:ok, st} ->
-        case Sys.umount(m.dir) do
-          :ok ->
-            File.rmdir(m.dir)
-            Logger.info("media: ejected #{dev} (#{m.dir})")
-            {:cont, {:ok, %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, skip_key(dev))}}}
-
-          {:error, reason} ->
-            {:halt, {:error, "#{m.dir}: #{reason} (is a program using it? cd out of it)", st}}
-        end
-      end)
-      |> case do
-        {:ok, st} ->
-          disks = hits |> Enum.map(&disk_of(elem(&1, 0))) |> Enum.uniq()
-          for disk <- disks, do: detach_disk(disk)
-          {:reply, {:ok, Enum.map(hits, &elem(&1, 1).dir)}, publish(st)}
-
-        {:error, msg, st} ->
-          {:reply, {:error, msg}, publish(st)}
-      end
+    cond do
+      share != nil -> eject_share(st, share)
+      hits == [] -> {:reply, {:error, "#{target}: not a mounted drive (see lsblk)"}, st}
+      true -> eject_drives(st, hits)
     end
   end
 
@@ -266,6 +253,31 @@ defmodule Lepton.Media do
         detach_disk(disk)
         Logger.info("media: detached #{disk}")
         {:reply, :ok, publish(%{st | held: MapSet.delete(held(st), disk)})}
+
+      {:error, msg, st} ->
+        {:reply, {:error, msg}, publish(st)}
+    end
+  end
+
+  defp eject_drives(st, hits) do
+    Sys.shim("sync", [])
+
+    Enum.reduce_while(hits, {:ok, st}, fn {dev, m}, {:ok, st} ->
+      case Sys.umount(m.dir) do
+        :ok ->
+          File.rmdir(m.dir)
+          Logger.info("media: ejected #{dev} (#{m.dir})")
+          {:cont, {:ok, %{st | mounts: Map.delete(st.mounts, dev), skip: MapSet.put(st.skip, skip_key(dev))}}}
+
+        {:error, reason} ->
+          {:halt, {:error, "#{m.dir}: #{reason} (is a program using it? cd out of it)", st}}
+      end
+    end)
+    |> case do
+      {:ok, st} ->
+        disks = hits |> Enum.map(&disk_of(elem(&1, 0))) |> Enum.uniq()
+        for disk <- disks, do: detach_disk(disk)
+        {:reply, {:ok, Enum.map(hits, &elem(&1, 1).dir)}, publish(st)}
 
       {:error, msg, st} ->
         {:reply, {:error, msg}, publish(st)}
@@ -389,6 +401,7 @@ defmodule Lepton.Media do
     |> Enum.reject(&MapSet.member?(Map.get(st, :held, MapSet.new()), &1.disk))
     |> Enum.reject(&(Map.has_key?(st.mounts, &1.name) or Map.has_key?(st.repairing, &1.name) or MapSet.member?(st.skip, {&1.name, &1.seq}) or MapSet.member?(mounted_devs, &1.name)))
     |> Enum.reduce(st, &automount(&2, &1))
+    |> scan_shares(mounted_dirs)
     |> publish()
   end
 
@@ -505,8 +518,78 @@ defmodule Lepton.Media do
     end
   end
 
+  # -- shared folders (VirtFS: 9p over virtio) ---------------------------------------------------
+
+  @doc """
+  The virtual machine's shared folders: their mount tags (UTM's `share`).
+  `sys` is `/sys/bus/virtio/devices`; a device of type 9 is a 9p
+  transport, whose `mount_tag` its driver (9pnet_virtio) gives.
+  """
+  def share_tags(sys \\ "/sys/bus/virtio/devices") do
+    for dev <- Path.wildcard(Path.join(sys, "*")),
+        String.trim(read_text(Path.join(dev, "device"))) == "0x0009",
+        tag = read_text(Path.join(dev, "mount_tag")) |> String.trim_trailing(<<0>>) |> String.trim(),
+        tag != "",
+        do: tag
+  end
+
+  @doc "Are there 9p devices (shared folders), named or not yet (their driver not loaded)?"
+  def shares?(sys \\ "/sys/bus/virtio/devices"), do: Enum.any?(Path.wildcard(Path.join(sys, "*/device")), &(String.trim(read_text(&1)) == "0x0009"))
+
+  defp read_text(path), do: (case File.read(path) do {:ok, t} -> t; _ -> "" end)
+
+  defp scan_shares(st, mounted_dirs) do
+    if Sys.native?() and shares?() do
+      # (their driver, the first time: then the tags appear)
+      unless Map.get(st, :p9), do: Enum.each(~w(9pnet_virtio 9p), &Lepton.Kmod.modprobe/1)
+      st = Map.put(st, :p9, true)
+      tags = share_tags()
+      # (gone: the machine's sharing turned off; unmounted by hand: left so)
+      shares = for {tag, dir} <- st.shares, tag in tags, MapSet.member?(mounted_dirs, dir), into: %{}, do: {tag, dir}
+      gone = Map.drop(st.shares, Map.keys(shares))
+      for {_, dir} <- gone, do: (Sys.umount(dir, lazy: true); File.rmdir(dir))
+      st = %{st | shares: shares, share_skip: MapSet.intersection(st.share_skip, MapSet.new(tags)) |> MapSet.union(MapSet.new(Map.keys(gone)))}
+      Enum.reduce(tags, st, fn tag, st -> if Map.has_key?(st.shares, tag) or MapSet.member?(st.share_skip, tag), do: st, else: mount_share(st, tag) end)
+    else
+      st
+    end
+  end
+
+  @share_options "trans=virtio,version=9p2000.L,msize=524288"
+
+  defp mount_share(st, tag) do
+    dir = mount_point(tag, tag, Enum.map(st.mounts, &elem(&1, 1).dir) ++ Map.values(st.shares))
+    File.mkdir_p!(dir)
+
+    case Sys.mount("9p", tag, dir, @share_options) do
+      :ok ->
+        Logger.info("media: shared folder \"#{tag}\" mounted at #{dir}")
+        notice("Shared folder #{tag}", "It is in #{dir}.")
+        put_in(st.shares[tag], dir)
+
+      {:error, reason} ->
+        File.rmdir(dir)
+        Logger.warning("media: cannot mount the shared folder \"#{tag}\": #{reason}")
+        %{st | share_skip: MapSet.put(st.share_skip, tag)}
+    end
+  end
+
+  defp eject_share(st, {tag, dir}) do
+    case Sys.umount(dir) do
+      :ok ->
+        File.rmdir(dir)
+        Logger.info("media: unmounted the shared folder \"#{tag}\" (#{dir})")
+        st = %{st | shares: Map.delete(st.shares, tag), share_skip: MapSet.put(st.share_skip, tag)}
+        {:reply, {:ok, [dir]}, publish(st)}
+
+      {:error, reason} ->
+        {:reply, {:error, "#{dir}: #{reason} (is a program using it? cd out of it)"}, st}
+    end
+  end
+
   defp publish(st) do
-    list = for {dev, m} <- Enum.sort(st.mounts), do: %{device: "/dev/" <> dev, dir: m.dir, type: m.type, label: m.label, repaired: Map.get(m, :repaired)}
+    shares = for {tag, dir} <- Enum.sort(Map.get(st, :shares, %{})), do: %{device: tag, dir: dir, type: "9p", label: tag, repaired: nil}
+    list = for({dev, m} <- Enum.sort(st.mounts), do: %{device: "/dev/" <> dev, dir: m.dir, type: m.type, label: m.label, repaired: Map.get(m, :repaired)}) ++ shares
     if list != mounted(), do: :persistent_term.put({__MODULE__, :mounted}, list)
     st
   end

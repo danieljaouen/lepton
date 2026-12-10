@@ -144,6 +144,23 @@ at once and UTM says it was rejected by the host. In UTM (QEMU) Lepton
 uses such drives with usb-storage instead, the protocol USB sticks use:
 a little slower, but they work. Nothing changes on a real machine.
 
+Some Macs' passthrough doesn't carry such a drive either way: Lepton
+sees it arrive (`usb` lists it), but it never answers, and the kernel
+resets it every 20 seconds or so (`dmesg`). In UTM's **USB 2.0** mode a
+drive plugged in at USB 3 is refused outright ("Invalid ep0 maxpacket:
+9"), so that doesn't help either. Then let macOS have the drive and
+share it with Lepton instead.
+
+### Shared folders
+
+UTM's **Sharing → Shared Directory** (in VirtFS mode, the default for
+Linux VMs) gives Lepton a folder of the Mac's: a drive's volume
+(`/Volumes/T7`), or any other folder. Lepton mounts it at
+`/media/share` as the VM starts or as it is shared, and it appears on
+the desktop with the drives. `eject share` unmounts it until the VM
+starts again. Files keep the Mac's names, and what Lepton writes there
+is on the Mac at once.
+
 Lepton's own disk (where an installed Lepton keeps your files) is never
 mounted under `/media`.
 
