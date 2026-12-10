@@ -12,10 +12,14 @@ defmodule Lepton.UserVMTest do
     assert exe == Path.join(root, "erts-17.1/bin/erlexec")
     # (each lpm package's code: -pa DIR, before the boot script)
     packages = Enum.flat_map(UserVM.package_dirs(), &["-pa", &1])
-    assert argv == ["+Bd", "+fnu", "-noshell"] ++ packages ++ ["-boot", Path.join(root, "bin/start_clean"), "-s", "elixir", "start_cli", "-extra", "-e", "IO.puts 1"]
+    # (UTF-8 even on a pipe: "≈" isn't "\x{2248}")
+    assert argv == ["+Bd", "+fnu", "-noshell", "-kernel", "standard_io_encoding", "unicode"] ++ packages ++ ["-boot", Path.join(root, "bin/start_clean"), "-s", "elixir", "start_cli", "-extra", "-e", "IO.puts 1"]
     assert env["ROOTDIR"] == root and env["BINDIR"] == Path.join(root, "erts-17.1/bin")
     {_, argv, _} = UserVM.command(:iex, [], root)
     assert ["-user", "elixir"] -- argv == [] and List.last(argv) == "+iex"
+    # (iex keeps the break handler: Ctrl-C twice quits)
+    refute "+Bd" in argv
+    assert ["-kernel", "standard_io_encoding", "unicode"] -- argv == []
     assert UserVM.command(:elixir, [], tmp_dir("uvmnone")) == nil
     # root (and the tests' shell) keep Lepton's own
     refute UserVM.separate?(%Lepton.Ctx{user: "root"})
@@ -74,6 +78,28 @@ defmodule Lepton.UserVMTest do
       sh("chown -R uvmtest:uvmtest #{home}/hi")
       assert {out, _} = sh("printf 'IO.puts(Hi.hi())\\nSystem.halt(0)\\n' | iex -S mix", Keyword.put(as_user, :cwd, Path.join(home, "hi")))
       assert out =~ "hi from the project"
+      # UTF-8 through a pipe, as tailwind's "≈" and esbuild's "⚡" come
+      # through Phoenix's mix assets.deploy (not "\x{2248}")
+      assert {"≈ ⚡\n", 0} = sh(~S|elixir -e 'IO.puts("≈ ⚡")'|, as_user)
+      assert {"≈ ⚡\n", 0} = sh(~S|mix run --no-mix-exs -e 'IO.puts("≈ ⚡")'|, as_user)
+      # iex on a terminal: Ctrl-C shows BREAK, Ctrl-C again quits (Lepton's
+      # VM ignores SIGINT; the program under the terminal mustn't)
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+      env = %{"HOME" => home, "USER" => "uvmtest", "PATH" => "/usr/bin:/bin", "LANG" => "C.UTF-8"}
+      ctx = %Lepton.Ctx{cwd: home, env: env, tty: tty, stdin: tty, stdout: tty, stderr: tty, user: "uvmtest"}
+      iex = Task.async(fn -> UserVM.run(:iex, [], ctx) end)
+      {_, agent} = :sys.get_state(tty).backend
+      screen = fn -> Lepton.TTY.Capture.output(agent) end
+      assert Enum.any?(1..150, fn _ -> Process.sleep(100); screen.() =~ "iex(1)>" end), "no iex prompt: " <> screen.()
+      Lepton.TTY.input(tty, <<3>>)
+      assert Enum.any?(1..50, fn _ -> Process.sleep(100); screen.() =~ "BREAK:" end), "no BREAK menu: " <> screen.()
+      Lepton.TTY.input(tty, <<3>>)
+      assert is_integer(Task.await(iex, 20_000))
+      # (and a program that doesn't catch it stops at Ctrl-C: sleep)
+      sleeper = Task.async(fn -> Lepton.Apps.Terminal.run(Lepton.Chroot.script(), ["/bin/busybox", "sleep", "60"], ctx, Lepton.Users.get("uvmtest"), Map.put(env, "SHELL", "/bin/sh")) end)
+      Process.sleep(1500)
+      Lepton.TTY.input(tty, <<3>>)
+      assert Task.await(sleeper, 10_000) != 0
       # root's elixir: Lepton's VM (its modules there)
       assert {"true\n", 0} = sh("elixir -e 'IO.puts(Code.ensure_loaded?(Lepton.Shell) and Process.whereis(Lepton.Proc) != nil)'")
     after

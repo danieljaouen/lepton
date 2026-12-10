@@ -142,7 +142,8 @@ defmodule Lepton.Apps.Terminal do
     start_reader(tty)
 
     try do
-      port = open(user, script, script_argv(argv, size), ctx, env)
+      # (root's too through runas: Ctrl-C must reach it, and Lepton's VM ignores SIGINT)
+      port = open(user, script, script_argv(argv, size), ctx, env, terminal: true)
       os_pid = with {:os_pid, p} <- Port.info(port, :os_pid), do: p, else: (_ -> nil)
       # (a program it starts may borrow the terminal for Lepton's own: lend/2)
       if os_pid && Process.whereis(__MODULE__.Registry), do: Registry.register(__MODULE__.Registry, :lenders, {os_pid, user.name})
@@ -322,8 +323,8 @@ defmodule Lepton.Apps.Terminal do
     end
   end
 
-  defp open(user, exe, argv, ctx, env) do
-    {exe, argv} = Lepton.RunAs.command(user, exe, argv)
+  defp open(user, exe, argv, ctx, env, opts \\ []) do
+    {exe, argv} = Lepton.RunAs.command(user, exe, argv, opts)
     port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :use_stdio, :stderr_to_stdout, args: argv, cd: ctx.cwd, env: charlists(env)])
     # (stopped with the command: Ctrl-C, a closed terminal; a program that
     # ended at once has no process left to guard)

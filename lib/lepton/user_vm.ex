@@ -35,7 +35,11 @@ defmodule Lepton.UserVM do
         iex = if mode == :iex, do: ["--no-halt", "+iex"], else: []
         # (the packages lpm installed, system-wide: Jason and the like, as in Lepton's VM)
         packages = Enum.flat_map(package_dirs(), &["-pa", &1])
-        argv = ["+Bd", "+fnu", "-noshell"] ++ shell ++ packages ++ ["-boot", Path.join(root, "bin/start_clean"), "-s", "elixir", "start_cli", "-extra"] ++ iex ++ args
+        # (iex keeps the break handler: Ctrl-C, then Ctrl-C again, quits, as
+        # anywhere; a script stops at Ctrl-C. UTF-8 on a pipe too, as
+        # Elixir's own `elixir` script says: else "≈" is "\x{2248}".)
+        breaks = if mode == :iex, do: [], else: ["+Bd"]
+        argv = breaks ++ ["+fnu", "-noshell", "-kernel", "standard_io_encoding", "unicode"] ++ shell ++ packages ++ ["-boot", Path.join(root, "bin/start_clean"), "-s", "elixir", "start_cli", "-extra"] ++ iex ++ args
         {erlexec, argv, %{"BINDIR" => Path.dirname(erlexec), "ROOTDIR" => root, "EMU" => "beam", "PROGNAME" => "erl"}}
 
       [] ->

@@ -29,7 +29,10 @@ defmodule Lepton.MixVM do
   def command(args) do
     if Lepton.Sys.native?() do
       with [erlexec | _] <- Path.wildcard(Path.join(@root, "erts-*/bin/erlexec")) do
-        argv = ["+Bd", "+fnu", "-noshell", "-boot", Path.join(@root, "bin/start_clean"), "-s", "elixir", "start_cli", "-extra", "-e", "Mix.CLI.main()", "--" | args]
+        # (-kernel standard_io_encoding unicode: its output is a pipe, which
+        # Erlang writes as Latin-1, "≈" as "\x{2248}"; Elixir's own `elixir`
+        # script passes it too)
+        argv = ["+Bd", "+fnu", "-noshell", "-kernel", "standard_io_encoding", "unicode", "-boot", Path.join(@root, "bin/start_clean"), "-s", "elixir", "start_cli", "-extra", "-e", "Mix.CLI.main()", "--" | args]
         env = %{"BINDIR" => Path.dirname(erlexec), "ROOTDIR" => @root, "EMU" => "beam", "PROGNAME" => "erl"}
         {erlexec, argv, env}
       else

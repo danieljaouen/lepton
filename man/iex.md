@@ -13,7 +13,8 @@ Lepton itself, so Lepton's own modules can be called (for example
 (compiled and running: `iex -S mix phx.server`), for users other than
 root. The packages `lpm` installed are on the code path.
 
-Type `exit` or press Ctrl-D to leave (in Elixir's IEx, Ctrl-C twice, or
+Type `exit` or press Ctrl-D to leave (in Elixir's IEx, Ctrl-C shows the
+BREAK menu and Ctrl-C again quits, as does
 `System.halt()`).
 
 ## FILES
