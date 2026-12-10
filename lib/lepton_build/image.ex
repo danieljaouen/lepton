@@ -65,10 +65,12 @@ defmodule LeptonBuild.Image do
   @input_modules ~w(uinput)
 
   # Removable storage (Lepton.Media): SD card slots and USB card readers,
-  # and the filesystems USB drives and SD cards come with.
+  # and the filesystems USB drives and SD cards come with; encrypted homes
+  # (Lepton.Home: dm-crypt with AES-XTS).
   @storage_modules ~w(
     mmc_block sdhci-pci sdhci-pltfm sdhci-iproc bcm2835 rtsx_usb_sdmmc ums-realtek
     vfat exfat ntfs3 udf nls_cp437 nls_utf8 nls_iso8859-1 loop
+    dm-crypt aes-ce-blk aes-neon-blk
     fuse
   )
 

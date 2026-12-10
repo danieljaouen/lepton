@@ -15,6 +15,12 @@ comment`). Root may log in the same way, with a key in
 `/root/.ssh/authorized_keys`. An `authorized_keys` file that group or
 others can write to is ignored.
 
+**Encrypted homes.** A key can't open a home kept encrypted (`home
+encrypt`) while it is locked: a session with a terminal asks for the
+account's password first, which unlocks it, and a command or SFTP
+without one is refused until it is unlocked. The keys are read from the
+copy kept beside the image, `/var/lib/lepton/homes/NAME.authorized_keys`.
+
 To set it up, from the other computer, copy its public key over (with
 a USB drive, the clipboard, or `curl`), then on Lepton:
 
@@ -55,6 +61,8 @@ with X25519, which OpenSSH 10 prefers and warns without), then
 ## FILES
 
 - `~/.ssh/authorized_keys`: the keys that may log in to an account.
+- `/var/lib/lepton/homes/NAME.authorized_keys`: its copy, read while an
+  encrypted home is locked.
 - `/var/lib/lepton/ssh/ssh_host_ed25519_key`, `.pub`: the host key.
 - `/etc/lepton/services/sshd.service`: the service.
 
@@ -66,4 +74,4 @@ with X25519, which OpenSSH 10 prefers and warns without), then
 
 ## SEE ALSO
 
-ssh(1), ssh-keygen(1), rsync(1), svc(1), useradd(1), https://trylepton.app/docs/ssh.html#logging-in-to-lepton
+ssh(1), ssh-keygen(1), rsync(1), svc(1), useradd(1), home(1), https://trylepton.app/docs/ssh.html#logging-in-to-lepton

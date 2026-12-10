@@ -5,7 +5,8 @@ Delete the user account NAME. Only root may delete accounts: use
 
 ## OPTIONS
 
-- `-r`: remove the account's home directory too.
+- `-r`: remove the account's home directory too (an encrypted home's
+  image and keys as well).
 
 ## SEE ALSO
 

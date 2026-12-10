@@ -8,6 +8,8 @@ command.
 ## OPTIONS
 
 - `--sudo`: let the account use `sudo` (add it to the `sudo` group).
+- `--encrypt`: keep its home encrypted, opened with its password at
+  each login (see home(1)); the recovery key is shown.
 - `-c FULL_NAME`: the account's full name.
 - `--password-stdin`: read the password from standard input.
 
@@ -17,4 +19,4 @@ command.
 
 ## SEE ALSO
 
-userdel(1), passwd(1), id(1), sudo(1)
+userdel(1), passwd(1), home(1), id(1), sudo(1)

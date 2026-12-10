@@ -9,6 +9,7 @@ defmodule Lepton.Application do
       Lepton.Services,
       Lepton.Clipboard,
       Lepton.Keyboard,
+      Lepton.Home,
       Lepton.Look,
       Lepton.VDAgent,
       Lepton.Vault.Agent,
@@ -146,6 +147,12 @@ defmodule Lepton.Session do
 
     case user != "" and password != nil and Lepton.Users.verify(user, password) && Lepton.Users.get(user) do
       %Lepton.Users{} = account ->
+        # (an encrypted home opens with the password: Lepton.Home)
+        case Lepton.Home.unlock_on_login(user, password) do
+          :ok -> :ok
+          {:error, why} -> Lepton.IO.write(ctx, "\r\nYour home is encrypted and still locked (#{why}): it opens with the password it had. Type: home unlock\r\n")
+        end
+
         Lepton.Users.as(ctx, account, login: true)
 
       _ ->

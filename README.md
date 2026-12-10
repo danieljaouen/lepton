@@ -244,9 +244,9 @@ about as long as on the Mac; see docs/virtual-machines.md.
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
-Current results: 861 tests, 0 failures inside the VM (run from the live
+Current results: 870 tests, 0 failures inside the VM (run from the live
 ISO; the 27 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 835 tests plus 53 excluded (native/network) on the host.
+host-only), and 843 tests plus 54 excluded (native/network) on the host.
 
 ## Version updates
 
@@ -315,6 +315,7 @@ lib/lepton/            the operating system
   sound.ex sound/                 sound: ALSA in Elixir (ioctl), the volume, WAV files and tones
   bluetooth.ex dbus.ex dbus/      Bluetooth (BlueZ over D-Bus: devices, pairing agent, headphones); a D-Bus client
   users.ex                        accounts, login, sudo and permission checks
+  home.ex                         encrypted homes: dm-crypt images opened with the password
   setup.ex tutorial.ex            first-run setup (Wi-Fi prompt), tutorial
   pkg.ex official.ex              lpm, signed official updates
   services.ex power.ex            svc service manager, power button

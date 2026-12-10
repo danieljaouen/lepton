@@ -7,6 +7,12 @@ defmodule Lepton.SSHD do
   `~/.ssh/authorized_keys` (root's is `/root/.ssh/authorized_keys`).
   Lepton's own accounts are SSH's users.
 
+  An encrypted home (`Lepton.Home`) that is locked opens only with the
+  password: the keys are read from the copy kept beside it, and a
+  session with a terminal asks for the password before the shell
+  starts. A command or SFTP without one is refused until the home is
+  unlocked (by a login, or a session with a terminal).
+
   It is off until enabled: the shipped `sshd` service runs the `sshd`
   command (`sudo svc enable --now sshd`). The host key, an ed25519 key,
   is made on the first start in `/var/lib/lepton/ssh`, which an installed
@@ -118,15 +124,64 @@ defmodule Lepton.SSHD do
   """
   def authorized?(user, key, home_fun \\ nil) do
     with %Users{} = account <- account(user),
-         home = if(home_fun, do: home_fun.(account), else: account.home),
-         path = Path.join(home, ".ssh/authorized_keys"),
-         {:ok, %{mode: mode}} <- File.stat(path),
-         true <- Bitwise.band(mode, 0o022) == 0,
-         {:ok, text} <- File.read(path) do
+         {:ok, text} <- keys_text(account, home_fun) do
       blob = SSH.blob(key)
       Enum.any?(authorized_keys(text), &(SSH.blob(&1) == blob))
     else
       _ -> false
+    end
+  end
+
+  # The account's authorized_keys; for a locked encrypted home, its copy.
+  defp keys_text(account, home_fun) do
+    if Lepton.Home.locked?(account.name) do
+      case Lepton.Home.keys_copy(account.name) do
+        nil -> :error
+        text -> {:ok, text}
+      end
+    else
+      home = if(home_fun, do: home_fun.(account), else: account.home)
+      path = Path.join(home, ".ssh/authorized_keys")
+
+      with {:ok, %{mode: mode}} <- File.stat(path),
+           true <- Bitwise.band(mode, 0o022) == 0,
+           do: File.read(path)
+    end
+  end
+
+  @doc false
+  # A session for `account` whose encrypted home is locked: with a
+  # terminal, the password is asked (three tries) and the home unlocked;
+  # without one, refused. `:ok` or `{:error, message}`.
+  def open_home(account, ctx) do
+    cond do
+      not Lepton.Home.locked?(account.name) ->
+        :ok
+
+      ctx.tty == nil ->
+        {:error, "#{account.name}'s home is encrypted and locked: log in with a terminal (ssh -t) and your password first, or on the computer itself\n"}
+
+      true ->
+        Lepton.IO.write(ctx, "Your home is encrypted and locked.\r\n")
+        ask_home_password(account, ctx, 3)
+    end
+  end
+
+  defp ask_home_password(_account, _ctx, 0), do: {:error, "Your home stays locked.\r\n"}
+
+  defp ask_home_password(account, ctx, tries) do
+    case Lepton.Setup.read_secret(ctx, "Password to unlock it: ") do
+      nil ->
+        {:error, "Your home stays locked.\r\n"}
+
+      password ->
+        if Users.verify(account.name, password) and match?({:ok, _}, Lepton.Home.unlock(account.name, password)) do
+          :ok
+        else
+          Process.sleep(1000)
+          Lepton.IO.write(ctx, "Sorry, try again.\r\n")
+          ask_home_password(account, ctx, tries - 1)
+        end
     end
   end
 
@@ -170,8 +225,15 @@ defmodule Lepton.SSHD.SFTP do
     account = Lepton.SSHD.account(user)
     home = if st.opts[:home], do: st.opts[:home].(account), else: account.home
     root = if account.name == "root" and st.opts[:home] == nil, do: "/", else: home
-    {:ok, inner} = :ssh_sftpd.init(root: String.to_charlist(root), cwd: ~c"/", file_handler: Lepton.SSHD.SFTPFile)
-    wrap(:ssh_sftpd.handle_msg(msg, inner), st)
+
+    # (a locked encrypted home: nothing to serve until a password opens it)
+    if Lepton.Home.locked?(account.name) do
+      {_, ch, _} = msg
+      {:stop, ch, st}
+    else
+      {:ok, inner} = :ssh_sftpd.init(root: String.to_charlist(root), cwd: ~c"/", file_handler: Lepton.SSHD.SFTPFile)
+      wrap(:ssh_sftpd.handle_msg(msg, inner), st)
+    end
   end
 
   def handle_msg(msg, %{inner: inner} = st) when inner != nil, do: wrap(:ssh_sftpd.handle_msg(msg, inner), st)
@@ -389,7 +451,10 @@ defmodule Lepton.SSHD.Channel do
 
         status =
           try do
-            run(ctx, command)
+            case Lepton.SSHD.open_home(account, ctx) do
+              :ok -> run(ctx, command)
+              {:error, msg} -> (Lepton.IO.write(%{ctx | stdout: ctx.stderr}, msg); 1)
+            end
           catch
             _, _ -> 255
           end

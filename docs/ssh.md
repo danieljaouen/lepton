@@ -236,6 +236,10 @@ connection "is not using a post-quantum key exchange algorithm".
   in the same way, with `/root/.ssh/authorized_keys`, which is how to
   reach the live ISO. An `authorized_keys` that group or others may
   write to is ignored.
+- An [encrypted home](users.html#encrypted-homes) that is locked opens
+  only with the password: a login with a terminal asks for it before
+  the shell starts, and a command or SFTP without one is refused until
+  the home is unlocked.
 - A login gets its own terminal, which follows your window's size:
   `le`, `tmux`, `top` and `sudo` work as on the console. Closing the
   connection ends everything the session started.

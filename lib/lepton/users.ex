@@ -202,7 +202,7 @@ defmodule Lepton.Users do
       write_lines(file(d, "shadow"), Enum.reject(read_lines(file(d, "shadow")), &String.starts_with?(&1, name <> ":")), 0o600)
       groups = for {g, {gid, m}} <- groups(opts), g != name, into: %{}, do: {g, {gid, m -- [name]}}
       write_groups(d, groups)
-      if opts[:remove_home], do: File.rm_rf(Path.join(d.homes, name))
+      if opts[:remove_home], do: (Lepton.Home.remove(name); File.rm_rf(Path.join(d.homes, name)))
       :ok
     else
       {:error, "user '#{name}' does not exist"}
@@ -296,6 +296,8 @@ defmodule Lepton.Users do
     allowed = [user && user.home, "/tmp", "/var/tmp", "/dev/null"] |> Enum.reject(&is_nil/1)
 
     cond do
+      # (a locked encrypted home is an empty folder: what is written there would be hidden once it opens)
+      user && Lepton.Home.locked?(user.name) && (path == user.home or String.starts_with?(path, user.home <> "/")) -> {:error, :eacces}
       Enum.any?(allowed, &(path == &1 or String.starts_with?(path, &1 <> "/"))) -> :ok
       owner(path) != nil and user != nil and owner(path) == user.uid -> :ok
       true -> {:error, :eacces}
@@ -352,7 +354,7 @@ defmodule Lepton.Users do
   hand does the same.
   """
   def repair_homes do
-    for u <- list(), u.uid >= 1000, u.home != "/", File.dir?(u.home) do
+    for u <- list(), u.uid >= 1000, u.home != "/", File.dir?(u.home), not Lepton.Home.locked?(u.name) do
       repair_home(u, u.home)
       u.name
     end

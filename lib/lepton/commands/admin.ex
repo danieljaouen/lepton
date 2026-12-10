@@ -572,6 +572,7 @@ defmodule Lepton.Commands.Admin do
       password == nil -> 1
       Lepton.Users.verify(user, password) ->
         Lepton.Users.sudo_touch(user, terminal)
+        Lepton.Home.unlock_on_login(user, password)
         {:ok, root}
 
       true ->
@@ -631,9 +632,17 @@ defmodule Lepton.Commands.Admin do
   defp su_auth(ctx, target) do
     password = if ctx.tty, do: Lepton.Setup.read_secret(ctx, "Password: "), else: nil
 
-    if password && Lepton.Users.verify(target.name, password),
-      do: :ok,
-      else: (Process.sleep(1000); {:error, "su: Authentication failure"})
+    if password && Lepton.Users.verify(target.name, password) do
+      case Lepton.Home.unlock_on_login(target.name, password) do
+        :ok -> :ok
+        {:error, why} -> IO.err(ctx, "su: #{target.name}'s home is encrypted and still locked (#{why}): home unlock")
+      end
+
+      :ok
+    else
+      Process.sleep(1000)
+      {:error, "su: Authentication failure"}
+    end
   end
 
   defcmd "passwd", "change your password (root: anyone's)", usage: "passwd [--stdin] [USER]" do
@@ -650,19 +659,20 @@ defmodule Lepton.Commands.Admin do
         1
 
       stdin? and ctx.user == "root" ->
-        set_new_password(ctx, target, read_stdin_line(ctx))
+        set_new_password(ctx, target, read_stdin_line(ctx), nil)
 
       ctx.tty == nil ->
         IO.err(ctx, "passwd: run it on a terminal (root may use --stdin)")
         1
 
       true ->
-        current_ok = ctx.user == "root" or Lepton.Users.verify(target, Lepton.Setup.read_secret(ctx, "Current password: ") || "")
+        current = if ctx.user == "root", do: nil, else: Lepton.Setup.read_secret(ctx, "Current password: ") || ""
+        current_ok = ctx.user == "root" or Lepton.Users.verify(target, current)
 
         if current_ok do
           new = Lepton.Setup.read_secret(ctx, "New password: ")
           again = Lepton.Setup.read_secret(ctx, "Retype new password: ")
-          if new == again, do: set_new_password(ctx, target, new), else: (IO.err(ctx, "passwd: the passwords don't match"); 1)
+          if new == again, do: set_new_password(ctx, target, new, current), else: (IO.err(ctx, "passwd: the passwords don't match"); 1)
         else
           Process.sleep(1000)
           IO.err(ctx, "passwd: authentication failure")
@@ -678,18 +688,162 @@ defmodule Lepton.Commands.Admin do
     end
   end
 
-  defp set_new_password(ctx, name, password) when is_binary(password) and byte_size(password) >= 4 do
+  # (an encrypted home's key is wrapped with the new password too: Lepton.Home)
+  defp set_new_password(ctx, name, password, old) when is_binary(password) and byte_size(password) >= 4 do
     Lepton.Users.set_password(name, password)
     IO.puts(ctx, "passwd: password updated for #{name}")
+
+    case Lepton.Home.rewrap(name, old, password) do
+      {:error, why} -> IO.err(ctx, "passwd: " <> why)
+      _ -> :ok
+    end
+
     0
   end
 
-  defp set_new_password(ctx, _name, _password) do
+  defp set_new_password(ctx, _name, _password, _old) do
     IO.err(ctx, "passwd: use a password of at least 4 characters")
     1
   end
 
-  defcmd "useradd", "create a user account (and its home)", usage: "useradd [--sudo] [-c FULL_NAME] [--password-stdin] NAME",
+  defcmd "home", "encrypted homes: encrypt yours (it opens with your password when you log in), unlock, lock, decrypt",
+    usage: "home [status] [USER] | encrypt [--size SIZE] [--password-stdin] [USER] | unlock [--password-stdin] [USER] | lock [USER] | decrypt [USER]" do
+    # (--size SIZE as well as --size=SIZE)
+    args = Enum.chunk_while(args, nil, fn
+      "--size", nil -> {:cont, :size}
+      v, :size -> {:cont, "--size=" <> v, nil}
+      a, nil -> {:cont, a, nil}
+    end, fn nil -> {:cont, nil}; :size -> {:cont, "--size", nil} end)
+    {opts, rest} = getopt(args, "")
+
+    case rest do
+      [] -> home_status(ctx, ctx.user)
+      ["status"] -> home_status(ctx, ctx.user)
+      ["status", name] -> home_status(ctx, name)
+      [sub | names] when sub in ~w(encrypt unlock lock decrypt) and length(names) <= 1 -> home_do(ctx, sub, List.first(names) || ctx.user, opts)
+      [name] -> home_status(ctx, name)
+      _ -> (IO.err(ctx, "usage: home [status] [USER] | encrypt [--size SIZE] [USER] | unlock [USER] | lock [USER] | decrypt [USER]"); 2)
+    end
+  end
+
+  defp home_status(ctx, name) do
+    case Lepton.Users.get(name) do
+      nil ->
+        IO.err(ctx, "home: no user #{name}#{if name == "root", do: " (root's home isn't encrypted: it holds what Lepton needs at boot)", else: ""}")
+        1
+
+      _ ->
+        s = Lepton.Home.status(name)
+
+        cond do
+          not s.encrypted ->
+            IO.puts(ctx, "#{name}: not encrypted (home encrypt#{if name != ctx.user, do: " " <> name, else: ""}: kept encrypted, opened with the password)")
+
+          s.unlocked ->
+            IO.puts(ctx, "#{name}: encrypted, unlocked (#{Lepton.Home.mib(s.size)} image#{if s.used, do: ", #{Lepton.Home.mib(s.used)} used", else: ""})")
+
+          true ->
+            IO.puts(ctx, "#{name}: encrypted, locked (#{Lepton.Home.mib(s.size)} image; a login with the password unlocks it)")
+        end
+
+        0
+    end
+  end
+
+  defp home_do(ctx, sub, name, opts) do
+    user = Lepton.Users.get(name)
+
+    cond do
+      name != ctx.user and ctx.user != "root" -> Lepton.Users.denied(ctx, "home #{sub} #{name}")
+      user == nil -> (IO.err(ctx, "home: no user #{name}"); 1)
+      true -> home_run(ctx, sub, user, opts)
+    end
+  end
+
+  defp home_secret(ctx, opts, prompt) do
+    cond do
+      opts["password-stdin"] -> read_stdin_line(ctx)
+      ctx.tty -> Lepton.Setup.read_secret(ctx, prompt)
+      true -> nil
+    end
+  end
+
+  defp home_run(ctx, "encrypt", user, opts) do
+    size = if opts["size"], do: Lepton.Home.parse_size(opts["size"]), else: {:ok, nil}
+
+    with {:ok, size} <- (if size == :error, do: {:error, "--size: a size such as 8G or 500M"}, else: size),
+         _ <- IO.puts(ctx, "Encrypting #{user.name}'s home: it is copied into an encrypted image, which opens with the password at each login.\nClose Firefox and the other programs using it first."),
+         password when is_binary(password) <- home_secret(ctx, opts, "Password for #{user.name}: ") || {:error, "a password is needed (on a terminal, or --password-stdin)"},
+         {:ok, recovery} <- Lepton.Home.encrypt(user, password, size: size) do
+      say_recovery(ctx, user, recovery)
+      0
+    else
+      {:error, why} -> (IO.err(ctx, "home: " <> why); 1)
+    end
+  end
+
+  defp home_run(ctx, "unlock", user, opts) do
+    if not Lepton.Home.encrypted?(user.name) do
+      IO.err(ctx, "home: #{user.name}'s home isn't encrypted")
+      1
+    else
+      secret = if Lepton.Home.unlocked?(user.name), do: "", else: home_secret(ctx, opts, "Password (or recovery key) for #{user.name}'s home: ")
+
+      case secret && Lepton.Home.unlock(user.name, secret) do
+        {:ok, :already} -> (IO.puts(ctx, "#{user.name}'s home is unlocked."); 0)
+        {:ok, :password} -> (IO.puts(ctx, "#{user.name}'s home is unlocked."); 0)
+        {:ok, :recovery} -> home_after_recovery(ctx, user, opts)
+        {:error, why} -> (Process.sleep(1000); IO.err(ctx, "home: " <> why); 1)
+        _ -> (IO.err(ctx, "home: a password is needed (on a terminal, or --password-stdin)"); 1)
+      end
+    end
+  end
+
+  defp home_run(ctx, "lock", user, _opts) do
+    case Lepton.Home.lock(user.name) do
+      :ok -> (IO.puts(ctx, "#{user.name}'s home is locked."); 0)
+      {:error, why} -> (IO.err(ctx, "home: " <> why); 1)
+    end
+  end
+
+  defp home_run(ctx, "decrypt", user, _opts) do
+    case Lepton.Home.decrypt(user.name) do
+      :ok -> (IO.puts(ctx, "#{user.name}'s home isn't encrypted any more."); 0)
+      {:error, why} -> (IO.err(ctx, "home: " <> why); 1)
+    end
+  end
+
+  defp say_recovery(ctx, user, recovery) do
+    IO.puts(ctx, """
+
+    Done: #{user.home} is encrypted, and unlocked now.
+
+    Recovery key (write it down, keep it apart from this computer):
+
+        #{recovery}
+
+    It opens the home if the password is forgotten (home unlock). Without
+    the password or this key, nothing in it can be read: not even root
+    can reset it.
+    """)
+  end
+
+  # Opened with the recovery key: from now on it opens with the account's password.
+  defp home_after_recovery(ctx, user, opts) do
+    IO.puts(ctx, "#{user.name}'s home is unlocked with the recovery key.")
+    password = home_secret(ctx, opts, "#{user.name}'s account password, to open it with from now on: ")
+
+    if password && Lepton.Users.verify(user.name, password) do
+      Lepton.Home.rewrap(user.name, nil, password)
+      IO.puts(ctx, "It opens with that password again.")
+    else
+      IO.err(ctx, "home: not the account's password: it still opens with the old one (or the recovery key)")
+    end
+
+    0
+  end
+
+  defcmd "useradd", "create a user account (and its home)", usage: "useradd [--sudo] [--encrypt] [-c FULL_NAME] [--password-stdin] NAME",
     aliases: ["adduser"], root: true do
     {opts, rest} = getopt(args, "c:")
 
@@ -700,10 +854,19 @@ defmodule Lepton.Commands.Admin do
       Lepton.Users.sync_etc()
       Lepton.Bridge.ensure(user)
       IO.puts(ctx, "Created #{user.name} (uid #{user.uid}, home #{user.home})#{if opts["sudo"], do: ", allowed to use sudo", else: ""}.")
-      0
+
+      # (--encrypt: its home kept encrypted, opened with the password: Lepton.Home)
+      if opts["encrypt"] do
+        case Lepton.Home.encrypt(user, password) do
+          {:ok, recovery} -> (say_recovery(ctx, user, recovery); 0)
+          {:error, why} -> (IO.err(ctx, "useradd: the home isn't encrypted: " <> why); 1)
+        end
+      else
+        0
+      end
     else
       {:error, msg} -> IO.err(ctx, "useradd: " <> msg); 1
-      _ -> IO.err(ctx, "usage: useradd [--sudo] [-c FULL_NAME] [--password-stdin] NAME (asks for the password on a terminal)"); 2
+      _ -> IO.err(ctx, "usage: useradd [--sudo] [--encrypt] [-c FULL_NAME] [--password-stdin] NAME (asks for the password on a terminal)"); 2
     end
   end
 

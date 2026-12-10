@@ -91,6 +91,47 @@ Passwords are kept only as salted PBKDF2-SHA512 hashes, in `shadow` (mode
 600). `/etc/passwd` and `/etc/group` are rebuilt from them
 at every boot.
 
+## Encrypted homes
+
+Your home can be kept encrypted, so that what is in it can't be read
+from the disk (a stolen laptop) without your password:
+
+```sh
+home encrypt                # encrypt your home; shows a recovery key
+home                        # encrypted? unlocked?
+home lock                   # lock it now (cd / first)
+home unlock                 # unlock it: the password, or the recovery key
+home decrypt                # back to a plain folder
+sudo useradd --encrypt bob  # a new account with an encrypted home
+```
+
+`home encrypt` copies your home into an encrypted disk image,
+`/var/lib/lepton/homes/NAME.img`, encrypted by the kernel's dm-crypt
+(AES-256-XTS). Its key is random, and kept only wrapped by your password
+and by a **recovery key** that `home encrypt` shows once: write it down,
+and keep it apart from the computer. Without the password or the
+recovery key, nobody can open the home: not even root can reset it.
+
+Logging in with your password unlocks the home: on the console, with
+`su`, or with `sudo`. It stays unlocked until `home lock`, or until the
+machine stops. Locked, your home is an empty folder that nobody may
+write to. `passwd` wraps the key with the new password; if root sets a
+new password while the home is locked, the home still opens with the old
+one (or the recovery key: `home unlock`).
+
+[SSH](ssh.html) logins are keys only, and a key can't open a locked
+home: a session with a terminal (`ssh alice@lepton`) asks for your
+password before the shell starts, and a command or SFTP without one is
+refused until the home is unlocked. The keys that may log in are read
+from a copy of `~/.ssh/authorized_keys` kept beside the image, made each
+time the home is unlocked or locked.
+
+The image is sparse: it takes room on the disk only as files are written
+to it, up to its size (by default, what your home holds and half the
+free space; `home encrypt --size 20G` chooses one). It can't grow later:
+`home decrypt` and encrypt it again. Root's home isn't encrypted (it
+holds what Lepton needs at boot).
+
 ## How far this goes
 
 Accounts and sudo are enforced by Lepton's own commands, not by the
@@ -135,4 +176,4 @@ so become root with `sudo su -`.
 each login's account, terminal, time and, over SSH, address. `who am i`
 shows your own.
 
-<!-- commands: sudo su passwd useradd userdel whoami who id chown -->
+<!-- commands: sudo su passwd useradd userdel home whoami who id chown -->
