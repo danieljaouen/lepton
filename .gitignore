@@ -4,3 +4,6 @@
 /out/
 erl_crash.dump
 *.ez
+
+# Logs left by test runs
+/*.log

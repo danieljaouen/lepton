@@ -1,3 +1,0 @@
-XPCOMGlueLoad error for file /var/lib/lepton/apps/firefox/usr/lib/firefox/libxul.so:
-Error loading shared library libmozsandbox.so: No such file or directory (needed by /var/lib/lepton/apps/firefox/usr/lib/firefox/libxul.so)
-Couldn't load XPCOM.
