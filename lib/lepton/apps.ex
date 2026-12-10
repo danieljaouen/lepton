@@ -755,6 +755,18 @@ defmodule Lepton.Apps do
             # with that many: it failed, again and again, and pages heard
             # silence. At most two (`plug` makes them from any microphone).
             "media.getusermedia.audio.max_channels" => %{"Value" => 2, "Status" => "default"},
+            # Web Audio (Google Translate's "Listen", games, players):
+            # without PulseAudio, a tab's AudioContext asked Firefox's
+            # audio server how many channels the output takes and got 0
+            # until that tab had played an <audio> element, so it stayed
+            # suspended, silent. (cubeb answers on its own, two contexts
+            # or one: the fault is in Firefox's ALSA path.) Fingerprinting
+            # protection with only its AudioChannels part: Firefox says
+            # "stereo" itself. (Private windows and strict tracking
+            # protection, which turn on its default parts, get this one
+            # part instead.)
+            "privacy.fingerprintingProtection" => %{"Value" => true, "Status" => "default"},
+            "privacy.fingerprintingProtection.overrides" => %{"Value" => "-AllTargets,+AudioChannels", "Status" => "default"},
             # Open the last session's windows and tabs (Settings > General
             # > "Open previous windows and tabs" can turn it off).
             "browser.startup.page" => %{"Value" => 3, "Status" => "default"},

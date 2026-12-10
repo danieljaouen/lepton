@@ -310,6 +310,18 @@ Firefox plays sound on the [sound card](sound.html) Lepton plays on, at
 the system volume. Set the volume with `volume`, the volume keys or the
 classic desktop's speaker.
 
+Pages that make their sound with Web Audio (Google Translate's
+**Listen**, games, some players) work too. Without PulseAudio, which
+Lepton doesn't run, Firefox told such a page its sound output had no
+channels unless the tab had already played an ordinary sound, and the
+page stayed silent. So Lepton turns on one part of Firefox's
+fingerprinting protection, `AudioChannels`, which answers "stereo"
+itself (`privacy.fingerprintingProtection.overrides` is
+`-AllTargets,+AudioChannels`). The rest of fingerprinting protection is
+off: private windows and strict tracking protection, which turn its
+default parts on, get just this part instead. Change it in
+`about:config` if you prefer theirs.
+
 ## Video calls: Zoom, Meet, Teams
 
 Calls work in Firefox, with your camera and microphone: Google Meet,

@@ -239,6 +239,9 @@ defmodule Lepton.AppsTest do
     assert prefs["media.gmp-gmpopenh264.autoupdate"]["Value"] == false
     # A microphone opened with ALSA's "10000 channels" was silence in calls.
     assert prefs["media.getusermedia.audio.max_channels"]["Value"] == 2
+    # Web Audio's output: stereo, said by Firefox itself (not 0 channels, silent)
+    assert prefs["privacy.fingerprintingProtection"]["Value"] == true
+    assert prefs["privacy.fingerprintingProtection.overrides"]["Value"] == "-AllTargets,+AudioChannels"
     assert prefs["browser.tabs.inTitlebar"]["Value"] == 0
     assert prefs["browser.tabs.unloadOnLowMemory"]["Value"] == true
     # No Speech Dispatcher: no "speech synthesis ... library is missing" bar.
