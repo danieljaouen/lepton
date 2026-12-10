@@ -92,6 +92,12 @@ defmodule Lepton.MediaTest do
     before = Media.present(Media.block_devices(sys))
     File.write!(Path.join(sys, "sdc/diskseq"), "8")
     assert {"sdc", 7} in before and {"sdc", 8} in Media.present(Media.block_devices(sys))
+
+    # A mounted card is gone only when its name is: not because of its sequence number.
+    refute Media.gone?(Media.present(Media.block_devices(sys)), "sdc")
+    refute Media.gone?(Media.present(Media.block_devices(sys)), "vda1")
+    assert Media.gone?(Media.present(Media.block_devices(sys)), "sdb1")
+    assert Media.gone?(Media.present(Media.block_devices(sys)), "sdz1")
   end
 
   test "block devices: disks and partitions, by bus; what is mounted" do
@@ -140,6 +146,11 @@ defmodule Lepton.MediaTest do
   test "a USB stick is mounted when it appears, and ejected" do
     assert Enum.find_value(1..50, fn _ -> Enum.find(Media.mounted(), &(&1.dir == "/media/LEPTONSTICK")) || (Process.sleep(200) && nil) end)
     assert File.read!("/media/LEPTONSTICK/HELLO.TXT") == "hello from a USB stick\n"
+    # It stays mounted (1.111.2 took it for pulled out a second later, and mounted it again, over and over).
+    for _ <- 1..30 do
+      Process.sleep(100)
+      assert Enum.find(Media.mounted(), &(&1.dir == "/media/LEPTONSTICK")), "the stick was unmounted on its own"
+    end
     File.write!("/media/LEPTONSTICK/NOTE.TXT", "written by Lepton\n")
     assert {out, 0} = sh("lsblk")
     assert out =~ ~r/vfat\s+LEPTONSTICK\s+\/media\/LEPTONSTICK/

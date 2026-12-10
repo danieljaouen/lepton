@@ -323,6 +323,12 @@ defmodule Lepton.Media do
   """
   def present(devices), do: MapSet.new(for d <- devices, d.size > 0 and Map.get(d, :disk_size, d.size) > 0, do: {d.name, d.seq})
 
+  @doc """
+  Has device `name` gone from `present` (`present/1`): pulled out, or a
+  reader's card taken out? Whatever its disk's sequence number.
+  """
+  def gone?(present, name), do: not Enum.any?(present, &(elem(&1, 0) == name))
+
   # What is skipped (ejected, unmounted by hand, not mountable): the device
   # with its disk's sequence number, so another card in the reader isn't.
   defp skip_key(name) do
@@ -359,7 +365,7 @@ defmodule Lepton.Media do
     st =
       Enum.reduce(st.mounts, st, fn {dev, m}, st ->
         cond do
-          not MapSet.member?(present, dev) ->
+          gone?(present, dev) ->
             Sys.umount(m.dir, lazy: true)
             File.rmdir(m.dir)
             Logger.warning("media: #{dev} was removed without ejecting (#{m.dir})")
