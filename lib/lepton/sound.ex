@@ -146,14 +146,25 @@ defmodule Lepton.Sound do
 
   defp open_sink(out, rate, channels) do
     if File.exists?(program(:aplay)) do
-      env = [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{mix_config(out.card, out.device, Map.get(out, :channels, 2))}"}]
-
-      with {:ok, port} <- start_program(program(:aplay), ~w(-q -t raw -f S16_LE -r #{@mix_rate} -c 2 -D lepton_mix), env),
+      with {:ok, port} <- open_mixer(out),
            do: {:ok, sink(:mixed, out, %{port: port, target: %{rate: @mix_rate, channels: 2}})}
     else
       with {:ok, pcm} <- ALSA.open_pcm(out.card, out.device, rate, channels), do: {:ok, sink(:card, out, %{pcm: pcm, target: pcm})}
     end
   end
+
+  @doc """
+  aplay on card `out`'s mixer (`out` as `output/0` gives it), reading
+  S16_LE stereo at 48 kHz from the port: `{:ok, port}`. Written to,
+  it plays; left alone, it holds the mixer open (`Lepton.Sound.Linger`).
+  """
+  def open_mixer(out) do
+    env = [{~c"ALSA_CONFIG_DIR", ~c"/usr/share/alsa"}, {~c"ALSA_CONFIG_PATH", ~c"/usr/share/alsa/alsa.conf:#{mix_config(out.card, out.device, Map.get(out, :channels, 2))}"}]
+    start_program(program(:aplay), ~w(-q -t raw -f S16_LE -r #{@mix_rate} -c 2 -D lepton_mix), env)
+  end
+
+  @doc false
+  def mixer_program?, do: File.exists?(program(:aplay))
 
   # (`config :lepton, sound_programs: %{aplay: PATH, bluealsa_cli: PATH}`: others, for the tests)
   defp program(name) do

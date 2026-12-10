@@ -30,8 +30,8 @@ defmodule Lepton.Photon.WM do
   `{:keyboard, id}` (use input source `id`, added when it isn't one; see
   `Lepton.Keyboard.pick/1`), `{:wallpaper, id_or_path}` and
   `{:theme, :light | :dark}` (`Lepton.Look`), `{:eject, dir}` (a drive,
-  `Lepton.Media.eject/1`; a notice says how it went) and
-  `:quit`.
+  `Lepton.Media.eject/1`; a notice says how it went), `:dictation`
+  (dictation on or off, as Super+H) and `:quit`.
 
   `info` is the toplevel windows in the order they opened:
   `%{key, title, focused, minimized}`.

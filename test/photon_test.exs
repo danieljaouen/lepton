@@ -2581,4 +2581,105 @@ defmodule Lepton.PhotonTest do
     assert eventually(fn -> Photon.sync(ph); Output.read(out, 300, 799 - 10, 1, 1) == Render.rgb("#2d2d30") end)
     Lepton.Look.set_theme(:light)
   end
+
+  test "dictation's requests: keys (Photon's own too), typing, the windows, opening; Super+H and the tray's microphone" do
+    alias Lepton.Photon.WM.Classic
+
+    {ph, _out, env} = start_photon()
+    a = window(env, 100, 60, Render.px(255, 0, 0), "wl_shm", "first")
+    b = window(env, 100, 60, Render.px(0, 0, 255), "wl_shm", "second")
+    {c, kbd} = Client.create(b.c, b.seat, :get_keyboard, "wl_keyboard")
+    {c, tim} = Client.bind(c, "zwp_text_input_manager_v3", 1)
+    {c, ti} = Client.create(c, tim, :get_text_input, "zwp_text_input_v3", [:new, b.seat])
+    {_, c} = events(c)
+    key_events = fn evs -> for {^kbd, _, :key, [_, _, code, state]} <- evs, do: {code, state} end
+
+    assert Photon.combo("ctrl+shift+tab") == {[29, 42], 15}
+    assert Photon.combo("f5") == {[], 63} and Photon.combo("hyper+q") == nil
+
+    # Keys, as if typed: Ctrl+L reaches the program, the modifiers with it.
+    assert :ok = Photon.voice(ph, {:keys, ["ctrl+l", "enter"]})
+    {evs, c} = events(c)
+    assert key_events.(evs) == [{29, 1}, {38, 1}, {38, 0}, {29, 0}, {28, 1}, {28, 0}]
+
+    # Text: into a text field, else copied.
+    assert :copied = Photon.voice(ph, {:type, "hello"})
+    assert Lepton.Clipboard.get() == "hello"
+    c = c |> Client.request(ti, :enable, []) |> Client.request(ti, :commit, [])
+    {c, _} = Client.roundtrip(c)
+    assert :typed = Photon.voice(ph, {:type, "안녕 world"})
+    {evs, _c} = events(c)
+    assert {ti, "zwp_text_input_v3", :commit_string, ["안녕 world"]} in evs
+
+    # The windows; Alt+Tab is Photon's own (the next window gets the focus).
+    assert [%{title: _, focused: false} = first, %{focused: true}] = Photon.voice(ph, :windows)
+    assert :ok = Photon.voice(ph, {:keys, ["alt+tab"]})
+    assert eventually(fn -> Enum.find(Photon.voice(ph, :windows), & &1.focused).key == first.key end)
+    assert :ok = Photon.voice(ph, {:focus, Enum.at(Photon.voice(ph, :windows), 1).key})
+    # (Photon's own look has no search: a terminal, though, opens)
+    assert :none = Photon.voice(ph, {:open, "frobnicator"})
+    _ = a
+
+    # Super+H turns dictation on or off: here it isn't set up, and says so.
+    Photon.input(ph, {:key, 125, true})
+    Photon.input(ph, {:key, 35, true})
+    Photon.input(ph, {:key, 35, false})
+    Photon.input(ph, {:key, 125, false})
+    assert eventually(fn -> Enum.any?(Photon.notifications(ph), &(&1.summary =~ "Dictation")) end)
+
+    # The classic tray's microphone, after the emoji picker: the same.
+    s = Classic.init(640, 400, {640, 400})
+    tray = Classic.tray(s)
+    assert tray.mic == tray.emoji + 20
+    assert {:handled, _, [:dictation]} = Classic.click(s, [], {tray.mic + 6, 390}, 0x110, false)
+  end
+
+  # With the speech and dictation apps and a model (see test_helper.exs):
+  # an utterance heard is a command done, or text typed, in the focused window.
+  test "dictation: what is said is done in the focused window, or typed there" do
+    model = System.get_env("LEPTON_WHISPER_MODEL")
+
+    if Lepton.Speech.installed?() and Lepton.Dictation.installed?() and model do
+      state = tmp_dir("phdict")
+      System.put_env("LEPTON_STATE_DIR", state)
+      on_exit(fn -> System.delete_env("LEPTON_STATE_DIR") end)
+      File.mkdir_p!(Lepton.Dictation.dir())
+      File.cp!(model, Lepton.Dictation.model_path("tiny"))
+      Lepton.Dictation.put(:speak, false)
+
+      {_ph, _out, env} = start_photon(name: Lepton.Photon)
+      win = window(env, 100, 60, Render.px(0, 0, 255))
+      {c, kbd} = Client.create(win.c, win.seat, :get_keyboard, "wl_keyboard")
+      {c, tim} = Client.bind(c, "zwp_text_input_manager_v3", 1)
+      {c, ti} = Client.create(c, tim, :get_text_input, "zwp_text_input_v3", [:new, win.seat])
+      c = c |> Client.request(ti, :enable, []) |> Client.request(ti, :commit, [])
+      {c, _} = Client.roundtrip(c)
+      {_, c} = events(c)
+      wav = Path.join(tmp_dir("phsaid"), "said.wav")
+
+      :ok = Lepton.Speech.to_wav("Open a new tab.", wav, language: "en")
+      refute Lepton.Dictation.understand(wav, %{typed: false, home: nil})
+      {evs, c} = events(c)
+      assert for({^kbd, _, :key, [_, _, code, st]} <- evs, do: {code, st}) == [{29, 1}, {20, 1}, {20, 0}, {29, 0}]
+
+      :ok = Lepton.Speech.to_wav("The weather is nice today.", wav, language: "en")
+      assert Lepton.Dictation.understand(wav, %{typed: true, home: nil})
+      {evs, _c} = events(c)
+      assert [said] = for({^ti, _, :commit_string, [t]} <- evs, do: t)
+      # (after text typed before: a space first)
+      assert said =~ ~r/^ \S.*nice today/i
+
+      # Listening (to a file, as if to the microphone: ffmpeg, the pauses, Whisper): done as it's heard.
+      if Lepton.FFmpeg.installed?() do
+        :ok = Lepton.Speech.to_wav("Open a new tab.", wav, language: "en")
+        assert :ok = Lepton.Dictation.start_with_file(wav)
+        on_exit(fn -> Lepton.Dictation.stop() end)
+        assert Lepton.Dictation.on?()
+        {evs, _c} = events_until(c, fn evs -> Enum.any?(evs, &match?({^kbd, _, :key, [_, _, 20, 1]}, &1)) end, [], System.monotonic_time(:millisecond) + 20_000)
+        assert for({^kbd, _, :key, [_, _, code, st]} <- evs, do: {code, st}) == [{29, 1}, {20, 1}, {20, 0}, {29, 0}]
+        assert :ok = Lepton.Dictation.stop()
+        refute Lepton.Dictation.on?()
+      end
+    end
+  end
 end

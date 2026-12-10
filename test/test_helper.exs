@@ -16,3 +16,8 @@ if dir = System.get_env("LEPTON_IMAGEMAGICK_PREFIX"), do: Application.put_env(:l
 if dir = System.get_env("LEPTON_COMPRESSORS_PREFIX"), do: Application.put_env(:lepton, :compressors_prefix, dir)
 # The keyboard and mouse settings at their defaults, not this machine's.
 Lepton.TestHelpers.default_keyboard()
+# Unpacked espeak-ng and whisper.cpp (the speech and dictation apps):
+# LEPTON_SPEECH_PREFIX=DIR, LEPTON_DICTATION_PREFIX=DIR; a Whisper model
+# for the dictation test: LEPTON_WHISPER_MODEL=ggml-tiny.bin.
+if dir = System.get_env("LEPTON_SPEECH_PREFIX"), do: Application.put_env(:lepton, :speech_prefix, dir)
+if dir = System.get_env("LEPTON_DICTATION_PREFIX"), do: Application.put_env(:lepton, :dictation_prefix, dir)

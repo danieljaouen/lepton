@@ -397,4 +397,238 @@ defmodule Lepton.Commands.Media do
 
   @doc false
   def clock(s), do: Player.clock(s)
+
+  # -- speech ---------------------------------------------------------------------------------------
+
+  alias Lepton.{Dictation, Speech}
+
+  defcmd "say", "speak text aloud: words, a file, standard input or the clipboard (needs the speech app)",
+    usage: "say [-v LANG] [-r WPM] [-o FILE.wav] [-f FILE | -c | TEXT...] | --voices | --stop" do
+    case say_opts(args, %{voice: nil, rate: nil, out: nil, file: nil, clipboard: false, words: []}) do
+      {:error, msg} ->
+        IO.err(ctx, "say: " <> msg)
+        2
+
+      :voices ->
+        IO.puts(ctx, "Languages (-v), as the input sources name them:")
+        for {code, name} <- Speech.languages(), do: IO.puts(ctx, "  #{String.pad_trailing(code, 4)}#{name}#{if Speech.voice(code), do: "", else: " (no voice)"}")
+        IO.puts(ctx, "Without -v: the text's script says (Hangul is Korean, kana Japanese...), else the input source in use.")
+        IO.puts(ctx, "espeak-ng's own voices work too: say -v fr Bonjour, say -v de Guten Tag, say -v en-gb Hello.")
+        0
+
+      :stop ->
+        Speech.stop()
+        0
+
+      o ->
+        with {:ok, text} <- say_text(ctx, o),
+             true <- Speech.installed?() or Lepton.Apps.offer_install(ctx, "speech", "say speaks with espeak-ng") == :installed || {:error, nil} do
+          opts = [language: o.voice, rate: o.rate] |> Enum.reject(&is_nil(elem(&1, 1)))
+
+          result = if o.out, do: Speech.to_wav(text, Ctx.path(ctx, o.out), opts), else: Speech.say(text, opts)
+
+          case result do
+            :ok -> 0
+            {:error, why} -> IO.err(ctx, "say: #{why}"); 1
+          end
+        else
+          {:error, nil} -> 1
+          {:error, msg} -> IO.err(ctx, "say: " <> msg); 1
+        end
+    end
+  end
+
+  defp say_opts([v, lang | rest], o) when v in ["-v", "--voice", "--language"] do
+    if Speech.voice(lang), do: say_opts(rest, %{o | voice: lang}), else: {:error, "no voice for #{lang} (say --voices)"}
+  end
+
+  defp say_opts([r, wpm | rest], o) when r in ["-r", "--rate"] do
+    case Integer.parse(wpm) do
+      {n, ""} when n >= 80 and n <= 500 -> say_opts(rest, %{o | rate: n})
+      _ -> {:error, "-r takes words a minute, 80 to 500 (175 is the usual)"}
+    end
+  end
+
+  defp say_opts([f, path | rest], o) when f in ["-o", "--output-file"], do: say_opts(rest, %{o | out: path})
+  defp say_opts([f, path | rest], o) when f in ["-f", "--input-file"], do: say_opts(rest, %{o | file: path})
+  defp say_opts([c | rest], o) when c in ["-c", "--clipboard"], do: say_opts(rest, %{o | clipboard: true})
+  defp say_opts(["--voices" | _], _o), do: :voices
+  defp say_opts(["-v", "?" | _], _o), do: :voices
+  defp say_opts(["--stop" | _], _o), do: :stop
+  defp say_opts(["--" | rest], o), do: %{o | words: o.words ++ rest}
+  defp say_opts([<<"-", _, _::binary>> = flag | _], _o) when flag not in ["-"], do: {:error, "unknown option #{flag}"}
+  defp say_opts([w | rest], o), do: say_opts(rest, %{o | words: o.words ++ [w]})
+  defp say_opts([], o), do: o
+
+  defp say_text(ctx, o) do
+    text =
+      cond do
+        o.file in ["-"] -> IO.read_all(ctx.stdin)
+        o.file -> case File.read(Ctx.path(ctx, o.file)) do {:ok, t} -> t; {:error, e} -> {:error, "#{o.file}: #{:file.format_error(e)}"} end
+        o.clipboard -> Lepton.Clipboard.get()
+        o.words != [] -> Enum.join(o.words, " ")
+        ctx.stdin != nil -> IO.read_all(ctx.stdin)
+        true -> ""
+      end
+
+    case text do
+      {:error, _} = e -> e
+      t -> if String.trim(t) == "", do: {:error, "nothing to say"}, else: {:ok, t}
+    end
+  end
+
+  defcmd "dictate", "dictation: speak to type, and to use the desktop and Firefox by voice (Super+H)",
+    usage: "dictate [status] | on | off | setup [--model MODEL] | model [MODEL] | language [LANG|keyboard|auto] | speak [on|off] | commands | FILE.wav" do
+    dictate(args, ctx)
+  end
+
+  defp dictate(a, ctx) when a in [[], ["status"]] do
+    s = Dictation.settings()
+    lang = if s.language == "keyboard", do: "the input source's (#{Speech.language_name(Dictation.language())} now)", else: s.language
+    IO.puts(ctx, "Dictation: #{if Dictation.on?(), do: "on, listening", else: "off"} (Super+H, or the taskbar's microphone)")
+    IO.puts(ctx, "Language: #{lang}")
+    IO.puts(ctx, "Model: #{s.model}#{if Dictation.installed_models() == [], do: " (not downloaded)", else: ""}")
+    IO.puts(ctx, "Spoken answers: #{if s.speak, do: "on", else: "off"}#{if s.speak and not Speech.installed?(), do: " (no voice: sudo app install speech)", else: ""}")
+
+    case Lepton.Camera.mic() do
+      nil -> IO.puts(ctx, "Microphone: none")
+      mic -> IO.puts(ctx, "Microphone: #{mic.name}")
+    end
+
+    if why = Dictation.missing(), do: IO.puts(ctx, "Not ready: " <> why)
+    0
+  end
+
+  defp dictate([on], ctx) when on in ["on", "off"] do
+    result = if on == "on", do: Dictation.start(ctx.user), else: Dictation.stop()
+
+    case result do
+      :ok -> IO.puts(ctx, "Dictation is #{on}."); 0
+      {:error, why} -> IO.err(ctx, "dictate: " <> why); 1
+    end
+  end
+
+  defp dictate(["setup" | rest], ctx) do
+    model =
+      case rest do
+        [] -> {:ok, Dictation.default_model()}
+        [m, name] when m in ["--model", "-m"] -> if Map.has_key?(Dictation.models(), name), do: {:ok, name}, else: {:error, "no model called #{name}: " <> models_list()}
+        _ -> {:error, "usage: dictate setup [--model MODEL]"}
+      end
+
+    with true <- ctx.user in [nil, "root"] || Lepton.Users.denied(ctx, "dictate setup"),
+         {:ok, model} <- model,
+         :ok <- install_app(ctx, "ffmpeg", "FFmpeg, which reads the microphone"),
+         :ok <- install_app(ctx, "dictation", "Whisper, which understands what is said"),
+         :ok <- install_app(ctx, "speech", "espeak-ng, the voice that answers"),
+         :ok <- get_model(ctx, model) do
+      Dictation.put(:model, model)
+      IO.puts(ctx, "Dictation is ready: Super+H (or the taskbar's microphone) turns it on, in the language of your input source.")
+      0
+    else
+      n when is_integer(n) -> n
+      {:error, why} -> IO.err(ctx, "dictate: " <> why); 1
+    end
+  end
+
+  defp dictate(["model"], ctx) do
+    s = Dictation.settings()
+
+    for {name, {mb, _}} <- Enum.sort_by(Dictation.models(), fn {_, {mb, _}} -> mb end) do
+      mark = cond do name == s.model -> "* "; name in Dictation.installed_models() -> "  "; true -> "  " end
+      have = if name in Dictation.installed_models(), do: "downloaded", else: "sudo dictate setup --model #{name}"
+      IO.puts(ctx, "#{mark}#{String.pad_trailing(name, 16)}#{String.pad_leading(to_string(mb), 5)} MB  #{have}")
+    end
+
+    0
+  end
+
+  defp dictate(["model", name], ctx) do
+    cond do
+      ctx.user not in [nil, "root"] -> Lepton.Users.denied(ctx, "dictate model")
+      name not in Dictation.installed_models() -> (IO.err(ctx, "dictate: #{name} isn't downloaded (sudo dictate setup --model #{name}; #{models_list()})"); 1)
+      true -> (Dictation.put(:model, name); IO.puts(ctx, "Dictation uses the #{name} model."); 0)
+    end
+  end
+
+  defp dictate(["language"], ctx) do
+    IO.puts(ctx, Dictation.settings().language)
+    0
+  end
+
+  defp dictate(["language", lang], ctx) do
+    cond do
+      ctx.user not in [nil, "root"] -> Lepton.Users.denied(ctx, "dictate language")
+      lang in ["keyboard", "auto"] or lang =~ ~r/^[a-z]{2,3}$/ -> (Dictation.put(:language, lang); IO.puts(ctx, "Dictation's language: #{lang}."); 0)
+      true -> (IO.err(ctx, "dictate: a language is a code (ko, ja, en...), keyboard or auto"); 2)
+    end
+  end
+
+  defp dictate(["speak"], ctx), do: (IO.puts(ctx, if(Dictation.settings().speak, do: "on", else: "off")); 0)
+
+  defp dictate(["speak", v], ctx) when v in ["on", "off"] do
+    if ctx.user in [nil, "root"] do
+      Dictation.put(:speak, v == "on")
+      IO.puts(ctx, "Spoken answers are #{v}.")
+      0
+    else
+      Lepton.Users.denied(ctx, "dictate speak")
+    end
+  end
+
+  defp dictate(["commands"], ctx) do
+    IO.puts(ctx, "Say any of these alone (anything else is typed; \"type ...\" types even these):")
+    Lepton.Dictation.Commands.phrases() |> Enum.chunk_every(4) |> Enum.each(&IO.puts(ctx, "  " <> Enum.join(&1, ", ")))
+    IO.puts(ctx, "Your own phrases, in any language: ~/.config/lepton/dictation, a line each: PHRASE = COMMAND")
+    0
+  end
+
+  defp dictate([file], ctx) do
+    path = Ctx.path(ctx, file)
+
+    cond do
+      not File.exists?(path) -> (IO.err(ctx, "dictate: #{file}: no such file (or: dictate on | off | setup | status)"); 2)
+      why = Dictation.missing() -> (IO.err(ctx, "dictate: " <> why); 1)
+      true ->
+        case Dictation.transcribe(path, Dictation.language()) do
+          {:ok, text} -> IO.puts(ctx, text); 0
+          {:error, why} -> IO.err(ctx, "dictate: " <> why); 1
+        end
+    end
+  end
+
+  defp dictate(_, ctx) do
+    IO.err(ctx, "usage: dictate [status] | on | off | setup [--model MODEL] | model [MODEL] | language [LANG|keyboard|auto] | speak [on|off] | commands | FILE.wav")
+    2
+  end
+
+  defp models_list, do: Dictation.models() |> Enum.sort_by(fn {_, {mb, _}} -> mb end) |> Enum.map_join(", ", fn {n, {mb, _}} -> "#{n} (#{mb} MB)" end)
+
+  defp install_app(ctx, name, what) do
+    if Lepton.Apps.installed?(name) do
+      :ok
+    else
+      IO.puts(ctx, "Installing #{Lepton.Apps.get(name).title}: #{what}...")
+
+      case Lepton.Apps.install(name, &IO.puts(ctx, &1)) do
+        :ok -> :ok
+        {:error, why} -> {:error, "couldn't install #{name}: #{inspect(why)}"}
+      end
+    end
+  end
+
+  defp get_model(ctx, name) do
+    if File.exists?(Dictation.model_path(name)) do
+      :ok
+    else
+      {mb, _} = Dictation.models()[name]
+      IO.puts(ctx, "Downloading Whisper's #{name} model (#{mb} MB)...")
+      last = :counters.new(1, [])
+
+      Dictation.download_model(name, fn got, total ->
+        pct = min(div(got * 100, max(total, 1)), 99)
+        if pct >= :counters.get(last, 1) + 10, do: (:counters.put(last, 1, pct); IO.puts(ctx, "  #{pct}%"))
+      end)
+    end
+  end
 end

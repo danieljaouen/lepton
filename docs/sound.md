@@ -57,7 +57,11 @@ this changes.
 
 Everything plays at once, mixed: the Radio, the Media Player, `play`,
 `beep`, games and Firefox's tabs all go through ALSA's mixer (dmix) on
-the card that plays.
+the card that plays. While it is in use, Lepton keeps the card open, and
+for three seconds after the last sound: the mixer closes the card when
+its last program leaves, and Firefox leaves as soon as it has handed
+over its last sound, so the end of a word (a dictionary's pronunciation)
+was cut off before.
 
 The volume works in software: each card gets a volume control of
 Lepton's (`Lepton Playback Volume`), and Lepton's sounds and Firefox's

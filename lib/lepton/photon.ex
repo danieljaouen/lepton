@@ -299,6 +299,36 @@ defmodule Lepton.Photon do
   def notice(server, text), do: send(server, {:notify, text, [], nil})
 
   @doc """
+  What dictation (`Lepton.Dictation`) asks of the desktop: `{:keys,
+  ["ctrl+l", "enter"]}` (pressed as if typed: Photon's own keys too,
+  Alt+Tab), `{:type, text}` (`:typed`, or `:copied` when no text field has
+  the focus), `:windows` (`[%{key, title, focused}]`), `{:focus, key}`,
+  `{:open, words}` (the app or window those words name, as the search
+  finds it: `{:ok, label}` or `:none`).
+  """
+  def voice(server, op), do: GenServer.call(server, {:voice, op}, 10_000)
+
+  # Keys as dictation names them: evdev codes.
+  @voice_keys %{
+    "ctrl" => 29, "shift" => 42, "alt" => 56, "super" => 125, "escape" => 1, "backspace" => 14, "tab" => 15, "enter" => 28,
+    "space" => 57, "minus" => 12, "equal" => 13, "apostrophe" => 40, "slash" => 53, "home" => 102, "up" => 103, "pageup" => 104,
+    "left" => 105, "right" => 106, "end" => 107, "down" => 108, "pagedown" => 109, "delete" => 111,
+    "f1" => 59, "f2" => 60, "f3" => 61, "f4" => 62, "f5" => 63, "f6" => 64, "f7" => 65, "f8" => 66, "f9" => 67, "f10" => 68, "f11" => 87, "f12" => 88,
+    "0" => 11, "1" => 2, "2" => 3, "3" => 4, "4" => 5, "5" => 6, "6" => 7, "7" => 8, "8" => 9, "9" => 10,
+    "q" => 16, "w" => 17, "e" => 18, "r" => 19, "t" => 20, "y" => 21, "u" => 22, "i" => 23, "o" => 24, "p" => 25,
+    "a" => 30, "s" => 31, "d" => 32, "f" => 33, "g" => 34, "h" => 35, "j" => 36, "k" => 37, "l" => 38,
+    "z" => 44, "x" => 45, "c" => 46, "v" => 47, "b" => 48, "n" => 49, "m" => 50
+  }
+
+  @doc false
+  # "ctrl+shift+tab": `{[modifier codes], key code}`, or nil.
+  def combo(name) do
+    parts = name |> String.downcase() |> String.split("+")
+    codes = Enum.map(parts, &@voice_keys[&1])
+    if Enum.all?(codes, & &1) and codes != [], do: {Enum.drop(codes, -1), List.last(codes)}
+  end
+
+  @doc """
   A desktop notification (`Lepton.Photon.Notices`): `summary` in bold;
   `opts` `:body`, `:app`, `:urgency` (`:low`, `:normal`, `:critical`),
   `:timeout` (ms; `-1` the default, `0` until clicked), `:replaces` (the
@@ -388,6 +418,8 @@ defmodule Lepton.Photon do
         Lepton.Photon.Theme.use(Lepton.Look.state().theme)
         Lepton.Look.watch(me)
         if opts[:pictures], do: Process.put(:lepton_pictures, opts[:pictures])
+        # (the desktop's user: dictation reads their phrases)
+        if opts[:user], do: Process.put(:lepton_user, opts[:user])
 
         st = %__MODULE__{
           output: screen,
@@ -474,6 +506,11 @@ defmodule Lepton.Photon do
       end
 
     {:reply, %{socket: st.socket_path, clients: clients, windows: windows, output: {st.output.width, st.output.height}, pointer: st.pointer, wm: st.wm}, st}
+  end
+
+  def handle_call({:voice, op}, _from, st) do
+    {reply, st} = voice_op(st, op)
+    {:reply, reply, schedule(st)}
   end
 
   def handle_call(:stats, _from, st) do
@@ -603,6 +640,9 @@ defmodule Lepton.Photon do
   def handle_info({:input, event}, st), do: {:noreply, handle_input(event, st)}
 
   def handle_info(:repaint, st), do: {:noreply, repaint(%{st | repaint: nil})}
+
+  # Something the taskbar shows changed (dictation listening): drawn again.
+  def handle_info(:wm_changed, st), do: {:noreply, schedule(st)}
 
   # The machine woke from sleep (Lepton.Power): the whole desktop again.
   def handle_info(:resumed, st), do: {:noreply, st |> damage({0, 0, st.output.width, st.output.height}) |> schedule()}
@@ -1800,10 +1840,22 @@ defmodule Lepton.Photon do
         for t <- text_inputs(st, sock), do: emit(st, sock, t, "zwp_text_input_v3", :enter, [sid])
 
         st = raise_window(st, key) |> raise_popups(key) |> send_selection(key)
+        announce(st, key)
         st |> bump() |> reconfigure(key) |> redecorate(key) |> damage_window(key)
 
       _ ->
         st
+    end
+  end
+
+  # The window that got the focus, said aloud while dictation answers aloud
+  # (a toplevel's title; not a popup's).
+  defp announce(st, key) do
+    with %Win{kind: :toplevel} <- window(st, key),
+         true <- Lepton.Dictation.answers_aloud?(),
+         %Surface{} = s <- surface(st, key) do
+      title = s.title || s.app_id || ""
+      if title != "", do: Lepton.Speech.speak(title, language: Lepton.Speech.detect(title, "en"))
     end
   end
 
@@ -2568,6 +2620,7 @@ defmodule Lepton.Photon do
       {:theme, theme}, st -> look(st, "Dark mode", fn -> Lepton.Look.set_theme(theme) end)
       {:eject, dir}, st -> eject(st, dir)
       :quit, st -> run_binding(st, :quit)
+      :dictation, st -> run_binding(st, :dictation)
     end)
   end
 
@@ -2618,7 +2671,9 @@ defmodule Lepton.Photon do
   # its text field (zwp_text_input_v3's commit_string; Lepton's terminals
   # take it without turning a field on), or else onto the clipboard to
   # paste. The window manager hears which (`typed/3`).
-  defp type_text(st, text) do
+  defp type_text(st, text), do: st |> type_into(text) |> elem(0)
+
+  defp type_into(st, text) do
     st = flush_compose(st)
 
     inputs =
@@ -2638,8 +2693,50 @@ defmodule Lepton.Photon do
     how = if inputs == [], do: :copied, else: :typed
     if how == :copied, do: Lepton.Clipboard.put(text)
 
-    if function_exported?(st.wm, :typed, 3), do: %{st | wm_state: st.wm.typed(st.wm_state, how, text)}, else: st
+    st = if function_exported?(st.wm, :typed, 3), do: %{st | wm_state: st.wm.typed(st.wm_state, how, text)}, else: st
+    {st, how}
   end
+
+  # -- dictation's requests (voice/2) ---------------------------------------------------------------
+
+  defp voice_op(st, {:keys, names}) do
+    st =
+      Enum.reduce(names, st, fn name, st ->
+        case combo(name) do
+          nil ->
+            st
+
+          {mods, code} ->
+            st = Enum.reduce(mods, st, &key_event(&2, &1, true))
+            st = st |> key_event(code, true) |> key_event(code, false)
+            Enum.reduce(Enum.reverse(mods), st, &key_event(&2, &1, false))
+        end
+      end)
+
+    {:ok, st}
+  end
+
+  defp voice_op(st, {:type, text}) do
+    {st, how} = type_into(st, text)
+    {how, st}
+  end
+
+  defp voice_op(st, :windows), do: {wm_info(st), st}
+  defp voice_op(st, {:focus, key}), do: {:ok, run_actions(st, [{:focus, key}])}
+
+  defp voice_op(st, {:open, words}) do
+    items =
+      if function_exported?(st.wm, :spot_items, 2),
+        do: st.wm.spot_items(wm_info(st), words),
+        else: if(String.downcase(words) =~ "terminal", do: [%{label: "Terminal", action: {:spawn, []}}], else: [])
+
+    case items do
+      [item | _] -> {{:ok, item.label}, run_actions(st, [item.action])}
+      [] -> {:none, st}
+    end
+  end
+
+  defp voice_op(st, _), do: {{:error, :unknown}, st}
 
   defp minimize(st, key) do
     case window(st, key) do
@@ -2950,6 +3047,11 @@ defmodule Lepton.Photon do
   @key_5 6
   @key_up 103
   @key_down 108
+  @key_h 35
+  @key_ctrl_r 97
+  # (KEY_DICTATE, KEY_VOICECOMMAND: a keyboard's microphone key)
+  @key_dictate 0x24A
+  @key_voicecommand 0x246
   # (a Korean keyboard's 한/영 and 한자; a Japanese Mac's かな and 英数;
   # a Japanese PC's 半角/全角, 変換, ひらがな and 無変換)
   @key_hangeul 122
@@ -3000,6 +3102,9 @@ defmodule Lepton.Photon do
   end
 
   defp key_event(st, code, pressed?) do
+    # Ctrl silences what the desktop is saying, as in a screen reader.
+    if pressed? and code in [@key_ctrl_l, @key_ctrl_r] and Lepton.Speech.speaking?(), do: spawn(&Lepton.Speech.stop/0)
+
     st =
       case Keymap.modifier(code) do
         nil when code == 58 and pressed? -> %{st | locked: bxor(st.locked, Keymap.caps())}
@@ -3036,6 +3141,9 @@ defmodule Lepton.Photon do
         ctrl? and code == @key_esc -> :menu
         ctrl_alt? and code == @key_space -> :search
         band(st.mods, Keymap.super()) != 0 and code == @key_space -> :next_source
+        # Super+H (as on Windows), or a keyboard's dictation key: dictation on or off.
+        band(st.mods, Keymap.super()) != 0 and not ctrl? and code == @key_h -> :dictation
+        code in [@key_dictate, @key_voicecommand] -> :dictation
         # (Shift+Space: in Japanese, while converting, the candidate before)
         shift? and not ctrl? and not alt? and code == @key_space and Lepton.Keyboard.ime(st.kb.current) != nil and st.compose == nil -> :toggle_native
         true -> nil
@@ -3340,6 +3448,25 @@ defmodule Lepton.Photon do
   end
 
   defp run_binding(st, :terminal), do: launch(st, [])
+
+  # Dictation on or off (from a process of its own: it starts ffmpeg, it may speak).
+  defp run_binding(st, :dictation) do
+    user = Process.get(:lepton_user)
+    me = self()
+
+    spawn(fn ->
+      case Lepton.Dictation.toggle(user) do
+        {:error, why} ->
+          send(me, {:notify, "Dictation: " <> why, [app: "Dictation"], nil})
+          Lepton.Speech.speak("Dictation: " <> why, language: "en")
+
+        _ ->
+          :ok
+      end
+    end)
+
+    st
+  end
 
   defp run_binding(st, {:shot, :region}), do: if(st.selecting, do: st, else: start_selecting(st, :key))
   defp run_binding(st, {:shot, target}), do: shoot(st, target)

@@ -35,6 +35,8 @@ When you quit, the text console comes back as you left it.
 | Ctrl+Alt+H / L | the window fills the left / right half of its display (again: put it back) |
 | Ctrl+Alt+K / J | the window fills the top / bottom half of its display (again: put it back) |
 | Super+Space | the next input source: keyboard layout, Korean or Japanese ([Languages and keyboards](keyboard.html)) |
+| Super+H, or a keyboard's microphone key | [dictation](speech.html) on or off |
+| Ctrl | stop what the desktop is saying aloud ([Dictation and speech](speech.html)) |
 | the volume keys | mute, quieter, louder ([Sound](sound.html)) |
 | Print, or Super+Shift+3 | [screenshot](#screenshots) of the whole desktop |
 | Alt+Print, or Super+Shift+5 | screenshot of the focused window |
@@ -266,7 +268,8 @@ Photon with a different window manager, styled after Windows 95:
   a network: [Wi-Fi](networking.html#on-the-classic-desktop)), the
   Bluetooth rune (click it for your devices: [Bluetooth](bluetooth.html)), the
   volume's speaker (click it for the volume control: [Sound](sound.html)),
-  the emoji picker (below) and a clock
+  the emoji picker (below), the microphone (click it for
+  [dictation](speech.html): grey off, red listening) and a clock
 - the **Start** menu (click Start, or Ctrl+Esc): [Firefox](apps.html),
   [Firefox (Tor)](tor.html#firefox-through-tor),
   Terminal, Text Editor, [Typst Editor](typst.html), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html),

@@ -108,6 +108,8 @@ Korean: the Hangul key, Right Alt or Shift+Space switch between Hangul and Engli
 
 With more than one, **Super+Space** moves to the next source. The
 choice is the system's, and is kept across reboots.
+[Dictation](speech.html) (Super+H) follows it: it understands the
+language of the source in use.
 
 <!-- commands: keyboard -->
 

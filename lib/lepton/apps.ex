@@ -196,6 +196,30 @@ defmodule Lepton.Apps do
       exe: nil,
       gtk: false
     },
+    # Not a program you open: espeak-ng, the voice `say` and the desktop's
+    # spoken answers speak with (Lepton.Speech; Lepton plays the sound).
+    "speech" => %{
+      title: "Speech",
+      summary: "espeak-ng, the voice of say and of dictation's answers",
+      packages: ["espeak-ng"],
+      exclude: ~r/^(busybox.*)$/,
+      main: "espeak-ng",
+      exe: nil,
+      gtk: false
+    },
+    # Not a program you open: Whisper (whisper.cpp, and ggml's code for
+    # the CPU, which it loads by the CPU's features), which understands
+    # what dictation hears (Lepton.Dictation). Its models are downloaded
+    # apart (`dictate setup`); ffmpeg (its own app) reads the microphone.
+    "dictation" => %{
+      title: "Dictation",
+      summary: "Whisper (whisper.cpp), which understands what you dictate",
+      packages: ["whisper.cpp", "libggml-cpu"],
+      exclude: ~r/^(mesa-dri.*|mesa-vulkan.*|llvm.*|busybox.*|wireplumber.*|bluez.*)$/,
+      main: "whisper.cpp",
+      exe: nil,
+      gtk: false
+    },
     # Not a program you open: Tor's client, a SOCKS proxy that
     # Lepton.Tor runs as the tor service (off until you start it).
     "tor" => %{

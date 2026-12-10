@@ -102,7 +102,11 @@ and zstd, which `tar` uses for `.tar.xz` and `.tar.zst` (about 2 MB).
 [Mac with Apple silicon](apple-silicon.html): once it's installed there,
 Firefox draws with the GPU, and `eglinfo`, `vulkaninfo` and `vkcube`
 come with it (about 300 MB with LLVM). In a VM it changes nothing:
-programs there draw with the CPU.
+programs there draw with the CPU. `speech` is espeak-ng, the voice of
+`say` and of dictation's answers (about 10 MB), and `dictation` is
+Whisper (whisper.cpp), which understands what you dictate (about 40 MB,
+and a model downloaded apart): `sudo dictate setup` installs both, with
+FFmpeg ([Dictation and speech](speech.html)).
 
 ## Updates
 

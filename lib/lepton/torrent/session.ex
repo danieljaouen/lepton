@@ -72,7 +72,7 @@ defmodule Lepton.Torrent.Session do
       rates: {0.0, 0.0},
       announces: %{},
       announced: %{},
-      dht_at: 0,
+      dht_at: nil,
       # (`dht: false`: never; for tests, and private trackers)
       use_dht: opts[:dht] != false,
       dht: nil,
@@ -337,7 +337,8 @@ defmodule Lepton.Torrent.Session do
   defp maybe_dht(st, now?) do
     t = System.monotonic_time(:millisecond)
     few = map_size(st.peers) + length(st.queue) < 10
-    due = t - st.dht_at > @dht_every
+    # (nil: never yet; the monotonic clock may be below zero, so not 0)
+    due = st.dht_at == nil or t - st.dht_at > @dht_every
 
     # (the DHT is UDP: not with a proxy, which can't carry it)
     if st.use_dht && st.state != :seeding && (now? || (few && due)) && !(st.meta && st.meta.private) && !Lepton.Proxy.proxied?() do

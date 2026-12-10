@@ -380,4 +380,49 @@ defmodule Lepton.SoundTest do
     assert Lepton.Sound.share(Path.join(dir, "*")) == :ok
     for f <- ~w(pcmC1D0c controlC1), do: assert(Bitwise.band(File.stat!(Path.join(dir, f)).mode, 0o777) == 0o666)
   end
+
+  test "sound that ends is heard to its end: Lepton holds the mixer while it's used, then lets go" do
+    alias Lepton.Sound.Linger
+    key = {0, 1, 4}
+    seen = fn now, users -> %{key: key, open?: users > 0, users: users, now: now} end
+
+    # Firefox opens the card: Lepton joins
+    # (at any time: the monotonic clock may be below zero)
+    assert {:join, _} = Linger.decide(Linger.new(), seen.(-5_000_000, 1))
+    assert {:join, st} = Linger.decide(Linger.new(), seen.(0, 1))
+    st = %{st | port: :port}
+    # both there: stay; Firefox gone: stay three seconds more, then go
+    assert {:stay, st} = Linger.decide(st, seen.(50, 2))
+    assert {:stay, st} = Linger.decide(st, seen.(100, 1))
+    assert {:stay, st} = Linger.decide(st, seen.(3_000, 1))
+    # (a sound again meanwhile: the count starts over)
+    assert {:stay, st} = Linger.decide(st, seen.(3_050, 2))
+    assert {:stay, st} = Linger.decide(st, seen.(3_100, 1))
+    assert {:stay, _} = Linger.decide(st, seen.(6_000, 1))
+    assert {:leave, _} = Linger.decide(st, seen.(6_100, 1))
+    # another card: leave it now
+    assert {:leave, _} = Linger.decide(st, %{seen.(3_200, 2) | key: {1, 0, 2}})
+
+    # not joined: nobody there, no mixer (Bluetooth headphones), or just left
+    assert {:stay, _} = Linger.decide(Linger.new(), seen.(0, 0))
+    assert {:stay, _} = Linger.decide(Linger.new(), %{seen.(0, 1) | key: nil})
+    assert {:stay, _} = Linger.decide(%{Linger.new() | cooldown_until: 1_000}, seen.(500, 1))
+    # the users can't be counted: the card's state
+    assert {:join, _} = Linger.decide(Linger.new(), %{seen.(0, 0) | users: nil, open?: true})
+
+    shm = """
+           key      shmid perms                  size  cpid  lpid nattch   uid   gid  cuid  cgid      atime      dtime      ctime                   rss                  swap
+       5381004          3   666                 65536  1245  1250      2     0     0     0     0          0          0          0                 65536                     0
+       5381005          4   666                 65536  1245  1250      1     0     0     0     0          0          0          0                 65536                     0
+       5382010          5   666                 65536  1245  1250      7     0     0     0     0          0          0          0                 65536                     0
+    """
+
+    assert Linger.users({:ok, shm}) == 2
+    assert Linger.users({:ok, "key shmid\n"}) == 0
+    assert Linger.users({:error, :eacces}) == nil
+
+    # Inside Lepton (the VM), after the sounds of the tests before: let go
+    # once nothing has played for three seconds.
+    assert Enum.find_value(1..40, fn _ -> not Linger.holding?() || (Process.sleep(200) && nil) end)
+  end
 end

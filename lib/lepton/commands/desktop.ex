@@ -1033,7 +1033,7 @@ defmodule Lepton.Commands.Desktop do
       keep = fn wins -> save_windows(ctx, wins) end
       # PHOTON_KMS=0: the displays through their framebuffer devices, as before 1.69
       kms = ctx.env["PHOTON_KMS"] not in ["0", "no", "off"]
-      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep, kms: kms, pictures: Path.join(Lepton.Ctx.home(ctx), "Pictures")]
+      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep, kms: kms, pictures: Path.join(Lepton.Ctx.home(ctx), "Pictures"), user: ctx.user]
 
       case Photon.start(opts) do
         {:ok, pid} ->

@@ -7,7 +7,7 @@ defmodule Lepton.Photon.WM.Classic do
   taskbar with a Start button and menu, a button for each window (click
   to focus, again to minimize), a tray (the keyboard and its menu of
   input sources, Wi-Fi, Bluetooth, the volume,
-  an emoji picker) and a clock. Ctrl+Esc opens the Start menu; Ctrl+Alt+Space, the search (apps and open windows). Drawn with `Lepton.Photon.Canvas` and Lepton's own pixel art.
+  an emoji picker, dictation's microphone) and a clock. Ctrl+Esc opens the Start menu; Ctrl+Alt+Space, the search (apps and open windows). Drawn with `Lepton.Photon.Canvas` and Lepton's own pixel art.
   """
 
   @behaviour Lepton.Photon.WM
@@ -168,7 +168,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   def signature(s, info) do
-    {s.menu, s.hover, s.selected, s.context, Lepton.Look.state(), s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
+    {s.menu, s.hover, s.selected, s.context, Lepton.Look.state(), s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Lepton.Dictation.status(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
   end
 
   @impl true
@@ -283,8 +283,8 @@ defmodule Lepton.Photon.WM.Classic do
       end)
 
     # The tray: the keyboard (and the input source in use), Wi-Fi (with Wi-Fi
-    # hardware), Bluetooth, the volume's speaker, the emoji picker, the
-    # battery (with one) and the clock.
+    # hardware), Bluetooth, the volume's speaker, the emoji picker,
+    # dictation's microphone, the battery (with one) and the clock.
     tray = tray(s)
     %{muted: muted} = sound()
     wifi = Lepton.Wifi.summary()
@@ -297,6 +297,7 @@ defmodule Lepton.Photon.WM.Classic do
     |> then(&if(tray.bluetooth, do: bt_icon(&1, tray.bluetooth + 2, 7, bt_on?()), else: &1))
     |> speaker(tray.speaker, 7, muted)
     |> smiley(tray.emoji, 7, s.emoji != nil)
+    |> mic(tray.mic, 7, Lepton.Dictation.status())
     |> then(&if(tray.battery, do: battery_icon(&1, tray.battery, 7, battery(), face), else: &1))
     |> Canvas.text(w - Canvas.text_width(clock()) - 13, 7, clock(), Render.rgb(pal(:text)), face)
     |> layer(0, s.h - @taskbar)
@@ -304,20 +305,21 @@ defmodule Lepton.Photon.WM.Classic do
 
   # Where the tray starts and its icons are (taskbar x coordinates): the
   # keyboard (its icon and the source in use: `keyboard_w` wide), Wi-Fi and
-  # Bluetooth (with their hardware), the speaker, the emoji picker, the battery.
+  # Bluetooth (with their hardware), the speaker, the emoji picker,
+  # dictation's microphone, the battery.
   @doc false
   def tray(s) do
     # (each icon only with its hardware: Wi-Fi, a Bluetooth adapter)
     icons = Enum.filter([wifi: Lepton.Wifi.summary().iface != nil, bluetooth: Lepton.Bluetooth.summary().controllers != []], &elem(&1, 1))
     kw = keyboard_w()
     battery_w = if b = battery(), do: 20 + Canvas.text_width(battery_label(b)) + 8, else: 0
-    x = s.bar_w - Canvas.text_width(clock()) - 62 - kw - 20 * length(icons) - battery_w
+    x = s.bar_w - Canvas.text_width(clock()) - 82 - kw - 20 * length(icons) - battery_w
     first = x + 4 + kw
     at = icons |> Enum.with_index() |> Map.new(fn {{name, _}, i} -> {name, first + 20 * i} end)
     n = length(icons)
 
     %{x: x, keyboard: x + 4, keyboard_w: kw, wifi: at[:wifi], bluetooth: at[:bluetooth], speaker: first + 20 * n, emoji: first + 20 + 20 * n,
-      battery: if(battery_w > 0, do: first + 40 + 20 * n)}
+      mic: first + 40 + 20 * n, battery: if(battery_w > 0, do: first + 60 + 20 * n)}
   end
 
   # The battery (nil without one): what the tray shows of it.
@@ -897,6 +899,27 @@ defmodule Lepton.Photon.WM.Classic do
   ]
 
   # The picker's smiley: yellow, sunk in while the picker is open.
+  # Dictation's microphone: grey when off, red while listening, with a
+  # bright ring while it hears speech, and amber while it works out what was said.
+  @mic [
+    "    kkkk    ",
+    "   kmmmmk   ",
+    "   kmmmmk   ",
+    "   kmmmmk   ",
+    " k kmmmmk k ",
+    " k kmmmmk k ",
+    "  k kkkk k  ",
+    "   kk  kk   ",
+    "     kk     ",
+    "   kkkkkk   "
+  ]
+
+  defp mic(c, x, y, status) do
+    body = case status do :off -> "#a0a0a0"; :listening -> "#d01010"; :hearing -> "#ff4040"; :working -> "#e8a000" end
+    c = if status == :hearing, do: Canvas.bevel(c, x - 2, y - 1, 18, 18, :thin_sunken), else: c
+    Canvas.art(c, x + 2, y + 2, @mic, %{"k" => pal(:text), "m" => body})
+  end
+
   defp smiley(c, x, y, open?) do
     c = if open?, do: Canvas.bevel(c, x - 2, y - 1, 18, 18, :thin_sunken), else: c
     Canvas.art(c, x, y + 1, @smiley, %{"k" => pal(:text), "y" => "#ffd800"})
@@ -985,6 +1008,7 @@ defmodule Lepton.Photon.WM.Classic do
     on_bt? = on_bar? and tray.bluetooth != nil and px >= tray.bluetooth - 2 and px < tray.bluetooth + 18
     on_keyboard? = on_bar? and px >= tray.keyboard - 2 and px < tray.keyboard + tray.keyboard_w - 2
     on_emoji? = on_bar? and px >= tray.emoji - 2 and px < tray.emoji + 18
+    on_mic? = on_bar? and px >= tray.mic - 2 and px < tray.mic + 18
 
     cond do
       # A right-click menu: an item does its thing; a click elsewhere closes it, and goes on.
@@ -1014,6 +1038,10 @@ defmodule Lepton.Photon.WM.Classic do
           {:pick, id} -> {:handled, %{s | keyboard: false}, [{:keyboard, id}]}
           _ -> {:handled, s, []}
         end
+
+      # The microphone: dictation on or off (Photon's Super+H does the same).
+      on_mic? ->
+        {:handled, %{s | volume: false, wifi: false, bluetooth: false, keyboard: false, emoji: nil, menu: false, hover: nil}, [:dictation]}
 
       on_speaker? ->
         {:handled, %{s | volume: not s.volume, wifi: false, bluetooth: false, keyboard: false, emoji: nil, menu: false, hover: nil}, []}
