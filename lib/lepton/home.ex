@@ -444,27 +444,32 @@ defmodule Lepton.Home do
            :ok <- copy_tree(home_of(user), plain),
            _ <- Users.repair_home(user, plain),
            :ok <- lock(name),
-           :ok <- File.rmdir(home_of(user)),
-           :ok <- File.rename(plain, home_of(user)) do
-        :ok
+           {:ok, aside} <- swap_in(plain, home_of(user)) do
+        {:ok, aside}
       else
         error ->
-          # The home stays encrypted, as it was; the half-made copy goes.
-          if unlocked?(name), do: File.rm_rf(plain)
-          error
+          # The home stays encrypted, as it was; the half-made copy goes
+          # (but when it is locked already: the copy is whole, and kept).
+          if unlocked?(name) do
+            File.rm_rf(plain)
+            error
+          else
+            with {:error, why} <- error_text(error),
+                 do: {:error, "#{why} (the home is locked, its image unchanged; a copy is in #{plain}: home unlock, and run home decrypt again)"}
+          end
       end
     else
       programs when is_list(programs) -> {:error, "#{name}'s home is in use by #{Enum.join(programs, ", ")}: close #{if length(programs) == 1, do: "it", else: "them"} first"}
       error -> error
     end
     |> case do
-      :ok ->
+      {:ok, aside} ->
         File.chmod(home_of(user), 0o750)
         File.chown(home_of(user), user.uid)
         File.chgrp(home_of(user), user.gid)
         for p <- [image_path(name), key_path(name), keys_copy_path(name)], do: File.rm(p)
-        Logger.info("home: #{name}'s home decrypted")
-        :ok
+        Logger.info("home: #{name}'s home decrypted#{if aside, do: " (what was written in its folder while locked: #{aside})", else: ""}")
+        if aside, do: {:ok, aside}, else: :ok
 
       error ->
         error_text(error)
@@ -499,6 +504,28 @@ defmodule Lepton.Home do
     end
     |> Enum.sort()
   end
+
+  # The plain copy in the home's place. The folder the image was mounted
+  # on should be empty, but what a program wrote there while the home was
+  # locked (hidden while it was open) is kept, moved aside: `{:ok, nil |
+  # aside}`. (Not empty, rmdir and rename say :eexist.)
+  defp swap_in(plain, home) do
+    aside =
+      case File.rmdir(home) do
+        :ok -> nil
+        {:error, :enoent} -> nil
+        {:error, _} -> unique_path(Path.join(Path.dirname(home), ".#{Path.basename(home)}.while-locked"))
+      end
+
+    with :ok <- (if aside, do: File.rename(home, aside), else: :ok),
+         :ok <- File.rename(plain, home) do
+      # (readable by its owner: the folder was root's, closed)
+      if aside, do: File.chmod(aside, 0o700)
+      {:ok, aside}
+    end
+  end
+
+  defp unique_path(path), do: if(File.exists?(path), do: unique_path(path <> "-" <> Integer.to_string(System.unique_integer([:positive]))), else: path)
 
   @doc "An encrypted home removed with its user (`userdel -r`): locked, its image and keys deleted."
   def remove(name) do

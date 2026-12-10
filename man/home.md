@@ -55,7 +55,8 @@ whether it is unlocked. root may run every subcommand for another user.
     using it (Firefox, Claude Code, a terminal's native program in it):
     it says which are, before copying anything. If it stops half-way,
     the home stays encrypted as it was, and running it again starts
-    over.
+    over. Files a program wrote in the home's folder while it was locked
+    (hidden while it was open) are kept, in `/home/.USER.while-locked`.
 
 ## OPTIONS
 

@@ -851,6 +851,11 @@ defmodule Lepton.Commands.Admin do
   defp home_run(ctx, "decrypt", user, _opts) do
     case Lepton.Home.decrypt(user.name) do
       :ok -> (IO.puts(ctx, "#{user.name}'s home isn't encrypted any more."); 0)
+
+      {:ok, aside} ->
+        IO.puts(ctx, "#{user.name}'s home isn't encrypted any more.")
+        IO.puts(ctx, "Files written in its folder while it was locked (hidden while it was open) are in #{aside}.")
+        0
       {:error, why} -> (IO.err(ctx, "home: " <> why); 1)
     end
   end

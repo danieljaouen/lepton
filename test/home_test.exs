@@ -353,6 +353,13 @@ defmodule Lepton.HomeTest do
       SSHD.stop(daemon)
     end
 
+    # Something written in the home's folder while it was locked (hidden
+    # once it opened): the folder can't simply go (:eexist, before).
+    assert :ok = Home.lock("alice")
+    File.write!(Path.join(home, "stray"), "written while locked\n")
+    assert {:ok, :password} = Home.unlock("alice", "looking-glass")
+    refute File.exists?(Path.join(home, "stray"))
+
     assert Home.unlocked?("alice")
     # A copy left by a decrypt that stopped half-way (its link already
     # made: :eexist, the second time, before): started again.
@@ -365,7 +372,11 @@ defmodule Lepton.HomeTest do
     assert {:error, msg} = Home.decrypt("alice")
     assert msg =~ "in use by "
     File.close(f)
-    assert :ok = Home.decrypt("alice")
+    assert {:ok, aside} = Home.decrypt("alice")
+    on_exit(fn -> File.rm_rf(aside) end)
+    assert aside == Path.join(Path.dirname(home), ".alice.while-locked")
+    assert File.read!(Path.join(aside, "stray")) == "written while locked\n"
+    refute File.exists?(Path.join(home, "stray"))
     refute File.exists?(stale)
     assert File.read_link!(Path.join(home, "link")) == "diary.txt"
     refute Home.encrypted?("alice")
