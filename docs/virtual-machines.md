@@ -114,6 +114,29 @@ the system's services.
 - On the live ISO all of this is kept in memory: give the VM 6 GB or
   more.
 
+### A newer Erlang or Elixir
+
+Lepton's modules are compiled by the Erlang (OTP) and Elixir that run
+the build, and the image carries that same Elixir, so they must be the
+ones `versions.toml` names. On a Mac they are Homebrew's. In Lepton, the
+build fetches them: builds.hex.pm's OTP (the build Lepton itself runs
+on) and its Elixir compiled for that OTP, their checksums checked. So
+moving the next ISO to a newer OTP or Elixir is:
+
+```sh
+mix lepton.versions             # what is newer (builds.hex.pm's newest Elixir, and the newest OTP it is built for)
+mix lepton.versions --write     # record it in versions.toml
+mix lepton.toolchain test       # the tests, under the new OTP and Elixir
+mix lepton.iso && mix lepton.qemu --test
+```
+
+`mix lepton.iso` sees that the running OTP or Elixir isn't the one
+`versions.toml` names, fetches them into `_build/lepton/toolchain/`
+(`mix lepton.toolchain` on its own does just that), and runs itself
+again under them. Mix compiles there into a build directory of the
+toolchain's own, so `_build/` is left as it was. A Mac building after
+that needs the same versions: `brew upgrade erlang elixir`.
+
 ## Limits
 
 - No display: machines run on their serial consoles. Lepton as a guest

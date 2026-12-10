@@ -135,10 +135,16 @@ defmodule LeptonBuild.Sources do
     host_otp = "OTP-" <> host_otp_version()
 
     cond do
-      host_otp != v["otp"] -> Mix.raise("this machine has #{host_otp}, versions.toml says #{v["otp"]}: brew upgrade erlang, or change versions.toml")
-      System.version() != v["elixir"] -> Mix.raise("this machine has Elixir #{System.version()}, versions.toml says #{v["elixir"]}")
+      host_otp != v["otp"] -> Mix.raise("this machine has #{host_otp}, versions.toml says #{v["otp"]}: #{toolchain_hint("erlang")}")
+      System.version() != v["elixir"] -> Mix.raise("this machine has Elixir #{System.version()}, versions.toml says #{v["elixir"]}: #{toolchain_hint("elixir")}")
       true -> :ok
     end
+  end
+
+  defp toolchain_hint(brew) do
+    if LeptonBuild.Toolchain.supported?(),
+      do: "run it under that toolchain (mix lepton.toolchain TASK), or change versions.toml",
+      else: "brew upgrade #{brew}, or change versions.toml"
   end
 
   def host_otp_version do
@@ -161,23 +167,40 @@ defmodule LeptonBuild.Sources do
 
   defp fetch_otp do
     otp_version = otp_version()
-    builds = http_get!("#{@otp_url}/builds.txt")
+    dir = extract_dir("otp")
+    sha = fetch_otp!(otp_version, dir)
+    {"otp", %{version: otp_version, sha256: sha, dir: Path.join(dir, otp_version)}}
+  end
 
-    sha =
-      builds
-      |> String.split("\n")
-      |> Enum.find_value(fn line ->
-        case String.split(line, " ") do
-          [^otp_version, _ref, _date, sha | _] -> sha
-          _ -> nil
-        end
-      end) || raise "#{otp_version} not listed in #{@otp_url}/builds.txt"
+  @doc """
+  Download builds.hex.pm's build of `version` (`OTP-29.2`), the one the
+  image runs, its checksum checked, and extract it into `dir`
+  (`dir/OTP-29.2`). Returns its sha256.
+  """
+  def fetch_otp!(version, dir) do
+    sha = build_sha(http_get!("#{@otp_url}/builds.txt"), version) || raise "#{version} not listed in #{@otp_url}/builds.txt"
 
     # Named for the distribution too: builds of one version differ between them.
-    file = download!("#{@otp_url}/#{otp_version}.tar.gz", "#{otp_version}-#{Path.basename(@otp_url)}.tar.gz", sha256: sha)
-    dir = extract_dir("otp")
+    file = download!("#{@otp_url}/#{version}.tar.gz", "#{version}-#{Path.basename(@otp_url)}.tar.gz", sha256: sha)
     extract_once!(file, dir)
-    {"otp", %{version: otp_version, sha256: sha, dir: Path.join(dir, otp_version)}}
+    sha
+  end
+
+  @doc "The sha256 a builds.hex.pm `builds.txt` lists for `name` (nil when it isn't there)."
+  def build_sha(builds, name) do
+    builds
+    |> String.split("\n")
+    |> Enum.find_value(fn line ->
+      case String.split(line, " ", trim: true) do
+        [^name, _ref, _date, sha | _] -> sha
+        _ -> nil
+      end
+    end)
+  end
+
+  @doc "The names a builds.hex.pm `builds.txt` lists (`OTP-29.2`, `v1.20.5-otp-29`, `maint`...)."
+  def build_names(builds) do
+    for line <- String.split(builds, "\n"), [name | _] <- [String.split(line, " ", trim: true)], do: name
   end
 
   # -- Alpine ----------------------------------------------------------------

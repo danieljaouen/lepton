@@ -111,7 +111,9 @@ publish.
 
 Requirements on the build machine: the Elixir and OTP in `versions.toml`
 (the image ships that OTP, and compiled `.beam` files must match; the build
-refuses others), `tar`, and network access for the first build. QEMU
+refuses others; on Linux on arm64, Lepton itself, `mix lepton.iso`
+fetches them from builds.hex.pm instead: `mix lepton.toolchain`), `tar`,
+and network access for the first build. QEMU
 (`brew install qemu`) is optional, for testing.
 
 ```sh
@@ -126,6 +128,7 @@ mix lepton.docs                # build the documentation into the site's docs/
 mix lepton.site.tags           # put the site tags (lib/lepton_build/site_head.html) on every page
 mix lepton.publish             # build + publish the ISO, the docs and the site's checksum
 mix lepton.versions            # versions.toml (kernel, OTP, Elixir) against the newest available
+mix lepton.toolchain [TASK]    # fetch versions.toml's OTP and Elixir (Linux arm64), run mix TASK under them
 mix lepton.official add ...    # sign an official app update (docs: packages)
 mix test                       # host-side test run
 ```
@@ -245,15 +248,17 @@ about as long as on the Mac; see docs/virtual-machines.md.
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
 Current results: 890 tests, 0 failures inside the VM (run from the live
-ISO; the 27 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 862 tests plus 55 excluded (native/network) on the host.
+ISO; the 32 `:docs` tests, for the docs, site tags and build tasks, are
+host-only), and 867 tests plus 55 excluded (native/network) on the host.
 
 ## Version updates
 
 `versions.toml` records the kernels (Alpine's `linux-lts`, and postmarketOS's Asahi kernel), OTP and Elixir
 Lepton is built from. `mix lepton.versions --check` says whether one is
 newer; updates are done on request (upgrade, rebuild, fix, test, commit,
-push and publish: the steps are in CLAUDE.md). `tools/daily-update` runs
+push and publish: the steps are in CLAUDE.md). Inside Lepton, no upgrade
+is needed: the build fetches the OTP and Elixir `versions.toml` names
+(docs/virtual-machines.md). `tools/daily-update` runs
 the check and the update unattended, for a scheduler; none is set up.
 
 ## Roadmap: GUI and web browser

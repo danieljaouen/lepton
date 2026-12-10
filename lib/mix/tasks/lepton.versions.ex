@@ -6,9 +6,11 @@ defmodule Mix.Tasks.Lepton.Versions do
     * the kernel: Alpine's `linux-lts` on Lepton's branch;
     * the Asahi kernel (Macs with Apple silicon): postmarketOS's
       `linux-postmarketos-asahi` for that Alpine release;
-    * OTP: Homebrew's `erlang`, when builds.hex.pm has the same release
-      for the image (the two must match);
-    * Elixir: Homebrew's `elixir`.
+    * OTP and Elixir: on a Mac, Homebrew's `erlang` (when builds.hex.pm
+      has the same release for the image: the two must match) and
+      `elixir`; on Linux on arm64 (Lepton itself), builds.hex.pm's newest
+      Elixir and the newest OTP it has a build of Elixir for, which
+      `mix lepton.toolchain` fetches.
 
   Options:
 
@@ -16,7 +18,8 @@ defmodule Mix.Tasks.Lepton.Versions do
     * `--write`: record the newest in `versions.toml`.
 
   Upgrading the build machine itself (`brew upgrade erlang elixir`) is
-  left to the caller.
+  left to the caller; on Lepton, `mix lepton.iso` fetches the new
+  toolchain itself.
   """
 
   use Mix.Task
@@ -30,21 +33,15 @@ defmodule Mix.Tasks.Lepton.Versions do
     Sources.cache_dir() |> File.mkdir_p!()
 
     now = Sources.versions()
-    brew = brew_versions()
-    hex_otp = hex_otp_builds()
+    hex_otp = Sources.build_names(Sources.http_get!("#{Sources.otp_url()}/builds.txt"))
+    {otp, elixir} = toolchain_latest(now, hex_otp)
 
     latest = %{
       "kernel" => Sources.alpine_latest("main", "linux-lts") || now["kernel"],
       "asahi_kernel" => Sources.asahi_latest() || now["asahi_kernel"],
-      "otp" =>
-        case "OTP-" <> (brew["erlang"] || "") do
-          v -> if v in hex_otp, do: v, else: now["otp"]
-        end,
-      "elixir" => brew["elixir"] || now["elixir"]
+      "otp" => otp,
+      "elixir" => elixir
     }
-
-    if "OTP-#{brew["erlang"]}" not in hex_otp and brew["erlang"],
-      do: Mix.shell().info("(Homebrew has OTP #{brew["erlang"]}, not yet on builds.hex.pm: waiting for it)")
 
     newer =
       for k <- ~w(kernel asahi_kernel otp elixir) do
@@ -73,9 +70,38 @@ defmodule Mix.Tasks.Lepton.Versions do
     _ -> %{}
   end
 
-  defp hex_otp_builds do
-    Sources.http_get!("#{Sources.otp_url()}/builds.txt")
-    |> String.split("\n")
-    |> Enum.map(&(String.split(&1, " ") |> hd()))
+  # On a machine that fetches its toolchain (Lepton): builds.hex.pm's
+  # newest. Elsewhere: Homebrew's, OTP once builds.hex.pm has it.
+  defp toolchain_latest(now, hex_otp) do
+    if LeptonBuild.Toolchain.supported?() do
+      elixir = Sources.build_names(Sources.http_get!("#{LeptonBuild.Toolchain.elixir_url()}/builds.txt"))
+      hex_latest(hex_otp, elixir) || {now["otp"], now["elixir"]}
+    else
+      brew = brew_versions()
+
+      if "OTP-#{brew["erlang"]}" not in hex_otp and brew["erlang"],
+        do: Mix.shell().info("(Homebrew has OTP #{brew["erlang"]}, not yet on builds.hex.pm: waiting for it)")
+
+      otp = if "OTP-#{brew["erlang"]}" in hex_otp, do: "OTP-#{brew["erlang"]}", else: now["otp"]
+      {otp, brew["elixir"] || now["elixir"]}
+    end
   end
+
+  @doc """
+  The newest release of OTP and of Elixir on builds.hex.pm that go
+  together, from its lists of OTP and Elixir builds: the newest Elixir
+  (no release candidates), and the newest OTP it has a build for. nil
+  when there is none.
+  """
+  def hex_latest(otp_names, elixir_names) do
+    otps = otp_names |> Enum.filter(&(&1 =~ ~r/^OTP-\d+(\.\d+)*$/)) |> Enum.sort_by(&parts/1, :desc)
+    elixirs = elixir_names |> Enum.filter(&(&1 =~ ~r/^v\d+\.\d+\.\d+$/)) |> Enum.sort_by(&parts/1, :desc)
+
+    Enum.find_value(elixirs, fn "v" <> e ->
+      otp = Enum.find(otps, &(LeptonBuild.Toolchain.elixir_build(e, &1) in elixir_names))
+      otp && {otp, e}
+    end)
+  end
+
+  defp parts(name), do: name |> String.replace(~r/^(OTP-|v)/, "") |> String.split(".") |> Enum.map(&String.to_integer/1)
 end

@@ -102,6 +102,14 @@ disabled on 2026-11-21: its plist is kept as
 4. Commit ("Update to Linux X, OTP Y, Elixir Z" and what was fixed), push,
    and `mix lepton.publish` (when asked to).
 
+Inside Lepton there is no Homebrew: `mix lepton.versions` reads
+builds.hex.pm (the newest Elixir, and the newest OTP it is built for),
+and the build fetches that toolchain itself (`LeptonBuild.Toolchain`).
+So step 1 is `mix lepton.versions --write` only, step 3 runs the tests
+as `mix lepton.toolchain test`, and `mix lepton.iso` runs itself under
+the new toolchain. Say that the Mac needs `brew upgrade erlang elixir`
+before it builds again.
+
 ## Repositories
 
 - this repo: git@github.com:danieljaouen/lepton.git
