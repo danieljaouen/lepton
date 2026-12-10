@@ -8,6 +8,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       mix lepton.qemu --print      # print a command line for a serial-console session
       mix lepton.qemu --test       # headless: boot, run `lepton-test`, report
       mix lepton.qemu --run "cmd"  # headless: boot, run shell commands, print output
+      mix lepton.qemu --stick --run "cmd"  # ... with the self-tests' USB sticks plugged in
       mix lepton.qemu --no-cd --disk DISK --login USER:PASS --run "cmd"  # an installed system
       mix lepton.qemu --ssh-port 2222  # forward the Mac's port 2222 to the VM's sshd (port 22)
       mix lepton.qemu --vdagent SOCKET # the SPICE agent's port (UTM's clipboard sharing) on a Unix socket
@@ -32,7 +33,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
   def run(args) do
     {opts, _} =
       OptionParser.parse!(args,
-        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string, test_args: :string]
+        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string, test_args: :string, stick: :boolean]
       )
 
     iso = opts[:iso] || @iso
@@ -52,7 +53,9 @@ defmodule Mix.Tasks.Lepton.Qemu do
         unless output =~ ~r/\d+ tests?, 0 failures/, do: Mix.raise("in-OS test suite failed")
 
       cmds = Keyword.get_values(opts, :run) |> then(&if(&1 == [], do: nil, else: &1)) ->
-        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-run.wav"])}"), cmds, opts[:timeout] || 120_000, login)
+        # (--stick: the self-tests' USB sticks, as with --test)
+        sticks = if opts[:stick], do: usb_stick(opts), else: []
+        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ sticks ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-run.wav"])}"), cmds, opts[:timeout] || 120_000, login)
         IO.write(output)
 
       true ->
