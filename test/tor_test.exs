@@ -57,7 +57,7 @@ defmodule Lepton.TorTest do
       # not root: the tor account
       [pid | _] = for p <- File.ls!("/proc"), p =~ ~r/^\d+$/, (File.read("/proc/#{p}/comm") |> elem(1) |> to_string() |> String.trim()) == "tor", do: p
       assert File.read!("/proc/#{pid}/status") =~ ~r/Uid:\s+75\s/
-      assert {out, 0} = sh("tor check")
+      assert {out, 0} = sh("tor check 2>&1")
       assert out =~ "come out of Tor"
       # restarted: the new tor waits for the old one to let go of the port
       # (it used to fail to bind, then come back on its own 5 s later)

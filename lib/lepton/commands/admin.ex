@@ -707,7 +707,7 @@ defmodule Lepton.Commands.Admin do
   end
 
   defcmd "home", "encrypted homes: encrypt yours (it opens with your password when you log in), unlock, lock, decrypt",
-    usage: "home [status] [USER] | encrypt [--size SIZE] [--password-stdin] [USER] | unlock [--password-stdin] [USER] | lock [USER] | decrypt [USER]" do
+    usage: "home [status] [USER] | encrypt [--size SIZE] [--password-stdin] [USER] | unlock [--password-stdin] [USER] | lock [USER] | decrypt [USER] | recovery [--password-stdin] [USER]" do
     # (--size SIZE as well as --size=SIZE)
     args = Enum.chunk_while(args, nil, fn
       "--size", nil -> {:cont, :size}
@@ -720,9 +720,9 @@ defmodule Lepton.Commands.Admin do
       [] -> home_status(ctx, ctx.user)
       ["status"] -> home_status(ctx, ctx.user)
       ["status", name] -> home_status(ctx, name)
-      [sub | names] when sub in ~w(encrypt unlock lock decrypt) and length(names) <= 1 -> home_do(ctx, sub, List.first(names) || ctx.user, opts)
+      [sub | names] when sub in ~w(encrypt unlock lock decrypt recovery) and length(names) <= 1 -> home_do(ctx, sub, List.first(names) || ctx.user, opts)
       [name] -> home_status(ctx, name)
-      _ -> (IO.err(ctx, "usage: home [status] [USER] | encrypt [--size SIZE] [USER] | unlock [USER] | lock [USER] | decrypt [USER]"); 2)
+      _ -> (IO.err(ctx, "usage: home [status] [USER] | encrypt [--size SIZE] [USER] | unlock [USER] | lock [USER] | decrypt [USER] | recovery [USER]"); 2)
     end
   end
 
@@ -803,6 +803,39 @@ defmodule Lepton.Commands.Admin do
     case Lepton.Home.lock(user.name) do
       :ok -> (IO.puts(ctx, "#{user.name}'s home is locked."); 0)
       {:error, why} -> (IO.err(ctx, "home: " <> why); 1)
+    end
+  end
+
+  # A new recovery key (the old one stops opening the home): after the password, or the current key.
+  defp home_run(ctx, "recovery", user, opts) do
+    if not Lepton.Home.encrypted?(user.name) do
+      IO.err(ctx, "home: #{user.name}'s home isn't encrypted")
+      1
+    else
+      case home_secret(ctx, opts, "Password (or current recovery key) for #{user.name}'s home: ") do
+        nil ->
+          IO.err(ctx, "home: a password is needed (on a terminal, or --password-stdin)")
+          1
+
+        secret ->
+          case Lepton.Home.new_recovery(user.name, secret) do
+            {:ok, key} ->
+              IO.puts(ctx, """
+
+              New recovery key for #{user.name}'s home (write it down, keep it apart from this computer):
+
+                  #{key}
+
+              The old one no longer opens it.
+              """)
+              0
+
+            {:error, why} ->
+              Process.sleep(1000)
+              IO.err(ctx, "home: " <> why)
+              1
+          end
+      end
     end
   end
 

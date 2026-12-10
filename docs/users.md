@@ -101,6 +101,7 @@ home encrypt                # encrypt your home; shows a recovery key
 home                        # encrypted? unlocked?
 home lock                   # lock it now (cd / first)
 home unlock                 # unlock it: the password, or the recovery key
+home recovery               # a new recovery key (the old one stops working)
 home decrypt                # back to a plain folder
 sudo useradd --encrypt bob  # a new account with an encrypted home
 ```
@@ -109,8 +110,13 @@ sudo useradd --encrypt bob  # a new account with an encrypted home
 `/var/lib/lepton/homes/NAME.img`, encrypted by the kernel's dm-crypt
 (AES-256-XTS). Its key is random, and kept only wrapped by your password
 and by a **recovery key** that `home encrypt` shows once: write it down,
-and keep it apart from the computer. Without the password or the
+and keep it apart from the computer. It has no characters that look
+like others (no B, 8, O, 0, I, L or 1), and case, dashes and spaces
+don't matter when you type it back. Without the password or the
 recovery key, nobody can open the home: not even root can reset it.
+Lost it, or want one without B/8 or O/0 (homes encrypted before 1.114)?
+`home recovery` makes a new one, after your password; the old one stops
+working.
 
 Logging in with your password unlocks the home: on the console, with
 `su`, or with `sudo`. It stays unlocked until `home lock`, or until the

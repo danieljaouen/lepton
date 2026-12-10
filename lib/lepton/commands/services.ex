@@ -828,7 +828,19 @@ defmodule Lepton.Commands.Services do
       true ->
         IO.puts(ctx, "Asking check.torproject.org through Tor...")
 
-        case Tor.check() do
+        # (a circuit just after Tor starts often fails: once more, on another)
+        result =
+          case Tor.check() do
+            {:error, why} ->
+              IO.puts(ctx, "(#{why}: trying again)")
+              Process.sleep(3000)
+              Tor.check()
+
+            ok ->
+              ok
+          end
+
+        case result do
           {:ok, %{tor: true, ip: ip}} -> IO.puts(ctx, "Yes: connections through 127.0.0.1:#{Tor.socks_port()} come out of Tor (as #{ip})."); 0
           {:ok, %{tor: false, ip: ip}} -> IO.puts(ctx, "No: the connection came from #{ip}, which isn't a Tor exit."); 1
           {:error, why} -> IO.err(ctx, "tor: #{why} (still connecting? tor status)"); 1

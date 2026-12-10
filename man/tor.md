@@ -21,7 +21,8 @@ Browser: a browser has many other ways of being recognised.
   go through it.
 - `tor setup`: install Tor (root; it asks nothing else, and leaves it
   off), and write `/etc/tor/torrc` if there isn't one.
-- `tor check`: ask check.torproject.org, through Tor, whether the
+- `tor check`: ask check.torproject.org, through Tor (twice if the first
+  connection fails, as one can just after Tor starts), whether the
   connection came out of Tor, and as which address.
 - `tor server`: run tor in the foreground, as the `tor` account (what
   the service runs; root). A tor still exiting (just stopped, as by

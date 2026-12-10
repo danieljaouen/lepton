@@ -12,7 +12,9 @@ The image is an ext2 filesystem encrypted with the kernel's dm-crypt
 (AES-256-XTS). Its key is random, and stored only wrapped (AES-256-GCM)
 by a key derived from your password (PBKDF2-SHA512) and by a recovery
 key, which `home encrypt` shows once: write it down, and keep it apart
-from the computer. Changing your password with `passwd` wraps the key
+from the computer. It is 32 letters and digits in groups of four, with
+none that look like another (no B, 8, O, 0, I, L or 1); typed back,
+case, dashes and spaces don't matter. Changing your password with `passwd` wraps the key
 again; the image isn't rewritten.
 
 SSH logins (keys only) can't open a locked home: a session with a
@@ -36,6 +38,11 @@ whether it is unlocked. root may run every subcommand for another user.
 
 `home lock`
 :   Unmount it now (nothing may be using it: `cd /` first).
+
+`home recovery`
+:   Make a new recovery key, after the password (or the current recovery
+    key), and show it once. The old key no longer opens the home. The
+    home may be locked or unlocked.
 
 `home decrypt`
 :   Copy the home out of the image into a plain folder again, and delete
@@ -62,6 +69,7 @@ whether it is unlocked. root may run every subcommand for another user.
     home encrypt --size 20G
     home
     home lock
+    home recovery
     sudo home unlock bob
 
 ## SEE ALSO

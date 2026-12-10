@@ -74,13 +74,36 @@ defmodule Lepton.Home do
 
   # -- the key file: the master key wrapped twice --------------------------------------------------
 
-  @doc "A new recovery key: 32 letters and digits (base32), in groups of four."
+  # Letters and digits that can't be taken for one another, written down
+  # or read back: no B or 8, O or 0, I, L or 1 (29 of them: 32 make 155 bits).
+  @recovery_alphabet ~c"ACDEFGHJKMNPQRSTUVWXYZ2345679"
+
+  @doc "The characters recovery keys are made of (none that look like another: no B, 8, O, 0, I, L or 1)."
+  def recovery_alphabet, do: List.to_string(@recovery_alphabet)
+
+  @doc "A new recovery key: 32 characters of `recovery_alphabet/0`, in groups of four."
   def new_recovery_key do
-    :crypto.strong_rand_bytes(20) |> Base.encode32(padding: false) |> String.graphemes() |> Enum.chunk_every(4) |> Enum.map_join("-", &Enum.join/1)
+    random_chars(32, []) |> Enum.chunk_every(4) |> Enum.map_join("-", &List.to_string/1)
   end
 
-  @doc "A recovery key as typed (any case, dashes and spaces or not), as `new_recovery_key/0` makes them."
-  def normalize_recovery(text), do: text |> String.upcase() |> String.replace(~r/[^A-Z2-7]/, "") |> String.graphemes() |> Enum.chunk_every(4) |> Enum.map_join("-", &Enum.join/1)
+  # Each one equally likely: bytes past the last whole multiple of 29 are drawn again.
+  defp random_chars(0, acc), do: acc
+
+  defp random_chars(n, acc) do
+    n_chars = length(@recovery_alphabet)
+    <<byte>> = :crypto.strong_rand_bytes(1)
+
+    if byte < div(256, n_chars) * n_chars,
+      do: random_chars(n - 1, [Enum.at(@recovery_alphabet, rem(byte, n_chars)) | acc]),
+      else: random_chars(n, acc)
+  end
+
+  @doc """
+  A recovery key as typed (any case, dashes and spaces or not), as
+  `new_recovery_key/0` makes them. (Every letter and digit is kept, so the
+  keys of 1.112 and 1.113, base32 with B and O in them, still open their homes.)
+  """
+  def normalize_recovery(text), do: text |> String.upcase() |> String.replace(~r/[^A-Z0-9]/, "") |> String.graphemes() |> Enum.chunk_every(4) |> Enum.map_join("-", &Enum.join/1)
 
   @doc false
   # `master` wrapped with a key from `secret`: "ITERATIONS SALT IV CIPHERTEXT TAG" (base64).
@@ -186,6 +209,33 @@ defmodule Lepton.Home do
       end)
 
     write_private(key_path(name), text <> "\n")
+  end
+
+  @doc """
+  A new recovery key for `name`'s home, opened with `secret` (the password
+  or the current recovery key): the key is wrapped with it instead, and
+  the old one no longer opens the home. `{:ok, key}` or `{:error, why}`.
+  """
+  def new_recovery(name, secret) do
+    cond do
+      not encrypted?(name) ->
+        {:error, "#{name}'s home isn't encrypted"}
+
+      true ->
+        case open_key(name, secret) do
+          {:ok, master, _} ->
+            key = new_recovery_key()
+            line = "recovery " <> wrap(master, normalize_recovery(key), @recovery_iterations)
+            lines = File.read!(key_path(name)) |> String.split("\n", trim: true)
+            lines = if Enum.any?(lines, &String.starts_with?(&1, "recovery ")), do: Enum.map(lines, &if(String.starts_with?(&1, "recovery "), do: line, else: &1)), else: lines ++ [line]
+            :ok = write_private(key_path(name), Enum.join(lines, "\n") <> "\n")
+            Logger.info("home: a new recovery key for #{name}'s home")
+            {:ok, key}
+
+          :error ->
+            {:error, "wrong password (or recovery key)"}
+        end
+    end
   end
 
   defp write_private(path, text) do

@@ -38,8 +38,20 @@ defmodule Lepton.HomeTest do
     refute line =~ Base.encode64(master)
 
     key = Home.new_recovery_key()
-    assert key =~ ~r/^[A-Z2-7]{4}(-[A-Z2-7]{4}){7}$/
+    assert key =~ ~r/^[A-Z2-9]{4}(-[A-Z2-9]{4}){7}$/
     assert Home.normalize_recovery(key |> String.downcase() |> String.replace("-", " ")) == key
+
+    # No characters that look like others (B and 8, O and 0, I, L and 1),
+    # and every one of the rest turns up.
+    seen = for _ <- 1..200, c <- String.graphemes(String.replace(Home.new_recovery_key(), "-", "")), into: MapSet.new(), do: c
+    assert MapSet.equal?(seen, MapSet.new(String.graphemes(Home.recovery_alphabet())))
+    for c <- ~w(B 8 O 0 I L 1), do: refute(MapSet.member?(seen, c), c)
+
+    # A key of 1.112 or 1.113 (base32, with B and O in it) still opens its home.
+    master = :crypto.strong_rand_bytes(64)
+    old = "BOAB-OB23-QWER-TYUI-OPAS-DFGH-JKLZ-XCVB"
+    line = Home.wrap(master, Home.normalize_recovery(old), 1000)
+    assert {:ok, ^master} = Home.unwrap(line, Home.normalize_recovery(String.downcase(old)))
   end
 
   test "a key file opens with the password or the recovery key, and a new password wraps it again" do
@@ -62,6 +74,18 @@ defmodule Lepton.HomeTest do
     assert {:error, msg} = Home.rewrap("alice", nil, "new-one")
     assert msg =~ "locked"
     assert :not_encrypted = Home.rewrap("bob", "a", "b")
+
+    # A new recovery key: the password (or the old key) makes it; the old one no longer opens.
+    assert {:error, _} = Home.new_recovery("alice", "nope")
+    assert {:ok, fresh} = Home.new_recovery("alice", "looking-glass")
+    assert fresh != recovery and not String.contains?(fresh, ~w(B 8 O 0 I L 1))
+    assert {:ok, ^master, :recovery} = Home.open_key("alice", fresh)
+    assert :error = Home.open_key("alice", recovery)
+    assert {:ok, again} = Home.new_recovery("alice", fresh)
+    assert {:ok, ^master, :recovery} = Home.open_key("alice", again)
+    assert {:ok, ^master, :password} = Home.open_key("alice", "looking-glass")
+    assert Bitwise.band(File.stat!(Home.key_path("alice")).mode, 0o777) == 0o600
+    assert {:error, _} = Home.new_recovery("bob", "x")
   end
 
   test "a locked home can't be written to (it would be hidden once it opens)", %{alice: alice} do
@@ -114,6 +138,16 @@ defmodule Lepton.HomeTest do
     assert {"alice: encrypted, locked (256 MiB image" <> _, "", 0} = run("home alice", user: "root")
     assert {_, err, 2} = run("home frobnicate alice too", user: "root")
     assert err =~ "usage"
+
+    # A new recovery key, even while locked: after the password.
+    assert {_, err, 1} = run("echo nope | home recovery --password-stdin", user: "alice")
+    assert err =~ "wrong password"
+    assert {out, "", 0} = run("echo wonderland | home recovery --password-stdin", user: "alice")
+    [fresh] = Regex.run(~r/[A-Z2-9]{4}(?:-[A-Z2-9]{4}){7}/, out)
+    assert out =~ "no longer opens"
+    assert {:ok, _, :recovery} = Home.open_key("alice", fresh)
+    assert {_, err, 1} = run("home recovery --password-stdin bob", user: "alice")
+    assert err =~ "permission denied"
 
     unless Lepton.Sys.native?() do
       File.rm!(Home.key_path("alice"))
