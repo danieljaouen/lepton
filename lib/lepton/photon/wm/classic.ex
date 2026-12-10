@@ -15,13 +15,10 @@ defmodule Lepton.Photon.WM.Classic do
   alias Lepton.Photon.{Canvas, Render}
 
   @face "#c0c0c0"
-  @light "#dfdfdf"
   @white "#ffffff"
   @shadow "#808080"
   @dark "#000000"
   @navy "#000080"
-  @inactive "#808080"
-  @desktop "#008080"
 
   # frame: 4-pixel bevelled border, an 18-pixel title bar, 2 pixels of gap
   @border 4
@@ -75,7 +72,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   # The taskbar is on the primary display (`bar_w` wide); the desktop may extend past it.
-  def init(w, h, {pw, _ph}), do: %{w: w, h: h, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil, spot: nil, keyboard: false}
+  def init(w, h, {pw, _ph}), do: %{w: w, h: h, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil, spot: nil, keyboard: false, context: nil}
 
   # -- frames ----------------------------------------------------------------------------------
 
@@ -103,11 +100,11 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   def decorations(title, fw, focused?, maximized?) do
-    bar = Render.rgb(if focused?, do: @navy, else: @inactive)
-    text = Render.rgb(if focused?, do: @white, else: @light)
+    bar = Render.rgb(if focused?, do: pal(:navy), else: pal(:inactive))
+    text = Render.rgb(if focused?, do: pal(:sel), else: pal(:inactive_text))
 
     c =
-      Canvas.new(fw, @top, Render.rgb(@face))
+      Canvas.new(fw, @top, Render.rgb(pal(:face)))
       |> edges(fw)
       |> Canvas.fill(@border, @border, fw - 2 * @border, @title, bar)
       |> Canvas.text(@border + 4, @border + 1, title || "", text, bar, bold: true, max_w: max(fw - 2 * @border - 64, 0))
@@ -121,10 +118,10 @@ defmodule Lepton.Photon.WM.Classic do
 
   # The frame's top bevel (rows 0-1) and its sides down the rows given.
   defp edges(c, fw) do
-    light = Render.rgb(@light)
-    white = Render.rgb(@white)
-    shadow = Render.rgb(@shadow)
-    dark = Render.rgb(@dark)
+    light = Render.rgb(pal(:light))
+    white = Render.rgb(pal(:hi))
+    shadow = Render.rgb(pal(:shadow))
+    dark = Render.rgb(pal(:dark))
 
     c
     |> Canvas.fill(0, 0, fw - 1, 1, light)
@@ -139,11 +136,11 @@ defmodule Lepton.Photon.WM.Classic do
   def frame_layer(x, y, cw, ch, rows, _focused?, content_row) do
     {fw, fh} = frame_size(cw, ch)
     px = &Render.rgb/1
-    left = IO.iodata_to_binary([px.(@light), px.(@white), px.(@face), px.(@face)])
-    right = IO.iodata_to_binary([px.(@face), px.(@face), px.(@shadow), px.(@dark)])
-    plain = left <> :binary.copy(px.(@face), fw - 8) <> right
-    above_bottom = px.(@light) <> :binary.copy(px.(@shadow), fw - 2) <> px.(@dark)
-    bottom = :binary.copy(px.(@dark), fw)
+    left = IO.iodata_to_binary([px.(pal(:light)), px.(pal(:hi)), px.(pal(:face)), px.(pal(:face))])
+    right = IO.iodata_to_binary([px.(pal(:face)), px.(pal(:face)), px.(pal(:shadow)), px.(pal(:dark))])
+    plain = left <> :binary.copy(px.(pal(:face)), fw - 8) <> right
+    above_bottom = px.(pal(:light)) <> :binary.copy(px.(pal(:shadow)), fw - 2) <> px.(pal(:dark))
+    bottom = :binary.copy(px.(pal(:dark)), fw)
     rows = List.to_tuple(rows)
 
     row = fn
@@ -160,29 +157,32 @@ defmodule Lepton.Photon.WM.Classic do
   # -- the desktop -------------------------------------------------------------------------------
 
   @impl true
-  def background(s) do
-    row = :binary.copy(Render.rgb(@desktop), s.w)
-    fn _y -> row end
-  end
+  # The wallpaper (Lepton.Look): a colour, a gradient or a picture.
+  def background(s), do: Lepton.Look.rows(Lepton.Look.state().wallpaper, s.w, s.h)
+
+  # A role's colour in the theme in use (Lepton.Photon.Theme: light or dark).
+  defp pal(role), do: Lepton.Photon.Theme.color(role)
 
   @impl true
   def work_area(s), do: {0, 0, s.w, s.h - @taskbar}
 
   @impl true
   def signature(s, info) do
-    {s.menu, s.hover, s.selected, s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
+    {s.menu, s.hover, s.selected, s.context, Lepton.Look.state(), s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
   end
 
   @impl true
   def layers(s, info) do
+    # (a picture not decoded yet: Photon draws the icons again once it is)
+    wall = Lepton.Look.rows(Lepton.Look.state().wallpaper, s.w, s.h, cached: true)
+
     icons =
       for {{label, kind, _}, i} <- Enum.with_index(icons()) do
         {x, y, w, h} = icon_rect(i, s.h)
         selected? = s.selected == i
-        bg = Render.rgb(@desktop)
 
         c =
-          Canvas.new(w, h, bg)
+          on_wallpaper(wall, x, y, w, h)
           |> icon(div(w - 32, 2), 2, kind, 32)
           |> label(label, w, 38, selected?)
 
@@ -192,7 +192,7 @@ defmodule Lepton.Photon.WM.Classic do
     above =
       [taskbar(s, info)] ++
         if(s.menu, do: [menu(s)], else: []) ++ if(s.keyboard, do: [keyboard_popup(s)], else: []) ++ if(s.volume, do: [volume_popup(s)], else: []) ++ if(s.wifi, do: [wifi_popup(s)], else: []) ++ if(s.bluetooth, do: [bt_popup(s)], else: []) ++
-        if(s.emoji, do: [emoji_popup(s)], else: []) ++ if(s.spot, do: [spot_layer(s, info)], else: [])
+        if(s.emoji, do: [emoji_popup(s)], else: []) ++ if(s.spot, do: [spot_layer(s, info)], else: []) ++ if(s.context, do: [context_layer(s)], else: [])
     {icons, above}
   end
 
@@ -224,10 +224,23 @@ defmodule Lepton.Photon.WM.Classic do
     if Lepton.Tor.installed?(), do: [{"Firefox (Tor)", :tor_web, [tor_firefox: true, title: "Firefox (Tor)"]}], else: []
   end
 
+  # A canvas holding the wallpaper's pixels from {x, y}, w x h.
+  defp on_wallpaper(wall, x, y, w, h) do
+    rows =
+      for r <- 0..(h - 1) do
+        row = wall.(y + r)
+        avail = max(min(w, div(byte_size(row), 4) - x), 0)
+        binary_part(row, min(x * 4, byte_size(row)), avail * 4) <> :binary.copy(<<0, 0, 0, 255>>, w - avail)
+      end
+
+    %Canvas{w: w, h: h, rows: List.to_tuple(rows)}
+  end
+
+  # Under the name, a box of the wallpaper's colour at its left (navy when selected).
   defp label(c, text, w, y, selected?) do
     tw = min(Canvas.text_width(text), w)
-    bg = Render.rgb(if selected?, do: @navy, else: @desktop)
     x = div(w - tw, 2)
+    bg = if selected?, do: Render.rgb(pal(:navy)), else: binary_part(elem(c.rows, y + 8), max(x - 1, 0) * 4, 4)
     c |> Canvas.fill(x - 1, y, tw + 2, 16, bg) |> Canvas.text(x, y, text, Render.rgb(@white), bg, max_w: w)
   end
 
@@ -247,15 +260,15 @@ defmodule Lepton.Photon.WM.Classic do
 
   defp taskbar(s, info) do
     w = s.bar_w
-    face = Render.rgb(@face)
+    face = Render.rgb(pal(:face))
 
     c =
       Canvas.new(w, @taskbar, face)
-      |> Canvas.fill(0, 0, w, 1, Render.rgb(@light))
-      |> Canvas.fill(0, 1, w, 1, Render.rgb(@white))
+      |> Canvas.fill(0, 0, w, 1, Render.rgb(pal(:light)))
+      |> Canvas.fill(0, 1, w, 1, Render.rgb(pal(:hi)))
       |> Canvas.bevel(2, 4, @start_w, 22, if(s.menu, do: :pressed, else: :raised))
       |> logo(6, 10)
-      |> Canvas.text(23, 7, "Start", Render.rgb(@dark), face, bold: true)
+      |> Canvas.text(23, 7, "Start", Render.rgb(pal(:text)), face, bold: true)
 
     c =
       info
@@ -266,7 +279,7 @@ defmodule Lepton.Photon.WM.Classic do
         c
         |> Canvas.bevel(x, 4, bw, 22, if(active?, do: :pressed, else: :raised))
         |> icon(x + 4, 7, :terminal, 16)
-        |> Canvas.text(x + 24, 7, win.title || "", Render.rgb(@dark), face, bold: active?, max_w: bw - 28)
+        |> Canvas.text(x + 24, 7, win.title || "", Render.rgb(pal(:text)), face, bold: active?, max_w: bw - 28)
       end)
 
     # The tray: the keyboard (and the input source in use), Wi-Fi (with Wi-Fi
@@ -279,13 +292,13 @@ defmodule Lepton.Photon.WM.Classic do
     c
     |> Canvas.bevel(tray.x, 4, w - tray.x - 4, 22, :thin_sunken)
     |> keyboard_icon(tray.keyboard, 7, s.keyboard)
-    |> Canvas.text(tray.keyboard + 19, 7, keyboard_label(), Render.rgb(@dark), face)
+    |> Canvas.text(tray.keyboard + 19, 7, keyboard_label(), Render.rgb(pal(:text)), face)
     |> then(&if(tray.wifi, do: wifi_icon(&1, tray.wifi, 8, if(wifi.ssid, do: Lepton.Wifi.bars(wifi.signal) |> max(1), else: 0)), else: &1))
     |> then(&if(tray.bluetooth, do: bt_icon(&1, tray.bluetooth + 2, 7, bt_on?()), else: &1))
     |> speaker(tray.speaker, 7, muted)
     |> smiley(tray.emoji, 7, s.emoji != nil)
     |> then(&if(tray.battery, do: battery_icon(&1, tray.battery, 7, battery(), face), else: &1))
-    |> Canvas.text(w - Canvas.text_width(clock()) - 13, 7, clock(), Render.rgb(@dark), face)
+    |> Canvas.text(w - Canvas.text_width(clock()) - 13, 7, clock(), Render.rgb(pal(:text)), face)
     |> layer(0, s.h - @taskbar)
   end
 
@@ -325,17 +338,17 @@ defmodule Lepton.Photon.WM.Classic do
     color = cond do
       state in [:charging, :full, :not_charging] -> "#008000"
       level <= 10 -> "#c00000"
-      true -> @dark
+      true -> pal(:text)
     end
 
     c
-    |> Canvas.fill(x, y + 3, 14, 1, Render.rgb(@dark))
-    |> Canvas.fill(x, y + 11, 14, 1, Render.rgb(@dark))
-    |> Canvas.fill(x, y + 3, 1, 9, Render.rgb(@dark))
-    |> Canvas.fill(x + 13, y + 3, 1, 9, Render.rgb(@dark))
-    |> Canvas.fill(x + 14, y + 5, 2, 5, Render.rgb(@dark))
+    |> Canvas.fill(x, y + 3, 14, 1, Render.rgb(pal(:text)))
+    |> Canvas.fill(x, y + 11, 14, 1, Render.rgb(pal(:text)))
+    |> Canvas.fill(x, y + 3, 1, 9, Render.rgb(pal(:text)))
+    |> Canvas.fill(x + 13, y + 3, 1, 9, Render.rgb(pal(:text)))
+    |> Canvas.fill(x + 14, y + 5, 2, 5, Render.rgb(pal(:text)))
     |> Canvas.fill(x + 1, y + 4, fill_w, 7, Render.rgb(color))
-    |> Canvas.text(x + 19, y, battery_label(b), Render.rgb(@dark), face)
+    |> Canvas.text(x + 19, y, battery_label(b), Render.rgb(pal(:text)), face)
   end
 
   # The input source in use: EN, あ or 한 (A when Japanese or Korean types
@@ -358,7 +371,7 @@ defmodule Lepton.Photon.WM.Classic do
   ]
 
   # A keyboard: navy keys while its menu is open.
-  defp keyboard_icon(c, x, y, open?), do: Canvas.art(c, x, y + 3, @keyboard_art, %{"k" => if(open?, do: @navy, else: @dark), "w" => @white})
+  defp keyboard_icon(c, x, y, open?), do: Canvas.art(c, x, y + 3, @keyboard_art, %{"k" => if(open?, do: pal(:navy), else: pal(:text)), "w" => pal(:field)})
 
   # -- the keyboard menu (click the keyboard) --------------------------------------------------------
 
@@ -384,18 +397,18 @@ defmodule Lepton.Photon.WM.Classic do
 
   defp keyboard_popup(s) do
     %{rect: {x, y, w, h}, rows: rows, added: added, current: current, separator_y: sep_y} = keyboard_layout(s)
-    face = Render.rgb(@face)
-    dark = Render.rgb(@dark)
-    grey = Render.rgb(@shadow)
-    white = Render.rgb(@white)
-    navy = Render.rgb(@navy)
+    face = Render.rgb(pal(:face))
+    dark = Render.rgb(pal(:text))
+    grey = Render.rgb(pal(:dim))
+    white = Render.rgb(pal(:sel))
+    navy = Render.rgb(pal(:navy))
 
     c =
       Canvas.new(w, h, face)
       |> Canvas.bevel(0, 0, w, h, :raised)
       |> Canvas.text(8, 6, "Keyboard", dark, face, bold: true)
       |> Canvas.fill(6, sep_y + 2, w - 12, 1, grey)
-      |> Canvas.fill(6, sep_y + 3, w - 12, 1, white)
+      |> Canvas.fill(6, sep_y + 3, w - 12, 1, Render.rgb(pal(:hi)))
 
     c =
       Enum.reduce(rows, c, fn {id, {_, ry, _, _}}, c ->
@@ -438,15 +451,15 @@ defmodule Lepton.Photon.WM.Classic do
   @rune ["  kk  ", "  k k ", "k k  k", " kk k ", "  kk  ", " kk k ", "k k  k", "  k k ", "  kk  "]
 
   # Bluetooth's rune: navy when the radio is on, grey when not.
-  defp bt_icon(c, x, y, on?), do: Canvas.art(c, x, y + 2, Enum.map(@rune, &String.replace(&1, "k", "kk")), %{"k" => if(on?, do: @navy, else: @shadow)})
+  defp bt_icon(c, x, y, on?), do: Canvas.art(c, x, y + 2, Enum.map(@rune, &String.replace(&1, "k", "kk")), %{"k" => if(on?, do: pal(:navy), else: pal(:dim))})
 
   defp bt_on?, do: match?(%{adapter: %{powered: true}}, Lepton.Bluetooth.summary())
 
   # Signal bars: `level` of 4 in `color`, the rest grey.
-  defp wifi_icon(c, x, y, level, color \\ @dark) do
+  defp wifi_icon(c, x, y, level, color \\ pal(:text)) do
     Enum.reduce(1..4, c, fn i, c ->
       h = 3 * i
-      Canvas.fill(c, x + (i - 1) * 4, y + 12 - h, 3, h, Render.rgb(if i <= level, do: color, else: @shadow))
+      Canvas.fill(c, x + (i - 1) * 4, y + 12 - h, 3, h, Render.rgb(if i <= level, do: color, else: pal(:dim)))
     end)
   end
 
@@ -477,7 +490,7 @@ defmodule Lepton.Photon.WM.Classic do
   ]
 
   defp speaker(c, x, y, muted?),
-    do: Canvas.art(c, x, y + 3, if(muted?, do: @speaker_muted, else: @speaker), %{"k" => @dark, "w" => @white, "b" => @navy, "r" => "#c00000"})
+    do: Canvas.art(c, x, y + 3, if(muted?, do: @speaker_muted, else: @speaker), %{"k" => pal(:text), "w" => @white, "b" => @navy, "r" => "#c00000"})
 
   # -- Wi-Fi networks (click the signal bars) ----------------------------------------------------------
 
@@ -503,31 +516,32 @@ defmodule Lepton.Photon.WM.Classic do
 
   defp wifi_popup(s) do
     %{rect: {x, y, w, h}, rows: rows, list: {lx, ly, lw, lh}, status_y: sy, refresh: {rx, ry, rw, rh}, wifi: wifi} = wifi_layout(s)
-    face = Render.rgb(@face)
-    dark = Render.rgb(@dark)
-    white = Render.rgb(@white)
-    navy = Render.rgb(@navy)
+    face = Render.rgb(pal(:face))
+    dark = Render.rgb(pal(:text))
+    white = Render.rgb(pal(:sel))
+    field = Render.rgb(pal(:field))
+    navy = Render.rgb(pal(:navy))
 
     c =
       Canvas.new(w, h, face)
       |> Canvas.bevel(0, 0, w, h, :raised)
       |> Canvas.text(8, 6, "Wireless Networks", dark, face, bold: true)
-      |> Canvas.bevel(lx, ly, lw, lh, :sunken, @white)
+      |> Canvas.bevel(lx, ly, lw, lh, :sunken, pal(:field))
 
     c =
       if rows == [] do
-        Canvas.text(c, lx + 8, ly + 4, if(wifi.scanning, do: "Looking for networks...", else: "No networks found"), Render.rgb(@shadow), white)
+        Canvas.text(c, lx + 8, ly + 4, if(wifi.scanning, do: "Looking for networks...", else: "No networks found"), Render.rgb(pal(:dim)), field)
       else
         Enum.reduce(rows, c, fn {n, {_, ny, _, _}}, c ->
           here? = n.ssid == wifi.ssid
-          {fg, bg} = if here?, do: {white, navy}, else: {dark, white}
+          {fg, bg} = if here?, do: {white, navy}, else: {dark, field}
           ry0 = ny - y
 
           c
           |> Canvas.fill(lx + 2, ry0, lw - 4, @row_h, bg)
-          |> wifi_icon(lx + 6, ry0 + 4, Lepton.Wifi.bars(n.signal), if(here?, do: @white, else: @dark))
+          |> wifi_icon(lx + 6, ry0 + 4, Lepton.Wifi.bars(n.signal), if(here?, do: @white, else: pal(:text)))
           |> Canvas.text(lx + 26, ry0 + 2, n.ssid, fg, bg, bold: here?, max_w: lw - 56)
-          |> then(&if(n.security != "open", do: Canvas.art(&1, lx + lw - 16, ry0 + 6, @lock, %{"k" => if(here?, do: @white, else: @dark)}), else: &1))
+          |> then(&if(n.security != "open", do: Canvas.art(&1, lx + lw - 16, ry0 + 6, @lock, %{"k" => if(here?, do: @white, else: pal(:text))}), else: &1))
         end)
       end
 
@@ -589,23 +603,24 @@ defmodule Lepton.Photon.WM.Classic do
 
   defp bt_popup(s) do
     %{rect: {x, y, w, h}, rows: rows, list: {lx, ly, lw, lh}, status_y: sy, button: {bx, by, bw, bh}, bt: bt} = bt_layout(s)
-    face = Render.rgb(@face)
-    dark = Render.rgb(@dark)
-    white = Render.rgb(@white)
-    grey = Render.rgb(@shadow)
+    face = Render.rgb(pal(:face))
+    dark = Render.rgb(pal(:text))
+    white = Render.rgb(pal(:sel))
+    field = Render.rgb(pal(:field))
+    grey = Render.rgb(pal(:dim))
 
     c =
       Canvas.new(w, h, face)
       |> Canvas.bevel(0, 0, w, h, :raised)
       |> Canvas.text(8, 6, "Bluetooth Devices", dark, face, bold: true)
-      |> Canvas.bevel(lx, ly, lw, lh, :sunken, @white)
+      |> Canvas.bevel(lx, ly, lw, lh, :sunken, pal(:field))
 
     c =
       if rows == [] do
-        Canvas.text(c, lx + 8, ly + 4, bt_empty(bt), grey, white, max_w: lw - 16)
+        Canvas.text(c, lx + 8, ly + 4, bt_empty(bt), grey, field, max_w: lw - 16)
       else
         Enum.reduce(rows, c, fn {d, {_, ry, _, _}}, c ->
-          {fg, bg} = if d.connected, do: {white, Render.rgb(@navy)}, else: {dark, white}
+          {fg, bg} = if d.connected, do: {white, Render.rgb(pal(:navy))}, else: {dark, field}
           state = cond do
             d.connected -> "connected"
             d.paired -> "paired"
@@ -698,8 +713,8 @@ defmodule Lepton.Photon.WM.Classic do
   defp volume_popup(s) do
     {x, y, w, h} = volume_rect(s)
     %{volume: volume, muted: muted} = sound()
-    face = Render.rgb(@face)
-    dark = Render.rgb(@dark)
+    face = Render.rgb(pal(:face))
+    dark = Render.rgb(pal(:text))
     cx = div(w, 2)
     thumb_y = @track_top + @track_h - round(volume * @track_h / 100)
 
@@ -719,10 +734,10 @@ defmodule Lepton.Photon.WM.Classic do
 
     c =
       c
-      |> Canvas.bevel(8, by, 13, 13, :sunken, @white)
+      |> Canvas.bevel(8, by, 13, 13, :sunken, pal(:field))
       |> Canvas.text(26, by - 2, "Mute", dark, face)
 
-    c = if muted, do: Canvas.art(c, 10, by + 3, ["      k", "     kk", "k   kk ", "kk kk  ", " kkk   ", "  k    "], %{"k" => @dark}), else: c
+    c = if muted, do: Canvas.art(c, 10, by + 3, ["      k", "     kk", "k   kk ", "kk kk  ", " kkk   ", "  k    "], %{"k" => pal(:text)}), else: c
     layer(c, x, y)
   end
 
@@ -817,10 +832,11 @@ defmodule Lepton.Photon.WM.Classic do
     {x, y, w, h} = emoji_rect(s)
     %{tab: tab, hover: hover, status: status} = s.emoji
     {name, list} = Enum.at(@emoji, tab)
-    face = Render.rgb(@face)
-    dark = Render.rgb(@dark)
-    white = Render.rgb(@white)
-    navy = Render.rgb(@navy)
+    face = Render.rgb(pal(:face))
+    dark = Render.rgb(pal(:text))
+    white = Render.rgb(pal(:sel))
+    field = Render.rgb(pal(:field))
+    navy = Render.rgb(pal(:navy))
 
     c =
       Canvas.new(w, h, face)
@@ -837,7 +853,7 @@ defmodule Lepton.Photon.WM.Classic do
         |> Canvas.bevel(tx, 26, @tab_w - 2, 24, if(i == tab, do: :pressed, else: :raised))
         |> Canvas.text(tx + 5, 30, icon, dark, face)
       end)
-      |> Canvas.bevel(6, @grid_top, w - 12, @emoji_rows * @cell + 4, :sunken, @white)
+      |> Canvas.bevel(6, @grid_top, w - 12, @emoji_rows * @cell + 4, :sunken, pal(:field))
 
     c =
       list
@@ -845,7 +861,7 @@ defmodule Lepton.Photon.WM.Classic do
       |> Enum.with_index()
       |> Enum.reduce(c, fn {e, i}, c ->
         {cx, cy} = {8 + rem(i, @emoji_cols) * @cell, @grid_top + 2 + div(i, @emoji_cols) * @cell}
-        {fg, bg} = if i == hover, do: {white, navy}, else: {dark, white}
+        {fg, bg} = if i == hover, do: {white, navy}, else: {dark, field}
 
         c
         |> Canvas.fill(cx, cy, @cell, @cell, bg)
@@ -883,7 +899,7 @@ defmodule Lepton.Photon.WM.Classic do
   # The picker's smiley: yellow, sunk in while the picker is open.
   defp smiley(c, x, y, open?) do
     c = if open?, do: Canvas.bevel(c, x - 2, y - 1, 18, 18, :thin_sunken), else: c
-    Canvas.art(c, x, y + 1, @smiley, %{"k" => @dark, "y" => "#ffd800"})
+    Canvas.art(c, x, y + 1, @smiley, %{"k" => pal(:text), "y" => "#ffd800"})
   end
 
   # Task buttons: `{window, x, width}`.
@@ -915,8 +931,8 @@ defmodule Lepton.Photon.WM.Classic do
 
   defp menu(s) do
     {x, y, w, h} = menu_rect(s)
-    face = Render.rgb(@face)
-    navy = Render.rgb(@navy)
+    face = Render.rgb(pal(:face))
+    navy = Render.rgb(pal(:navy))
 
     c =
       Canvas.new(w, h, face)
@@ -930,12 +946,12 @@ defmodule Lepton.Photon.WM.Classic do
     |> Enum.with_index()
     |> Enum.reduce(c, fn
       {{:separator, iy}, _}, c ->
-        c |> Canvas.fill(@banner + 5, iy + 3, w - @banner - 9, 1, Render.rgb(@shadow)) |> Canvas.fill(@banner + 5, iy + 4, w - @banner - 9, 1, Render.rgb(@white))
+        c |> Canvas.fill(@banner + 5, iy + 3, w - @banner - 9, 1, Render.rgb(pal(:shadow))) |> Canvas.fill(@banner + 5, iy + 4, w - @banner - 9, 1, Render.rgb(pal(:hi)))
 
       {{{label, kind, _}, iy}, i}, c ->
         hover? = s.hover == i
         bg = if hover?, do: navy, else: face
-        fg = Render.rgb(if hover?, do: @white, else: @dark)
+        fg = Render.rgb(if hover?, do: @white, else: pal(:text))
 
         c
         |> Canvas.fill(@banner + 3, iy, w - @banner - 6, @item_h, bg)
@@ -971,6 +987,14 @@ defmodule Lepton.Photon.WM.Classic do
     on_emoji? = on_bar? and px >= tray.emoji - 2 and px < tray.emoji + 18
 
     cond do
+      # A right-click menu: an item does its thing; a click elsewhere closes it, and goes on.
+      s.context ->
+        case context_hit(s, pos) do
+          :outside -> click(%{s | context: nil}, info, pos, 0, double?)
+          {:item, _, action} -> {:handled, %{s | context: nil}, [action]}
+          :inside -> {:handled, s, []}
+        end
+
       # The search: a click on a result opens it; anywhere else closes it, and the click goes on.
       s.spot ->
         case spot_hit(s, info, pos) do
@@ -1068,17 +1092,132 @@ defmodule Lepton.Photon.WM.Classic do
   defp action_for(opts), do: {:spawn, launch_opts(opts)}
 
   @impl true
-  def desktop_click(s, _info, {px, py}, double?) do
-    hit =
-      Enum.find(Enum.with_index(icons()), fn {_, i} ->
-        {x, y, w, h} = icon_rect(i, s.h)
-        px >= x and px < x + w and py >= y and py < y + h
-      end)
-
-    case hit do
+  def desktop_click(s, _info, pos, double?) do
+    case icon_at(s, pos) do
       {{_, _, opts}, i} when double? -> {%{s | selected: i}, [{:spawn, launch_opts(opts)}]}
       {_, i} -> {%{s | selected: i}, []}
       nil -> {%{s | selected: nil}, []}
+    end
+  end
+
+  # -- right-click menus on the desktop ---------------------------------------------------------------
+
+  @ctx_w 200
+  @ctx_row 20
+
+  @impl true
+  # On an icon: Open (and Eject, for a drive); elsewhere: the wallpapers
+  # (the built-in ones, then the newest pictures in ~/Pictures), Dark mode
+  # and Settings.
+  def desktop_menu(s, _info, pos) do
+    case icon_at(s, pos) do
+      {{_, kind, opts}, i} ->
+        eject = if kind == :drive, do: [{:item, "Eject", {:eject, opts[:cwd]}, []}], else: []
+        {%{s | selected: i, context: context_at(s, pos, [{:item, "Open", {:spawn, launch_opts(opts)}, []} | eject])}, []}
+
+      nil ->
+        {%{s | selected: nil, context: context_at(s, pos, desktop_items())}, []}
+    end
+  end
+
+  @doc false
+  # The desktop's menu: `[{:title, text} | :separator | {:item, label, action, opts}]`.
+  def desktop_items do
+    look = Lepton.Look.state()
+
+    walls =
+      for {id, name, _} <- Lepton.Look.wallpapers(),
+          do: {:item, name, {:wallpaper, id}, swatch: Lepton.Look.swatch(id), check: look.wallpaper == id}
+
+    dir = Process.get(:lepton_pictures)
+    pictures = if dir && Lepton.FFmpeg.installed?(), do: Lepton.Look.pictures(dir, 6), else: []
+    pictures = for p <- pictures, do: {:item, Path.basename(p), {:wallpaper, p}, check: look.wallpaper == p}
+
+    [{:title, "Wallpaper"} | walls] ++
+      if(pictures == [], do: [], else: [:separator | pictures]) ++
+      [
+        :separator,
+        {:item, "Dark mode", {:theme, if(look.theme == :dark, do: :light, else: :dark)}, check: look.theme == :dark},
+        {:item, "Settings...", {:spawn, launch_opts(command: "settings", title: "Settings")}, []}
+      ]
+  end
+
+  defp icon_at(s, {px, py}) do
+    Enum.find(Enum.with_index(icons()), fn {_, i} ->
+      {x, y, w, h} = icon_rect(i, s.h)
+      px >= x and px < x + w and py >= y and py < y + h
+    end)
+  end
+
+  defp row_h(:separator), do: @separator_h
+  defp row_h(_), do: @ctx_row
+
+  # Opened at the pointer, moved left or up to stay on the screen (above the taskbar).
+  defp context_at(s, {px, py}, items) do
+    h = Enum.reduce(items, 6, &(&2 + row_h(&1)))
+    {px, py} = {trunc(px), trunc(py)}
+    x = if px + @ctx_w > s.w, do: max(px - @ctx_w, 0), else: px
+    bottom = s.h - @taskbar
+    y = if py + h > bottom, do: max(min(py, bottom) - h, 0), else: py
+    %{x: x, y: y, w: @ctx_w, h: h, items: items, hover: nil}
+  end
+
+  # The item under the pointer: {:item, i, action}, :inside (a title, a line) or :outside.
+  defp context_hit(%{context: m}, {px, py}) do
+    if px >= m.x and px < m.x + m.w and py >= m.y and py < m.y + m.h do
+      {_, hit} =
+        Enum.reduce(Enum.with_index(m.items), {m.y + 3, :inside}, fn {item, i}, {y, hit} ->
+          h = row_h(item)
+          hit = if hit == :inside and py >= y and py < y + h, do: (case item do {:item, _, action, _} -> {:item, i, action}; _ -> :inside end), else: hit
+          {y + h, hit}
+        end)
+
+      hit
+    else
+      :outside
+    end
+  end
+
+  defp context_layer(%{context: m}) do
+    face = Render.rgb(pal(:face))
+
+    c = Canvas.new(m.w, m.h, face) |> Canvas.bevel(0, 0, m.w, m.h, :raised)
+
+    {c, _} =
+      Enum.reduce(Enum.with_index(m.items), {c, 3}, fn {item, i}, {c, y} ->
+        c =
+          case item do
+            :separator ->
+              c |> Canvas.fill(5, y + 3, m.w - 10, 1, Render.rgb(pal(:shadow))) |> Canvas.fill(5, y + 4, m.w - 10, 1, Render.rgb(pal(:hi)))
+
+            {:title, text} ->
+              Canvas.text(c, 8, y + 2, text, Render.rgb(pal(:text)), face, bold: true)
+
+            {:item, label, _, opts} ->
+              hover? = m.hover == i
+              bg = if hover?, do: Render.rgb(pal(:navy)), else: face
+              fg = Render.rgb(if hover?, do: pal(:sel), else: pal(:text))
+              c = Canvas.fill(c, 3, y, m.w - 6, @ctx_row, bg)
+              c = if opts[:check], do: check_mark(c, 8, y + 5, if(hover?, do: pal(:sel), else: pal(:text))), else: c
+              c = if sw = opts[:swatch], do: swatch(c, 22, y + 4, sw), else: c
+              Canvas.text(c, if(opts[:swatch], do: 40, else: 22), y + 2, label, fg, bg, max_w: m.w - 46)
+          end
+
+        {c, y + row_h(item)}
+      end)
+
+    layer(c, m.x, m.y)
+  end
+
+  defp check_mark(c, x, y, color), do: Canvas.art(c, x, y, ["      k", "     kk", "k   kk ", "kk kk  ", " kkk   ", "  k    "], %{"k" => color})
+
+  # A wallpaper's colour (a gradient's two, top and bottom) in a bordered square.
+  defp swatch(c, x, y, colors) do
+    c = Canvas.fill(c, x, y, 12, 12, Render.rgb(pal(:text)))
+
+    case colors do
+      [one] -> Canvas.fill(c, x + 1, y + 1, 10, 10, Render.rgb(one))
+      [top, bottom] -> c |> Canvas.fill(x + 1, y + 1, 10, 5, Render.rgb(top)) |> Canvas.fill(x + 1, y + 6, 10, 5, Render.rgb(bottom))
     end
   end
 
@@ -1088,6 +1227,11 @@ defmodule Lepton.Photon.WM.Classic do
       {:item, _, i} when i != sp.sel -> %{s | spot: %{sp | sel: i}}
       _ -> s
     end
+  end
+
+  def motion(%{context: %{} = m} = s, _info, pos) do
+    hover = case context_hit(s, pos) do {:item, i, _} -> i; _ -> nil end
+    if hover == m.hover, do: s, else: %{s | context: %{m | hover: hover}}
   end
 
   def motion(%{menu: true} = s, _info, pos) do
@@ -1263,19 +1407,20 @@ defmodule Lepton.Photon.WM.Classic do
     sp = s.spot
     items = spot_items(info, sp.query)
     {x, y, w, h} = spot_rect(s, length(items))
-    face = Render.rgb(@face)
-    white = Render.rgb(@white)
-    navy = Render.rgb(@navy)
-    dark = Render.rgb(@dark)
+    face = Render.rgb(pal(:face))
+    white = Render.rgb(pal(:sel))
+    field = Render.rgb(pal(:field))
+    navy = Render.rgb(pal(:navy))
+    dark = Render.rgb(pal(:text))
 
     c =
       Canvas.new(w, h, face)
       |> Canvas.bevel(0, 0, w, h, :raised)
-      |> Canvas.bevel(6, 6, w - 12, 26, :sunken, @white)
+      |> Canvas.bevel(6, 6, w - 12, 26, :sunken, pal(:field))
 
-    shown = if sp.query == "", do: {"Search apps and windows", Render.rgb(@shadow)}, else: {sp.query, dark}
+    shown = if sp.query == "", do: {"Search apps and windows", Render.rgb(pal(:dim))}, else: {sp.query, dark}
     {text, fg} = shown
-    c = Canvas.text(c, 12, 11, text, fg, white, max_w: w - 28)
+    c = Canvas.text(c, 12, 11, text, fg, field, max_w: w - 28)
     caret = 12 + if(sp.query == "", do: 0, else: min(Canvas.text_width(sp.query), w - 30))
     c = Canvas.fill(c, caret, 10, 1, 18, dark)
 
@@ -1283,7 +1428,7 @@ defmodule Lepton.Photon.WM.Classic do
 
     c =
       if items == [] do
-        Canvas.text(c, 12, 36 + 3, "Nothing matches.", Render.rgb(@shadow), face)
+        Canvas.text(c, 12, 36 + 3, "Nothing matches.", Render.rgb(pal(:dim)), face)
       else
         items
         |> Enum.with_index()
@@ -1293,7 +1438,7 @@ defmodule Lepton.Photon.WM.Classic do
           sel? = i == sp.sel
           bg = if sel?, do: navy, else: face
           fg = if sel?, do: white, else: dark
-          dim = if sel?, do: white, else: Render.rgb(@shadow)
+          dim = if sel?, do: white, else: Render.rgb(pal(:dim))
           c = c |> Canvas.fill(4, ry, w - 8, @spot_row_h, bg) |> icon(10, ry + 3, item.kind, 16)
           tag = if match?({:focus, _}, item.action), do: "open", else: ""
           tw = Canvas.text_width(tag)

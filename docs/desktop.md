@@ -250,7 +250,7 @@ Photon with a different window manager, styled after Windows 95:
   maximize or restore); fullscreen (a video's fullscreen button in
   Firefox, or F11) fills the whole display, over the taskbar, until you
   leave it (Esc)
-- a teal desktop with icons for [Firefox](apps.html), the Terminal, the
+- a desktop (teal, or the [wallpaper](#wallpaper-and-dark-mode) you choose) with icons for [Firefox](apps.html), the Terminal, the
   Text Editor (`le`), the [Typst Editor](typst.html), the System Monitor (`top`), the
   [Media Player and Radio](media.html), [Torrents](torrents.html), [IRC](irc.html),
   [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Passwords](passwords.html), the [Camera](camera.html) and **Install PostgreSQL** (which sets up
@@ -259,7 +259,8 @@ Photon with a different window manager, styled after Windows 95:
   off, and becomes **Tor**, showing whether it's on, with **Firefox
   (Tor)** beside it: [Firefox through Tor](tor.html#firefox-through-tor)), and one for each
   [USB drive or SD card](storage.html) that is mounted: double-click one
-  to open it (they fill the left of the screen, then a second column)
+  to open it, or right-click it for **Open** and **Eject** (they fill
+  the left of the screen, then a second column)
 - a **taskbar** with a button for each window (click to bring it to the
   front, click again to minimize it), the Wi-Fi signal (click it to pick
   a network: [Wi-Fi](networking.html#on-the-classic-desktop)), the
@@ -272,7 +273,7 @@ Photon with a different window manager, styled after Windows 95:
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
   manager), [Settings](keyboard.html#settings) (pointer speed, scrolling,
-  Caps Lock, Alt and Cmd), Help and Exit Desktop
+  Caps Lock, Alt and Cmd, dark mode, the wallpaper), Help and Exit Desktop
 - **search** (Ctrl+Alt+Space): type part of a name to find an app or an
   open window (letters in order are enough: `sm` finds System Monitor);
   Up and Down (or Ctrl+P and Ctrl+N) choose, Return or a click opens it,
@@ -281,6 +282,37 @@ Photon with a different window manager, styled after Windows 95:
   (restoring it if minimized) instead of opening a second one. In a VM on
   a Mac, macOS may take Ctrl+Alt+Space first: see
   [Keys and the mouse](#keys-and-the-mouse)
+
+### Wallpaper and dark mode
+
+Right-click the desktop (not an icon) for its menu: the **wallpapers**,
+the one in use checked (plain colours: Teal, Navy, Slate, Black, Forest,
+Plum; gradients: Dusk, Ocean, Sunrise, Night), the newest pictures in
+your `~/Pictures` (once [ffmpeg](media.html) is installed: it shows
+them, scaled to cover the screen), **Dark mode** and **Settings...**.
+Click one to use it. Settings has Dark mode and the wallpaper too
+(←/→ go through the built-in ones), and so do two commands:
+
+    theme dark                        # or: theme light
+    wallpaper ocean                   # wallpaper list: the built-in ones
+    wallpaper ~/Pictures/beach.jpg    # a picture (JPEG, PNG, WebP, ...)
+
+**Dark mode** draws the taskbar, the Start menu, the tray's menus, the
+search, the Japanese candidates and the window frames in dark greys with
+light text; the title bar of the window in use is blue. Programs keep
+their own colours (Firefox follows its own theme; terminal windows are
+already dark). Both settings are the system's, kept across reboots, and
+take effect at once.
+
+<!-- commands: theme wallpaper -->
+
+### Ejecting a drive
+
+Right-click a USB drive's or SD card's icon and choose **Eject**: it is
+written out and unmounted (as `eject` does, see
+[Storage](storage.html#eject-before-you-unplug)), and a notification
+says when it is safe to unplug, or why it couldn't (a program still
+using it: close it first). **Open** opens a terminal there.
 
 ### After a restart
 
@@ -358,7 +390,7 @@ programs leave theirs out.
 - Fonts other than the built-in 8x16 Terminus bitmap font and, for what
   it lacks (Chinese, Japanese, Korean, ...), GNU Unifont's bitmaps.
 - Chinese input ([other languages](keyboard.html), Korean and Japanese
-  work).
+  work, in terminal windows too).
 - GPU acceleration: Photon and programs draw with the CPU (Mesa, OpenGL
   composition and buffers shared with the GPU, `linux-dmabuf`, would come
   first).

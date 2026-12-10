@@ -7,7 +7,7 @@ defmodule Lepton.Photon.Candidates do
   below it.
   """
 
-  alias Lepton.Photon.{Canvas, Render}
+  alias Lepton.Photon.{Canvas, Render, Theme}
 
   @row 20
   @pad 4
@@ -15,10 +15,10 @@ defmodule Lepton.Photon.Candidates do
 
   @doc "The list as a layer at `{x, y}` (its top-left, moved to fit on a `{w, h}` screen)."
   def layer({words, sel, label}, {x, y}, {sw, sh}) do
-    face = Render.rgb("#ffffff")
-    dark = Render.rgb("#000000")
-    dim = Render.rgb("#808080")
-    navy = Render.rgb("#000080")
+    face = Render.rgb(Theme.color(:field))
+    dark = Render.rgb(Theme.color(:text))
+    dim = Render.rgb(Theme.color(:dim))
+    navy = Render.rgb(Theme.color(:navy))
     white = Render.rgb("#ffffff")
 
     words_w = words |> Enum.map(&Canvas.text_width/1) |> Enum.max(fn -> 0 end)

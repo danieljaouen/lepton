@@ -10,6 +10,11 @@ menu opens it as **Settings**. It shows:
 - **Caps Lock**: Caps Lock, or another Ctrl (`keyboard caps`).
 - **Swap Alt and Cmd**: Super (a Mac's Cmd) as Alt, and Alt as Super
   (`keyboard swap-alt`).
+- **Dark mode**: the classic desktop's taskbar, menus and window frames
+  dark (`theme`).
+- **Wallpaper**: the classic desktop's background, one of the built-in
+  colours and gradients (`wallpaper`; a picture: `wallpaper FILE`, or
+  right-click the desktop).
 
 Each change takes effect at once, on the desktop (and, for Caps Lock and
 the Alt keys, the text console), and is kept across reboots.
@@ -18,7 +23,7 @@ the Alt keys, the text console), and is kept across reboots.
 
 - Up and Down (or `j` and `k`, Ctrl+N and Ctrl+P): choose a setting.
 - Left and Right (or `h` and `l`, `-` and `+`): the speed a step slower
-  or faster; the others switch.
+  or faster; the wallpaper the one before or after; the others switch.
 - Enter or Space: the speed a step faster; the others switch.
 - A click: on a setting switches it; on the speed bar, sets the speed
   there.
@@ -30,4 +35,4 @@ the Alt keys, the text console), and is kept across reboots.
 
 ## SEE ALSO
 
-mouse(1), keyboard(1), classic(1)
+mouse(1), keyboard(1), theme(1), wallpaper(1), classic(1)

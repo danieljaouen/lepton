@@ -30,6 +30,12 @@ HE, ...); click it for the menu of input sources, each named in its own
 language (English, 日本語, עברית, 한국어, ...), and pick one to type with
 it (see keyboard(1)).
 
+Right-click the desktop for its menu: the wallpapers (colours,
+gradients and the newest pictures in `~/Pictures`), Dark mode and
+Settings (see wallpaper(1), theme(1)). Right-click a drive's icon for
+Open and Eject: Eject unmounts it, as eject(1) does, and a notification
+says when it is safe to unplug.
+
 The keys of `photon` work here too. Exit Desktop in the Start menu, or
 Ctrl+Alt+Backspace, returns to the console.
 
@@ -48,4 +54,4 @@ desktop yourself keeps nothing.
 
 ## SEE ALSO
 
-photon(1), keyboard(1), firefox(1), top(1), https://trylepton.app/docs/desktop.html#the-classic-desktop
+photon(1), theme(1), wallpaper(1), settings(1), eject(1), keyboard(1), firefox(1), top(1), https://trylepton.app/docs/desktop.html#the-classic-desktop

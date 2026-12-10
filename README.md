@@ -244,9 +244,9 @@ about as long as on the Mac; see docs/virtual-machines.md.
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
-Current results: 857 tests, 0 failures inside the VM (run from the live
+Current results: 860 tests, 0 failures inside the VM (run from the live
 ISO; the 27 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 831 tests plus 53 excluded (native/network) on the host.
+host-only), and 834 tests plus 53 excluded (native/network) on the host.
 
 ## Version updates
 
@@ -329,6 +329,7 @@ lib/lepton/            the operating system
   keyboard.ex hangul.ex           input sources (keyboard layouts, Korean, Japanese) and the Hangul composer
   japanese.ex japanese/ kana.ex   Japanese: romaji to kana, kanji conversion (SKK's dictionary)
   visual.ex                       text in drawing order for the desktop (marks, Arabic joining, right to left)
+  look.ex                         the classic desktop's look: dark mode (photon/theme.ex) and wallpapers
   apps.ex alpine.ex fd.ex         native apps (Firefox) from Alpine packages; the NIF: close, ioctl
   run_as.ex                       running native programs as the logged-in user
   man.ex pager.ex                 man (pages from man/), less, top

@@ -662,7 +662,7 @@ defmodule Lepton.PhotonTest do
     assert moved.(wide, 10) == 20.0
   end
 
-  test "settings: one screen for the pointer's speed, scrolling, Caps Lock and Alt/Cmd; keys and clicks change them" do
+  test "settings: one screen for the pointer's speed, scrolling, Caps Lock, Alt/Cmd, dark mode and the wallpaper; keys and clicks change them" do
     alias Lepton.Settings
     v = Settings.values(%{speed: 5, scroll: :natural, caps: :lock, swap_alt: false})
     st = %{sel: 0}
@@ -682,8 +682,15 @@ defmodule Lepton.PhotonTest do
     assert {_, {:caps, :ctrl}} = Settings.key(st2, "<left>", v)
     {st3, nil} = Settings.key(st2, "<down>", v)
     assert {_, {:swap_alt, true}} = Settings.key(st3, "SPC", v)
-    assert {^st3, nil} = Settings.key(st3, "<down>", v)
     assert {_, {:swap_alt, false}} = Settings.key(st3, "RET", %{v | swap_alt: true})
+    # Dark mode switches; the wallpaper goes through the built-in ones, both ways.
+    {st4, nil} = Settings.key(st3, "<down>", v)
+    assert {_, {:dark, true}} = Settings.key(st4, "RET", v)
+    {st5, nil} = Settings.key(st4, "<down>", v)
+    assert {_, {:wallpaper, "navy"}} = Settings.key(st5, "<right>", v)
+    assert {_, {:wallpaper, "night"}} = Settings.key(st5, "<left>", v)
+    assert {_, {:wallpaper, "teal"}} = Settings.key(st5, "<right>", %{v | wallpaper: "/home/me/a.jpg"})
+    assert {^st5, nil} = Settings.key(st5, "<down>", v)
     # A click on a row chooses it and switches it.
     assert {%{sel: 2}, {:caps, :ctrl}} = Settings.key(st, {:mouse, :press, :left, 5, 4, ""}, v)
     assert :quit = Settings.key(st, "q", v)
@@ -695,6 +702,8 @@ defmodule Lepton.PhotonTest do
     assert text =~ "\e[7m  Scrolling             Natural"
     assert text =~ "Caps Lock             Ctrl"
     assert text =~ "Swap Alt and Cmd      Off"
+    assert text =~ "Dark mode             Off"
+    assert text =~ "Wallpaper             ◀ Teal ▶"
 
     # It needs a terminal (without one, the commands set the same things).
     assert {_, 2} = sh("settings")
@@ -2400,5 +2409,178 @@ defmodule Lepton.PhotonTest do
     Lepton.FD.close(buf_fd)
     {_c, _} = Client.roundtrip(c)
     assert Process.alive?(ph)
+  end
+
+  test "terminal windows compose Korean and Japanese: the preedit at the cursor, the candidates under it" do
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("termime"))
+    Lepton.Japanese.Dict.forget()
+    Lepton.Japanese.Dict.put(%{"にほんご" => ["日本語"]}, %{})
+
+    on_exit(fn ->
+      Lepton.Keyboard.set_sources(["us"])
+      Lepton.Japanese.Dict.forget()
+      System.delete_env("LEPTON_STATE_DIR")
+    end)
+
+    {:ok, _} = Lepton.Keyboard.set_sources(["ko", "ja", "us"])
+    {:ok, _} = Lepton.Keyboard.use("ko")
+    {ph, _out, env} = start_photon()
+    {:ok, term} = Photon.Term.start(env: env, user: "root", size: {10, 40})
+    assert eventually(fn -> match?([%{app_id: "lepton.term", focused: true}], Photon.info(ph).windows) end)
+    assert eventually(fn -> :sys.get_state(term).shell != nil and String.trim(Lepton.Screen.text(:sys.get_state(term).screen)) != "" end)
+    type = fn codes -> for code <- codes, down <- [true, false], do: Photon.input(ph, {:key, code, down}) end
+    screen = fn -> Lepton.Screen.text(:sys.get_state(term).screen) end
+
+    # g k s: 한, composing (shown at the cursor, not yet typed); g k s again: 한 typed, 한 composing.
+    type.([34, 37, 31])
+    assert eventually(fn -> match?({"한", _, _}, :sys.get_state(term).preedit) end)
+    refute screen.() =~ "한"
+    type.([34, 37, 31, 57])
+    assert eventually(fn -> screen.() =~ "❯ 한한" and :sys.get_state(term).preedit == nil end), inspect({screen.(), :sys.get_state(term).preedit})
+
+    # Japanese: n i h o n g o, Space: 日本語 (the word reversed while converting); Return types it.
+    {:ok, _} = Lepton.Keyboard.use("ja")
+    Photon.sync(ph)
+    type.([49, 23, 35, 24, 49, 34, 24])
+    assert eventually(fn -> :sys.get_state(term).preedit == {"にほんご", 12, 12} end)
+    type.([57])
+    assert eventually(fn -> :sys.get_state(term).preedit == {"日本語", 0, 9} end)
+    # The preedit's cells: on their background, the converted word reversed, two columns each.
+    cells = Photon.Term.preedit_cells({"日本語", 0, 9}, {3, 1}, 40, 10)
+    assert cells[{3, 1}] == {"日", "7"} and cells[{4, 1}] == {"", "7"} and cells[{7, 1}] == {"語", "7"}
+    assert Photon.Term.preedit_cells({"にほ", 6, 6}, {39, 1}, 40, 10)[{0, 2}] |> elem(0) == "に"
+    # Space again: the candidates, under the terminal's cursor.
+    type.([57])
+    Photon.sync(ph)
+    st = :sys.get_state(ph)
+    t = :sys.get_state(term)
+    [w] = Enum.filter(st.windows, &(&1.kind == :toplevel))
+    {dx, dy} = Render.content_origin(w.x, w.y)
+    assert %{x: x, y: y} = st.ime_layer
+    assert {x, y} == {dx + 4 + t.screen.x * t.cw, dy + 4 + (t.screen.y + 1) * t.ch + 2}
+    type.([28])
+    assert eventually(fn -> screen.() =~ "にほんご" and :sys.get_state(term).preedit == nil end)
+    GenServer.stop(term)
+  end
+
+  test "the look: dark mode and wallpapers, kept; Photon draws the classic desktop in them" do
+    alias Lepton.Look
+    alias Lepton.Photon.Theme
+
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("look"))
+    Look.reload()
+
+    on_exit(fn ->
+      System.put_env("LEPTON_STATE_DIR", tmp_dir("look"))
+      Look.set_theme(:light)
+      Look.set_wallpaper("teal")
+      System.delete_env("LEPTON_STATE_DIR")
+      Look.reload()
+    end)
+
+    assert Look.state() == %{theme: :light, wallpaper: "teal"}
+    {ph, out, _env} = start_photon(wm: "classic")
+    Photon.sync(ph)
+    assert Output.read(out, 600, 10, 1, 1) == Render.rgb("#008080")
+
+    # The wallpaper: kept in the state directory, and Photon draws it.
+    assert {:ok, %{wallpaper: "dusk"}} = Look.set_wallpaper("dusk")
+    assert File.read!(Lepton.Persist.state_path("look")) =~ "wallpaper dusk"
+    assert eventually(fn -> Photon.sync(ph); Output.read(out, 600, 0, 1, 1) == Render.rgb("#2b1055") end)
+    assert {:error, _} = Look.set_wallpaper("nonesuch")
+    assert {:error, _} = Look.set_wallpaper("/nonexistent.jpg")
+    assert Look.state().wallpaper == "dusk"
+    # A gradient: the top colour, then the bottom's.
+    rows = Look.rows("ocean", 4, 101)
+    assert binary_part(rows.(0), 0, 4) == Render.rgb("#0f2027") and binary_part(rows.(100), 0, 4) == Render.rgb("#2c7a8c")
+
+    # Dark mode: the taskbar's face turns dark, in Photon; it is kept too.
+    face = fn -> Output.read(out, 300, 399 - 10, 1, 1) end
+    assert face.() == Render.rgb("#c0c0c0")
+    {:ok, %{theme: :dark}} = Look.set_theme(:dark)
+    assert eventually(fn -> Photon.sync(ph); face.() == Render.rgb("#2d2d30") end)
+    assert File.read!(Lepton.Persist.state_path("look")) =~ "theme dark"
+    Look.reload()
+    assert Look.dark?()
+
+    # The process drawing chooses: Canvas's bevels follow it.
+    Theme.use(:dark)
+    assert Theme.color(:text) == "#e8e8e8"
+    c = Lepton.Photon.Canvas.new(6, 6, Render.rgb("#000000")) |> Lepton.Photon.Canvas.bevel(0, 0, 6, 6, :raised)
+    assert binary_part(elem(c.rows, 2), 8, 4) == Render.rgb("#2d2d30")
+    Theme.use(:light)
+
+    # Settings and the commands set the same.
+    assert {"light\n", 0} = (Look.set_theme(:light); sh("theme")) |> then(fn {o, s} -> {String.replace(o, ~r/ \(.*/, ""), s} end)
+    assert {_, 0} = sh("theme dark")
+    assert Look.dark?()
+    assert {_, 0} = sh("wallpaper forest")
+    assert Look.state().wallpaper == "forest"
+    assert {out_list, 0} = sh("wallpaper list")
+    assert out_list =~ "* forest" and out_list =~ "sunrise"
+    assert {_, 1} = sh("wallpaper nonesuch")
+    assert {_, 2} = sh("theme blue")
+  end
+
+  test "the classic desktop's right-click menus: wallpapers and dark mode on the desktop, Eject on a drive" do
+    alias Lepton.Photon.WM.Classic
+
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("ctxlook"))
+    Lepton.Look.reload()
+    prev = :persistent_term.get({Lepton.Media, :mounted}, [])
+    :persistent_term.put({Lepton.Media, :mounted}, [%{dir: "/media/STICK"}])
+
+    on_exit(fn ->
+      :persistent_term.put({Lepton.Media, :mounted}, prev)
+      System.delete_env("LEPTON_STATE_DIR")
+      Lepton.Look.reload()
+    end)
+
+    s = Classic.init(1280, 800, {1280, 800})
+
+    # The empty desktop: the wallpapers (the one in use checked), Dark mode, Settings.
+    {s1, []} = Classic.desktop_menu(s, [], {1000, 100})
+    assert %{x: 1000, y: 100, items: [{:title, "Wallpaper"} | _] = items} = s1.context
+    assert {:item, "Teal", {:wallpaper, "teal"}, opts} = Enum.at(items, 1)
+    assert opts[:check] and opts[:swatch] == ["#008080"]
+    assert Enum.any?(items, &match?({:item, "Dark mode", {:theme, :dark}, _}, &1))
+    assert {_below, above} = Classic.layers(s1, [])
+    assert length(above) == 2
+
+    # Near the right and bottom edges it opens to the left and up.
+    {edge, []} = Classic.desktop_menu(s, [], {1270, 790})
+    assert edge.context.x + edge.context.w <= 1280 and edge.context.y + edge.context.h <= 800 - 28
+
+    # Hovering highlights; a click on Dusk chooses it; outside closes, and the click goes on.
+    row = fn i -> {1010, 100 + 3 + 20 * i + 5} end
+    assert %{context: %{hover: 7}} = Classic.motion(s1, [], row.(7))
+    assert {:handled, %{context: nil}, [{:wallpaper, "dusk"}]} = Classic.click(s1, [], row.(7), 0x110, false)
+    assert {_, %{context: nil}, _} = Classic.click(s1, [], {300, 780}, 0x110, false)
+
+    # A drive's icon: Open and Eject.
+    {below, _} = Classic.layers(s, [])
+    i = length(below) - 1
+    {x, y, _, _} = Classic.icon_rect(i, 800)
+    {s2, []} = Classic.desktop_menu(s, [], {x + 10, y + 10})
+    assert s2.selected == i
+    assert [{:item, "Open", {:spawn, _}, _}, {:item, "Eject", {:eject, "/media/STICK"}, _}] = s2.context.items
+    assert {:handled, _, [{:eject, "/media/STICK"}]} = Classic.click(s2, [], {s2.context.x + 10, s2.context.y + 3 + 20 + 5}, 0x110, false)
+
+    # In Photon: a right-click on the desktop opens the menu; Dark mode turns it dark.
+    {ph, out, _env} = start_photon(wm: "classic", size: {1280, 800})
+    Photon.input(ph, {:abs_px, 1000, 100, 0})
+    Photon.input(ph, {:button, 0x111, true})
+    Photon.input(ph, {:button, 0x111, false})
+    Photon.sync(ph)
+    m = :sys.get_state(ph).wm_state.context
+    assert m != nil
+    dark = Enum.find_index(m.items, &match?({:item, "Dark mode", _, _}, &1))
+    y = m.y + 3 + Enum.reduce(Enum.take(m.items, dark), 0, fn :separator, h -> h + 8; _, h -> h + 20 end) + 5
+    Photon.input(ph, {:abs_px, m.x + 20, y, 0})
+    Photon.input(ph, {:button, 0x110, true})
+    Photon.input(ph, {:button, 0x110, false})
+    assert eventually(fn -> Lepton.Look.dark?() end)
+    assert eventually(fn -> Photon.sync(ph); Output.read(out, 300, 799 - 10, 1, 1) == Render.rgb("#2d2d30") end)
+    Lepton.Look.set_theme(:light)
   end
 end

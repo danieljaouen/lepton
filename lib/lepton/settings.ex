@@ -8,7 +8,9 @@ defmodule Lepton.Settings do
     * the pointer's speed, 1 to 10 (`mouse speed`);
     * scrolling, natural or traditional (`mouse scroll`);
     * Caps Lock as another Ctrl (`keyboard caps`);
-    * Alt and Super (a Mac's Cmd) swapped (`keyboard swap-alt`).
+    * Alt and Super (a Mac's Cmd) swapped (`keyboard swap-alt`);
+    * the classic desktop's dark mode (`theme`) and wallpaper
+      (`wallpaper`), which `Lepton.Look` keeps.
 
   `key/3` (what a key does) is pure; `run/1` reads keys and applies what
   they change.
@@ -16,7 +18,7 @@ defmodule Lepton.Settings do
 
   alias Lepton.{Keyboard, TTY}
 
-  @items [:speed, :scroll, :caps, :swap_alt]
+  @items [:speed, :scroll, :caps, :swap_alt, :dark, :wallpaper]
   # Where the items' lines start (screen rows, from 0), the labels' width,
   # and the column of the speed bar's first cell.
   @first 2
@@ -25,7 +27,7 @@ defmodule Lepton.Settings do
 
   def main(_args, ctx) do
     if ctx.tty == nil do
-      Lepton.IO.err(ctx, "settings: needs a terminal (without one: mouse speed N, mouse scroll ..., keyboard caps ..., keyboard swap-alt ...)")
+      Lepton.IO.err(ctx, "settings: needs a terminal (without one: mouse speed N, mouse scroll ..., keyboard caps ..., keyboard swap-alt ..., theme ..., wallpaper ...)")
       2
     else
       run(ctx)
@@ -47,7 +49,7 @@ defmodule Lepton.Settings do
   end
 
   defp loop(st) do
-    values = values(Keyboard.state())
+    values = values(Keyboard.state(), Lepton.Look.state())
     {_rows, cols} = TTY.size(st.tty)
     TTY.write(st.tty, ["\e[H\e[2J", Enum.join(lines(st.sel, values, cols), "\r\n")])
 
@@ -68,15 +70,21 @@ defmodule Lepton.Settings do
   defp apply_change({:scroll, how}), do: Keyboard.set_scroll(how)
   defp apply_change({:caps, caps}), do: Keyboard.set_caps(caps)
   defp apply_change({:swap_alt, on?}), do: Keyboard.set_swap_alt(on?)
+  defp apply_change({:dark, on?}), do: Lepton.Look.set_theme(if(on?, do: :dark, else: :light))
+  defp apply_change({:wallpaper, id}), do: Lepton.Look.set_wallpaper(id)
 
   @doc false
-  # The settings shown, from Lepton.Keyboard's state.
-  def values(kb), do: %{speed: Map.get(kb, :speed, 5), scroll: Map.get(kb, :scroll, :natural), caps: Map.get(kb, :caps, :lock), swap_alt: Map.get(kb, :swap_alt, false)}
+  # The settings shown, from Lepton.Keyboard's state and Lepton.Look's.
+  def values(kb, look \\ %{theme: :light, wallpaper: "teal"}) do
+    %{speed: Map.get(kb, :speed, 5), scroll: Map.get(kb, :scroll, :natural), caps: Map.get(kb, :caps, :lock), swap_alt: Map.get(kb, :swap_alt, false),
+      dark: look.theme == :dark, wallpaper: look.wallpaper}
+  end
 
   @doc """
   What a key does, given `values` (`values/1`): `:quit`, or `{st, change}`
   where `change` is nil or the setting to make (`{:speed, 7}`,
-  `{:scroll, :traditional}`, `{:caps, :ctrl}`, `{:swap_alt, true}`).
+  `{:scroll, :traditional}`, `{:caps, :ctrl}`, `{:swap_alt, true}`,
+  `{:dark, true}`, `{:wallpaper, "dusk"}`).
   """
   def key(st, k, values) do
     item = Enum.at(@items, st.sel)
@@ -121,6 +129,14 @@ defmodule Lepton.Settings do
   defp change(:scroll, _d, %{scroll: s}), do: {:scroll, if(s == :natural, do: :traditional, else: :natural)}
   defp change(:caps, _d, %{caps: c}), do: {:caps, if(c == :ctrl, do: :lock, else: :ctrl)}
   defp change(:swap_alt, _d, %{swap_alt: on?}), do: {:swap_alt, not on?}
+  defp change(:dark, _d, %{dark: on?}), do: {:dark, not on?}
+
+  # The built-in wallpapers in turn (from a picture: the first or the last).
+  defp change(:wallpaper, d, %{wallpaper: w}) do
+    ids = Enum.map(Lepton.Look.wallpapers(), &elem(&1, 0))
+    i = Enum.find_index(ids, &(&1 == w)) || if(d > 0, do: -1, else: 0)
+    {:wallpaper, Enum.at(ids, rem(i + d + length(ids), length(ids)))}
+  end
 
   # -- drawing ----------------------------------------------------------------------------------
 
@@ -142,9 +158,13 @@ defmodule Lepton.Settings do
   defp row(:scroll, %{scroll: s}), do: {"Scrolling", if(s == :natural, do: "Natural (as on a Mac)", else: "Traditional")}
   defp row(:caps, %{caps: c}), do: {"Caps Lock", if(c == :ctrl, do: "Ctrl", else: "Caps Lock")}
   defp row(:swap_alt, %{swap_alt: on?}), do: {"Swap Alt and Cmd", if(on?, do: "On (Cmd is Alt)", else: "Off")}
+  defp row(:dark, %{dark: on?}), do: {"Dark mode", if(on?, do: "On", else: "Off")}
+  defp row(:wallpaper, %{wallpaper: w}), do: {"Wallpaper", "◀ " <> Lepton.Look.wallpaper_name(w) <> " ▶"}
 
   defp about(:speed), do: "How fast the pointer moves, for the mouse and the touchpad (faster on a wide display)."
   defp about(:scroll), do: "Natural: the content follows your fingers. Traditional: the wheel moves the view."
   defp about(:caps), do: "Ctrl: Caps Lock is another Ctrl, on the desktop and the console."
+  defp about(:dark), do: "On: the classic desktop's taskbar, menus and window frames are dark."
+  defp about(:wallpaper), do: "The desktop's background; for a picture: right-click the desktop, or wallpaper FILE."
   defp about(:swap_alt), do: "On: Super (a Mac's Cmd) is Alt and Alt is Super, so Cmd sits where Alt does on a PC."
 end

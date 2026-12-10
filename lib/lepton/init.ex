@@ -107,6 +107,7 @@ defmodule Lepton.Init do
       # Services that started before the data partition read their settings again.
       Lepton.Sound.reload()
       Lepton.Keyboard.reload()
+      Lepton.Look.reload()
       Lepton.Wifi.reload()
       Lepton.Users.sync_etc()
       # Packages installed as apps: their settings files /etc lacks (Lepton.Apps.Packages)

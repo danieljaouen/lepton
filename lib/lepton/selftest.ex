@@ -185,6 +185,7 @@ defmodule Lepton.TestHelpers do
 
     try do
       Lepton.Keyboard.reload()
+      Lepton.Look.reload()
     after
       if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
     end

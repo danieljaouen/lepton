@@ -40,27 +40,24 @@ defmodule Lepton.Photon.Canvas do
   @doc "Draw rows of pixels with their top-left at `{x, y}`."
   def blit(c, x, y, rows), do: rows |> Enum.with_index() |> Enum.reduce(c, fn {row, i}, c -> put(c, x, y + i, row) end)
 
-  @face "#c0c0c0"
-  @light "#dfdfdf"
-  @white "#ffffff"
-  @shadow "#808080"
-  @dark "#000000"
+  # The bevels' colours: the theme of the process drawing (Lepton.Photon.Theme).
+  defp t(role), do: Lepton.Photon.Theme.color(role)
 
   @doc """
   A 3D box: `:raised` (buttons, windows), `:sunken` (fields, pressed
   buttons) or `:pressed` (a pushed button: one dark line).
   """
-  def bevel(c, x, y, w, h, style, face \\ @face) do
+  def bevel(c, x, y, w, h, style, face \\ nil) do
     {tl1, tl2, br2, br1} =
       case style do
-        :raised -> {@white, @light, @shadow, @dark}
-        :sunken -> {@shadow, @dark, @light, @white}
-        :pressed -> {@dark, @shadow, @face, @white}
-        :thin_sunken -> {@shadow, nil, nil, @white}
-        :thin_raised -> {@white, nil, nil, @shadow}
+        :raised -> {t(:hi), t(:light), t(:shadow), t(:dark)}
+        :sunken -> {t(:shadow), t(:dark), t(:light), t(:hi)}
+        :pressed -> {t(:dark), t(:shadow), t(:face), t(:hi)}
+        :thin_sunken -> {t(:shadow), nil, nil, t(:hi)}
+        :thin_raised -> {t(:hi), nil, nil, t(:shadow)}
       end
 
-    c = fill(c, x, y, w, h, Render.rgb(face))
+    c = fill(c, x, y, w, h, Render.rgb(face || t(:face)))
     c = line(c, x, y, w, h, tl1, br1, 0)
     if tl2, do: line(c, x, y, w, h, tl2, br2, 1), else: c
   end

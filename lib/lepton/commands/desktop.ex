@@ -42,6 +42,60 @@ defmodule Lepton.Commands.Desktop do
     keyboard(args, ctx)
   end
 
+  defcmd "theme", "the classic desktop's theme: light (Windows 95's greys) or dark",
+    usage: "theme [light | dark]" do
+    case args do
+      [] ->
+        IO.puts(ctx, "#{Lepton.Look.state().theme} (theme dark or theme light to change it)")
+        0
+
+      [t] when t in ["light", "dark"] ->
+        {:ok, _} = Lepton.Look.set_theme(String.to_atom(t))
+        0
+
+      _ ->
+        IO.err(ctx, "usage: theme [light | dark]")
+        2
+    end
+  end
+
+  defcmd "wallpaper", "the classic desktop's wallpaper: a built-in colour or gradient, or a picture",
+    usage: "wallpaper [list | NAME | FILE]" do
+    case args do
+      [] ->
+        IO.puts(ctx, Lepton.Look.wallpaper_name(Lepton.Look.state().wallpaper))
+        0
+
+      ["list"] ->
+        current = Lepton.Look.state().wallpaper
+        for {id, name, kind} <- Lepton.Look.wallpapers() do
+          what = case kind do {:color, c} -> c; {:gradient, a, b} -> "#{a} to #{b}" end
+          IO.puts(ctx, "#{if id == current, do: "*", else: " "} #{String.pad_trailing(id, 8)} #{String.pad_trailing(name, 8)} #{what}")
+        end
+        0
+
+      [arg] ->
+        path = Path.expand(arg, ctx.cwd)
+        target = if Lepton.Look.picture?(arg), do: path, else: arg
+
+        cond do
+          Lepton.Look.picture?(arg) and Lepton.Users.check_read(ctx, path) != :ok ->
+            IO.err(ctx, "wallpaper: #{arg}: cannot read it")
+            1
+
+          true ->
+            case Lepton.Look.set_wallpaper(target) do
+              {:ok, _} -> 0
+              {:error, why} -> (IO.err(ctx, "wallpaper: " <> why); 1)
+            end
+        end
+
+      _ ->
+        IO.err(ctx, "usage: wallpaper [list | NAME | FILE]")
+        2
+    end
+  end
+
   defcmd "notify-send", "show a notification on the desktop (a title, and text under it)",
     usage: "notify-send [-u low|normal|critical] [-t MS] [-a APP] [-r ID] [-p] [-w] TITLE [TEXT]" do
     notify_send(args, ctx)
@@ -979,7 +1033,7 @@ defmodule Lepton.Commands.Desktop do
       keep = fn wins -> save_windows(ctx, wins) end
       # PHOTON_KMS=0: the displays through their framebuffer devices, as before 1.69
       kms = ctx.env["PHOTON_KMS"] not in ["0", "no", "off"]
-      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep, kms: kms]
+      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep, kms: kms, pictures: Path.join(Lepton.Ctx.home(ctx), "Pictures")]
 
       case Photon.start(opts) do
         {:ok, pid} ->

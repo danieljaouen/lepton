@@ -34,9 +34,9 @@ The sources:
 
 Korean and Japanese compose in programs that take composed text
 (Firefox and other GTK programs, through Wayland's text-input
-protocol). In Lepton's own windows (terminal windows, `le`) the keys
-stay English: they don't take composed text yet. The other layouts type
-in every window, and terminal windows show their text (Unifont's
+protocol) and in Lepton's terminal windows, which show what is being
+composed at the cursor (so the shell and `le` get Hangul, kana and
+kanji). The other layouts type in every window, and terminal windows show their text (Unifont's
 glyphs, where Terminus has none).
 
 Caps Lock can be another Ctrl (`keyboard caps ctrl`), on the desktop

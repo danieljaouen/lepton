@@ -384,6 +384,10 @@ defmodule Lepton.Photon do
 
         kb = Lepton.Keyboard.state()
         Lepton.Keyboard.watch(me)
+        # The classic desktop's theme and wallpaper (Lepton.Look); the Pictures offered as wallpapers.
+        Lepton.Photon.Theme.use(Lepton.Look.state().theme)
+        Lepton.Look.watch(me)
+        if opts[:pictures], do: Process.put(:lepton_pictures, opts[:pictures])
 
         st = %__MODULE__{
           output: screen,
@@ -667,6 +671,25 @@ defmodule Lepton.Photon do
 
   def handle_info({:keyboard, kb}, st), do: {:noreply, set_keyboard(st, kb)}
   def handle_info(:ime_fetched, st), do: {:noreply, %{st | ime_fetching: false}}
+
+  # The theme or the wallpaper changed: the desktop, the taskbar and the frames are drawn again.
+  # (the wallpaper in a process of its own: a picture takes ffmpeg a moment)
+  def handle_info({:look, look}, st) do
+    Lepton.Photon.Theme.use(look.theme)
+    me = self()
+    {wm, wm_state} = {st.wm, st.wm_state}
+    spawn(fn -> send(me, {:background, look.wallpaper, wm.background(wm_state)}) end)
+    st = Enum.reduce(st.windows, %{st | wm_sig: nil}, fn w, st -> if w.kind == :toplevel, do: redecorate(st, w.key), else: st end)
+    {:noreply, damage(st, {0, 0, st.output.width, st.output.height})}
+  end
+
+  # (the icons too: drawn on the wallpaper)
+  # (one made for a wallpaper chosen since is dropped: a picture takes longer than a colour)
+  def handle_info({:background, wallpaper, bg}, st) do
+    if wallpaper == Lepton.Look.state().wallpaper,
+      do: {:noreply, damage(%{st | background: bg, wm_sig: nil}, {0, 0, st.output.width, st.output.height})},
+      else: {:noreply, st}
+  end
 
   def handle_info({:clipboard, text}, st) do
     if text == st.selection_text,
@@ -2480,7 +2503,12 @@ defmodule Lepton.Photon do
         case under_pointer(st) do
           nil ->
             st = dismiss_popups(st, nil)
-            {wm_state, actions} = st.wm.desktop_click(st.wm_state, wm_info(st), st.pointer, double?)
+
+            {wm_state, actions} =
+              if code == @btn_right and function_exported?(st.wm, :desktop_menu, 3),
+                do: st.wm.desktop_menu(st.wm_state, wm_info(st), st.pointer),
+                else: st.wm.desktop_click(st.wm_state, wm_info(st), st.pointer, double?)
+
             run_actions(%{st | wm_state: wm_state}, actions)
 
           {w, part, _pos} ->
@@ -2536,8 +2564,45 @@ defmodule Lepton.Photon do
       {:spawn, opts}, st -> launch(st, opts)
       {:type, text}, st -> type_text(st, text)
       {:keyboard, id}, st -> pick_source(st, id)
+      {:wallpaper, id}, st -> look(st, "Wallpaper", fn -> Lepton.Look.set_wallpaper(id) end)
+      {:theme, theme}, st -> look(st, "Dark mode", fn -> Lepton.Look.set_theme(theme) end)
+      {:eject, dir}, st -> eject(st, dir)
       :quit, st -> run_binding(st, :quit)
     end)
+  end
+
+  # The theme or wallpaper chosen on the desktop, set from a process of its
+  # own (a picture is decoded meanwhile); Lepton.Look tells Photon, which
+  # draws it all again. A notice says why not, when it can't be.
+  defp look(st, what, set) do
+    me = self()
+
+    spawn(fn ->
+      case set.() do
+        {:error, why} -> send(me, {:notify, what <> ": " <> why, [], nil})
+        _ -> :ok
+      end
+    end)
+
+    st
+  end
+
+  # A drive's Eject (its desktop icon's menu): synced and unmounted, in a
+  # process of its own; a notice says it is safe to remove, or why not.
+  defp eject(st, dir) do
+    me = self()
+
+    spawn(fn ->
+      msg =
+        case Lepton.Media.eject(dir) do
+          {:ok, _} -> Path.basename(dir) <> " ejected: you can remove it now."
+          {:error, why} -> "Eject: " <> why
+        end
+
+      send(me, {:notify, msg, [], nil})
+    end)
+
+    st
   end
 
   # A source picked in the taskbar's keyboard menu: used, after adding it
@@ -2559,10 +2624,7 @@ defmodule Lepton.Photon do
     inputs =
       case st.keyboard_focus do
         {sock, _} ->
-          case enabled_inputs(st, sock) do
-            [] -> if st.clients[sock].lepton, do: Enum.map(text_inputs(st, sock), &{sock, &1}), else: []
-            ids -> Enum.map(ids, &{sock, &1})
-          end
+          Enum.map(compose_inputs(st, sock), &{sock, &1})
 
         nil ->
           []
@@ -3125,11 +3187,21 @@ defmodule Lepton.Photon do
   defp text_inputs(st, sock), do: objects_of(st, sock, "zwp_text_input_v3")
   defp enabled_inputs(st, sock), do: Enum.filter(text_inputs(st, sock), &st.clients[sock].objects[&1].data.enabled)
 
+  # The text inputs composed text goes to: those turned on, or a Lepton
+  # terminal window's (it takes text without turning a field on, and
+  # shows the preedit at its cursor: Lepton.Photon.Term).
+  defp compose_inputs(st, sock) do
+    case enabled_inputs(st, sock) do
+      [] -> if st.clients[sock].lepton, do: text_inputs(st, sock), else: []
+      ids -> ids
+    end
+  end
+
   # Korean and Japanese compose when the focused program has a text field
-  # on; elsewhere (shortcuts, Lepton's own windows) the keys are the US ones.
+  # on, and in terminal windows; elsewhere (shortcuts) the keys are the US ones.
   defp composing?(st) do
     case st.keyboard_focus do
-      {sock, _} -> Lepton.Keyboard.ime(st.kb.current) != nil and Map.get(st.kb, :native, true) and enabled_inputs(st, sock) != []
+      {sock, _} -> Lepton.Keyboard.ime(st.kb.current) != nil and Map.get(st.kb, :native, true) and compose_inputs(st, sock) != []
       nil -> false
     end
   end
@@ -3221,7 +3293,8 @@ defmodule Lepton.Photon do
         _ -> nil
       end
 
-    if layer == st.ime_layer, do: st, else: %{st | ime_layer: nil} |> damage_overlays() |> Map.put(:ime_layer, layer) |> damage_overlays() |> schedule()
+    # (where the old list was, and where the new one is, drawn again)
+    if layer == st.ime_layer, do: st, else: st |> damage_overlays() |> Map.put(:ime_layer, layer) |> damage_overlays() |> schedule()
   end
 
   # Below the text field's cursor (as the program said, set_cursor_rectangle),
@@ -3232,7 +3305,7 @@ defmodule Lepton.Photon do
       {ox, oy} = content_origin(st, win)
       {gx, gy} = geometry_origin(s)
 
-      case Enum.find_value(enabled_inputs(st, sock), &st.clients[sock].objects[&1].data[:rect]) do
+      case Enum.find_value(compose_inputs(st, sock), &st.clients[sock].objects[&1].data[:rect]) do
         {x, y, _w, h} -> {ox - gx + x, oy - gy + y + h + 2}
         nil -> {ox + 16, oy + 32}
       end
@@ -3251,7 +3324,7 @@ defmodule Lepton.Photon do
         p -> {p, byte_size(p), byte_size(p)}
       end
 
-    for id <- enabled_inputs(st, sock) do
+    for id <- compose_inputs(st, sock) do
       if done != "", do: emit(st, sock, id, "zwp_text_input_v3", :commit_string, [done])
       emit(st, sock, id, "zwp_text_input_v3", :preedit_string, [text, from, to])
       emit(st, sock, id, "zwp_text_input_v3", :done, [st.clients[sock].objects[id].data.commits])

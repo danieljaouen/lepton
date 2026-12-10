@@ -8,8 +8,12 @@ defmodule Lepton.Photon.Term do
   Only rows that changed are redrawn and damaged. Keys arrive as Linux key
   codes and are turned into terminal input through the US keymap
   (`Lepton.Wayland.Keymap`), with key repeat done here as the protocol
-  expects. Text the desktop types (the emoji picker) comes as
-  text-input v3's commit_string, without a text field turned on. The
+  expects. Text the desktop types (the emoji picker; Korean and Japanese
+  composed) comes as text-input v3's commit_string, without a text field
+  turned on; what is being composed (the preedit) is drawn at the
+  cursor, on a lighter background, the word being converted reversed,
+  and the cursor's place is told (set_cursor_rectangle) so the Japanese
+  candidates open under it. The
   window resizes in whole cells. Closing the window ends the
   shell; the shell exiting closes the window.
 
@@ -87,7 +91,7 @@ defmodule Lepton.Photon.Term do
     {c, wm} = Client.bind(c, "xdg_wm_base", 1)
     {c, seat} = if Map.has_key?(globals, "wl_seat"), do: Client.bind(c, "wl_seat", 5), else: {c, nil}
     # text-input v3: text from the desktop (emoji), typed as it comes.
-    {c, _text_input} =
+    {c, text_input} =
       if seat && Map.has_key?(globals, "zwp_text_input_manager_v3") do
         {c, tim} = Client.bind(c, "zwp_text_input_manager_v3", 1)
         Client.create(c, tim, :get_text_input, "zwp_text_input_v3", [:new, seat])
@@ -112,7 +116,7 @@ defmodule Lepton.Photon.Term do
       c: c,
       env: env,
       opts: opts,
-      ids: %{compositor: compositor, shm: shm, wm: wm, seat: seat, surface: surface, xdg: xdg, top: top, keyboard: nil, pointer: nil},
+      ids: %{compositor: compositor, shm: shm, wm: wm, seat: seat, surface: surface, xdg: xdg, top: top, keyboard: nil, pointer: nil, text_input: text_input},
       title: title,
       tty: tty,
       shell: nil,
@@ -140,6 +144,10 @@ defmodule Lepton.Photon.Term do
       group: 0,
       repeat: nil,
       dir: env["XDG_RUNTIME_DIR"] || System.tmp_dir!(),
+      # what Korean or Japanese input is composing: {text, from, to} (bytes; from..to converting)
+      preedit: nil,
+      # the cursor's rectangle last told to the compositor
+      ime_rect: nil,
       cache: %{}
     }
   end
@@ -275,6 +283,9 @@ defmodule Lepton.Photon.Term do
     TTY.input(st.tty, text)
     st
   end
+
+  defp event({_, "zwp_text_input_v3", :preedit_string, [text, from, to]}, st),
+    do: %{st | preedit: if(text in [nil, ""], do: nil, else: {text, from, to})}
 
   defp event({_, "wl_callback", :done, _}, st), do: %{st | waiting_frame: false}
   defp event({id, "wl_buffer", :release, _}, %{buffer: %{id: id}} = st), do: %{st | busy: false}
@@ -502,11 +513,13 @@ defmodule Lepton.Photon.Term do
   defp draw(st) do
     st = ensure_buffer(st)
     %{rows: rows, cols: cols, screen: screen} = st
-    cursor = if screen.cursor_visible, do: {screen.x, screen.y}
+    # (while composing, the preedit stands where the cursor is)
+    cursor = if screen.cursor_visible and st.preedit == nil, do: {screen.x, screen.y}
+    over = preedit_cells(st.preedit, {screen.x, screen.y}, cols, rows)
 
     {changed, drawn, cache} =
       Enum.reduce(0..(rows - 1), {[], st.drawn, st.cache}, fn y, {changed, drawn, cache} ->
-        cells = for x <- 0..(cols - 1), do: mark(cell(screen, x, y, cursor), st.sel, x, y)
+        cells = for x <- 0..(cols - 1), do: Map.get(over, {x, y}) || mark(cell(screen, x, y, cursor), st.sel, x, y)
 
         if drawn[y] == cells do
           {changed, drawn, cache}
@@ -517,8 +530,43 @@ defmodule Lepton.Photon.Term do
       end)
 
     cache = if map_size(cache) > 4096, do: %{}, else: cache
-    st = %{st | drawn: drawn, cache: cache}
+    st = %{st | drawn: drawn, cache: cache} |> tell_cursor()
     if changed == [], do: st, else: present(st, changed)
+  end
+
+  # The preedit's cells from the cursor on (wrapping at the edge): on a
+  # lighter background, the part being converted reversed.
+  @preedit_sgr "48;2;73;72;62"
+
+  @doc false
+  def preedit_cells(nil, _at, _cols, _rows), do: %{}
+
+  def preedit_cells({text, from, to}, {x0, y0}, cols, rows) do
+    {cells, _, _} =
+      Enum.reduce(String.graphemes(text), {%{}, {x0, y0}, 0}, fn g, {cells, {x, y}, byte} ->
+        w = max(Lepton.Width.grapheme(g), 1)
+        {x, y} = if x + w > cols, do: {0, y + 1}, else: {x, y}
+        sgr = if from < to and byte >= from and byte < to, do: "7", else: @preedit_sgr
+        cells = if y < rows, do: Map.put(cells, {x, y}, {g, sgr}), else: cells
+        cells = if w == 2 and y < rows, do: Map.put(cells, {x + 1, y}, {"", sgr}), else: cells
+        {cells, {x + w, y}, byte + byte_size(g)}
+      end)
+
+    cells
+  end
+
+  # Where the text cursor is, for the input method's candidates (text-input v3).
+  defp tell_cursor(%{ids: %{text_input: nil}} = st), do: st
+
+  defp tell_cursor(st) do
+    rect = [@pad + st.screen.x * st.cw, @pad + st.screen.y * st.ch, st.cw, st.ch]
+
+    if rect == st.ime_rect do
+      st
+    else
+      c = st.c |> Client.request(st.ids.text_input, :set_cursor_rectangle, rect) |> Client.request(st.ids.text_input, :commit, [])
+      %{st | c: c, ime_rect: rect}
+    end
   end
 
   # A selected cell is drawn reversed, as the cursor is.

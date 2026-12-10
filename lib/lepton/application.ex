@@ -9,6 +9,7 @@ defmodule Lepton.Application do
       Lepton.Services,
       Lepton.Clipboard,
       Lepton.Keyboard,
+      Lepton.Look,
       Lepton.VDAgent,
       Lepton.Vault.Agent,
       Lepton.Net,

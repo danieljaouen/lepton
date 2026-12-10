@@ -15,7 +15,8 @@ defmodule Lepton.Photon.WM do
       (desktop icons; a taskbar and menus), redrawn whenever `signature/2`
       changes
     * input: `click/5` and `motion/3` see the pointer before the windows
-      do, `desktop_click/4` gets clicks that reach the desktop, and
+      do, `desktop_click/4` gets clicks that reach the desktop (the optional
+      `desktop_menu/3` right-clicks there: a menu), and
       `menu/2` answers the menu key (Ctrl+Esc); the optional `search/2`
       answers Ctrl+Alt+Space, and `key/3` sees keys (named as
       `Lepton.Wayland.Keymap.key_name/3` does) before the focused window:
@@ -27,7 +28,9 @@ defmodule Lepton.Photon.WM do
   (type text into the focused window, or copy it when the window can't
   take it; the optional `typed/3` then hears `:typed` or `:copied`),
   `{:keyboard, id}` (use input source `id`, added when it isn't one; see
-  `Lepton.Keyboard.pick/1`) and
+  `Lepton.Keyboard.pick/1`), `{:wallpaper, id_or_path}` and
+  `{:theme, :light | :dark}` (`Lepton.Look`), `{:eject, dir}` (a drive,
+  `Lepton.Media.eject/1`; a notice says how it went) and
   `:quit`.
 
   `info` is the toplevel windows in the order they opened:
@@ -48,12 +51,13 @@ defmodule Lepton.Photon.WM do
   @callback signature(term, list) :: term
   @callback click(term, list, {number, number}, integer, boolean) :: {:handled | :pass, term, list}
   @callback desktop_click(term, list, {number, number}, boolean) :: {term, list}
+  @callback desktop_menu(term, list, {number, number}) :: {term, list}
   @callback motion(term, list, {number, number}) :: term
   @callback menu(term, list) :: term
   @callback typed(term, :typed | :copied, String.t()) :: term
   @callback search(term, list) :: term
   @callback key(term, list, String.t()) :: {:handled, term, list} | {:pass, term, list}
-  @optional_callbacks typed: 3, search: 2, key: 3
+  @optional_callbacks typed: 3, search: 2, key: 3, desktop_menu: 3
 
   @doc "The window manager called `name` (`\"photon\"`, `\"classic\"`)."
   def get("classic"), do: Lepton.Photon.WM.Classic

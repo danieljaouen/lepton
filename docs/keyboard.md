@@ -2,7 +2,7 @@
 title: Languages and keyboards
 order: 13
 section: desktop
-summary: Type Japanese, Korean, Hebrew, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard or the taskbar's keyboard menu, switch with Super+Space, type romaji into kana and kanji and compose Hangul in Firefox, make Caps Lock a Ctrl, swap Alt and Cmd, set the pointer's speed and choose natural or traditional scrolling, in Settings or with commands.
+summary: Type Japanese, Korean, Hebrew, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard or the taskbar's keyboard menu, switch with Super+Space, type romaji into kana and kanji and compose Hangul in Firefox and terminal windows, make Caps Lock a Ctrl, swap Alt and Cmd, set the pointer's speed and choose natural or traditional scrolling, in Settings or with commands.
 ---
 
 # Languages and keyboards
@@ -13,8 +13,9 @@ well as on the desktop: see [Typing accents](accents.html).
 ## Settings
 
 The Start menu's **Settings** (or `settings` in a terminal) shows the
-pointer's speed, scrolling, Caps Lock and the Alt/Cmd swap on one
-screen. Choose one with the arrow keys and change it with ←/→, Enter or
+pointer's speed, scrolling, Caps Lock, the Alt/Cmd swap and the
+classic desktop's dark mode and wallpaper (see
+[the desktop](desktop.html#wallpaper-and-dark-mode)) on one screen. Choose one with the arrow keys and change it with ←/→, Enter or
 a click (a click on the speed bar sets the speed there). Each change
 takes effect at once and is kept across reboots; the commands below set
 the same things.
@@ -221,10 +222,14 @@ Japanese, as on a Mac; 半角/全角 switches too.
 ## Where they compose
 
 Korean and Japanese compose in programs that take composed text:
-Firefox and other GTK programs, through Wayland's text-input protocol.
-In Lepton's own windows (terminal windows, `le`) the keys type English:
-they don't take composed text yet, though they show Korean and Japanese
-text. To show Korean and Japanese pages, Firefox comes with the fonts
+Firefox and other GTK programs, through Wayland's text-input protocol,
+and Lepton's terminal windows, so the shell, `le` and every program in a
+terminal get Hangul, kana and kanji. A terminal window shows what is
+being composed at its cursor, on a lighter background (the word being
+converted reversed), and the Japanese candidates open under it; the
+program gets the text when it is entered. Shortcuts (Ctrl+C, Ctrl+X in
+`le`) go on to the program as always: what was composed is entered
+first. To show Korean and Japanese pages, Firefox comes with the fonts
 (see [Apps](apps.html)).
 
 ## In Lepton's own windows
@@ -248,7 +253,6 @@ count them so, and so do terminals you reach Lepton from over SSH.
 ## Not yet
 
 - Chinese input, which needs converting from pinyin with a dictionary.
-- Japanese and Korean in Lepton's own windows (terminal windows, `le`).
 - Layouts' AltGr (third level) characters and dead keys (the accents
   above work in every layout).
 - Layouts on the text console (outside the desktop).
