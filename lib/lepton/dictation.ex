@@ -258,6 +258,9 @@ defmodule Lepton.Dictation do
       port: nil,
       os_pid: nil,
       file: false,
+      # (any sound from the microphone yet; where it is)
+      sound: false,
+      where: nil,
       vad: VAD.new(),
       queue: :queue.new(),
       worker: nil,
@@ -293,13 +296,15 @@ defmodule Lepton.Dictation do
           os_pid: os_pid,
           user: user,
           home: home,
-          file: match?({:file, _}, mic)
+          file: match?({:file, _}, mic),
+          where: where(mic)
       }
 
       :persistent_term.put({__MODULE__, :speak}, settings().speak)
       set_status(:listening)
       Logger.info("dictation: on (#{where(mic)}, #{language()}, model #{settings().model})")
       answer("Dictation on", 1)
+      Process.send_after(self(), {:silence?, port}, Application.get_env(:lepton, :dictation_silence_ms, 4_000))
       {:reply, :ok, st}
     else
       why when is_binary(why) -> {:reply, {:error, why}, st}
@@ -314,6 +319,8 @@ defmodule Lepton.Dictation do
 
   @impl true
   def handle_info({port, {:data, pcm}}, %{port: port} = st) do
+    st = if st.sound or silent?(pcm), do: st, else: %{st | sound: true}
+
     # (Lepton speaking: the microphone hears the speakers, not you)
     if Speech.speaking?(400) do
       {:noreply, %{st | vad: VAD.reset(st.vad)}}
@@ -358,7 +365,23 @@ defmodule Lepton.Dictation do
     {:noreply, next(%{st | worker: nil})}
   end
 
+  # Nothing at all from the microphone a few seconds on: a microphone that
+  # isn't there, muted, or one the kernel can't read (a Mac's built-in
+  # ones, on some): say so, rather than listen to nothing.
+  def handle_info({:silence?, port}, %{port: port, sound: false} = st) do
+    said = "The microphone gives only silence (#{st.where}): dictation can't hear you. Is it muted, or is it the wrong one? camera mic tests it."
+    Logger.warning("dictation: " <> said)
+    notify(said)
+    if settings().speak and Speech.installed?(), do: Speech.speak("The microphone gives only silence. Dictation can't hear you.", language: "en")
+    {:noreply, st}
+  end
+
   def handle_info(_, st), do: {:noreply, st}
+
+  @doc false
+  # Silence as a microphone that gives nothing gives it: (nearly) zeros,
+  # well under any room's noise (about -80 dB).
+  def silent?(pcm), do: VAD.rms(pcm) < 3
 
   defp next(%{worker: nil} = st) do
     case :queue.out(st.queue) do
@@ -475,8 +498,10 @@ defmodule Lepton.Dictation do
 
   # (/run/lepton, else the temporary directory where that can't be written)
   defp work_dir do
+    # (made, and writable: root's may be there already, for tests run as a user)
     Enum.find(["/run/lepton/dictation", Path.join(System.tmp_dir!(), "lepton-dictation")], fn d ->
-      File.mkdir_p(d) == :ok
+      probe = Path.join(d, ".probe-#{System.unique_integer([:positive])}")
+      File.mkdir_p(d) == :ok and File.write(probe, "") == :ok and File.rm(probe) == :ok
     end) ||
       raise File.Error, reason: :eacces, action: "make", path: "lepton-dictation"
   end

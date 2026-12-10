@@ -2621,6 +2621,10 @@ defmodule Lepton.PhotonTest do
     _ = a
 
     # Super+H turns dictation on or off: here it isn't set up, and says so.
+    # (an empty state directory: not the machine's own apps and model,
+    # which would listen to its microphone)
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("phnodict"))
+    on_exit(fn -> System.delete_env("LEPTON_STATE_DIR") end)
     Photon.input(ph, {:key, 125, true})
     Photon.input(ph, {:key, 35, true})
     Photon.input(ph, {:key, 35, false})
@@ -2640,6 +2644,7 @@ defmodule Lepton.PhotonTest do
     model = System.get_env("LEPTON_WHISPER_MODEL")
 
     if Lepton.Speech.installed?() and Lepton.Dictation.installed?() and model do
+      pin_speech_apps()
       state = tmp_dir("phdict")
       System.put_env("LEPTON_STATE_DIR", state)
       on_exit(fn -> System.delete_env("LEPTON_STATE_DIR") end)

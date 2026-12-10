@@ -28,6 +28,14 @@ again off. The microphone is grey when dictation is off, red while it
 listens, bright red while it hears you, and amber while it works out
 what you said.
 
+If the microphone gives nothing at all a few seconds after dictation
+turns on (it is muted or unplugged, or the kernel can't read it: some
+Macs' built-in microphones), dictation says so, aloud and in a notice,
+rather than listening to silence. `camera mic` shows which microphone
+Lepton uses and records a few seconds from it. A USB microphone behind
+a USB 3 hub may not appear at all (the hub's USB 2 half missing): plug
+it into the computer itself.
+
 <!-- commands: dictate say -->
 
 ## Dictating

@@ -176,6 +176,7 @@ defmodule Lepton.DictationTest do
   # With the apps (LEPTON_SPEECH_PREFIX, LEPTON_DICTATION_PREFIX and a
   # model, LEPTON_WHISPER_MODEL): spoken, then understood again.
   test "say makes speech; dictation understands it (or both say what they need)" do
+    pin_speech_apps()
     state = tmp_dir("dictstate2")
     System.put_env("LEPTON_STATE_DIR", state)
     on_exit(fn -> System.delete_env("LEPTON_STATE_DIR") end)
@@ -199,14 +200,60 @@ defmodule Lepton.DictationTest do
     if Speech.installed?() and Dictation.installed?() and model do
       File.mkdir_p!(Dictation.dir())
       File.cp!(model, Dictation.model_path("tiny"))
-      Application.put_env(:lepton, :ffmpeg_prefix, Dictation.prefix())
-      on_exit(fn -> Application.delete_env(:lepton, :ffmpeg_prefix) end)
       assert {:ok, text} = Dictation.transcribe(wav, "en", "tiny")
       assert Commands.normalize(text) =~ "open a new tab"
     else
       unless File.exists?(wav), do: File.write!(wav, Speech.wav(<<0, 0>>, 16_000))
       assert {out, 1} = sh("dictate #{wav} 2>&1")
       assert out =~ "dictate setup"
+    end
+  end
+
+  test "a microphone that gives only silence is said to: dictation doesn't listen to nothing in silence" do
+    assert Dictation.silent?(VAD.tone(200, 0))
+    assert Dictation.silent?(VAD.tone(200, 2))
+    # (a quiet room through a real microphone isn't)
+    refute Dictation.silent?(VAD.tone(200, 40))
+
+    model = System.get_env("LEPTON_WHISPER_MODEL")
+
+    if Speech.installed?() and Dictation.installed?() and model && Lepton.FFmpeg.installed?() do
+      pin_speech_apps()
+      state = tmp_dir("dictsilence")
+      System.put_env("LEPTON_STATE_DIR", state)
+      File.mkdir_p!(Dictation.dir())
+      File.cp!(model, Dictation.model_path("tiny"))
+      :ok = Dictation.put(:speak, false)
+      Application.put_env(:lepton, :dictation_silence_ms, 300)
+
+      on_exit(fn ->
+        Dictation.stop()
+        Application.delete_env(:lepton, :dictation_silence_ms)
+        System.delete_env("LEPTON_STATE_DIR")
+      end)
+
+      wav = Path.join(state, "silence.wav")
+      File.write!(wav, Speech.wav(VAD.tone(3000, 0), 16_000))
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Dictation.start_with_file(wav)
+          Process.sleep(1_000)
+        end)
+
+      assert log =~ "The microphone gives only silence (#{wav})"
+      Dictation.stop()
+
+      # and not when it hears something
+      File.write!(wav, Speech.wav(VAD.tone(3000, 40), 16_000))
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Dictation.start_with_file(wav)
+          Process.sleep(1_000)
+        end)
+
+      refute log =~ "only silence"
     end
   end
 end

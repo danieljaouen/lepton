@@ -19,6 +19,10 @@ language, go in `~/.config/lepton/dictation`, a line each:
 `dictate` alone (or `status`) says whether it is on, its language,
 model, spoken answers and microphone, and what it still needs.
 
+When the microphone gives only silence a few seconds after dictation
+turns on, dictation says so (aloud, and in a notice); `camera mic`
+tests it.
+
 ## SUBCOMMANDS
 
 `dictate on`, `dictate off`
@@ -61,4 +65,4 @@ model, spoken answers and microphone, and what it still needs.
 
 ## SEE ALSO
 
-say(1), keyboard(1), firefox(1)
+say(1), camera(1), keyboard(1), firefox(1)

@@ -165,6 +165,22 @@ end
 defmodule Lepton.TestHelpers do
   @moduledoc "Helpers shared by the test suite (on the host and inside Lepton)."
 
+  @doc """
+  The speech, dictation and FFmpeg apps kept where they are now (apps are
+  found under the state directory, which a test may change): the
+  settings go back when the test ends. Call it in the test, before
+  changing LEPTON_STATE_DIR.
+  """
+  def pin_speech_apps do
+    pins = [speech_prefix: Lepton.Speech.prefix(), dictation_prefix: Lepton.Dictation.prefix(), ffmpeg_prefix: Lepton.FFmpeg.prefix()]
+    before = for {k, _} <- pins, do: {k, Application.get_env(:lepton, k)}
+    for {k, v} <- pins, do: Application.put_env(:lepton, k, v)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      for {k, v} <- before, do: if(v, do: Application.put_env(:lepton, k, v), else: Application.delete_env(:lepton, k))
+    end)
+  end
+
   def tmp_dir(name \\ "t") do
     base = if Lepton.Sys.native?(), do: "/tmp", else: System.tmp_dir!()
     dir = Path.join(base, "lepton-#{name}-#{System.unique_integer([:positive])}")
