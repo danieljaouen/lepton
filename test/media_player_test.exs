@@ -194,6 +194,10 @@ defmodule Lepton.MediaPlayerTest do
     assert ICY.title(iheart) == "Tate Mcrae - Housewife"
     assert ICY.title(~S(StreamTitle='Adela - text="Ain't In Love" song_spot="M" length="00:03:29"';)) == "Adela - Ain't In Love"
     assert ICY.title(~S(StreamTitle='text="Z100" song_spot="T"';)) == "Z100"
+    # (its other form, its url's quotes left open, as Z100 sends it)
+    other = ~S{StreamTitle='title="Replay",artist="IYAZ",url="song_spot="F" MediaBaseId="0" TPID="329189675" length="00:03:00" spotInstanceId="48448bc6-e015-4ea1-99ca-5d8a487ce6c1""';}
+    assert ICY.title(other) == "IYAZ - Replay"
+    assert ICY.title(~S(StreamTitle='title="Station ID",artist="",url=""';)) == "Station ID"
     assert ICY.title(~S(StreamTitle=' - text="" song_spot="T"';)) == nil
     # (a title that only has "text=" in it stays as it is)
     assert ICY.title("StreamTitle='The text=\"x\" Band - Song (live)';") == ~S{The text="x" Band - Song (live)}
@@ -253,6 +257,33 @@ defmodule Lepton.MediaPlayerTest do
     assert sound == "0123456789abcdefghijklmnopqrstuvwxyzWXYZ01234567tail"
     assert notes([]) == [{:format, nil}, {:name, "Test FM"}, {:title, "One - First"}, {:title, "Two - Second"}]
     assert {:error, "that address is a web page" <> _} = ICY.run("http://127.0.0.1:#{port}/page", fn _ -> :ok end, fn _ -> :ok end)
+  end
+
+  # What the Media Player does with a station: the feeder reads it (the
+  # format first, ffmpeg started with it), then hands the sound to ffmpeg.
+  # (What's written to ffmpeg's port is recorded rather than written: the
+  # port given is the one written to, every piece.)
+  test "radio streams reach ffmpeg: the format first, then the sound, without the titles" do
+    port = station()
+    me = self()
+    write = fn p, data -> send(me, {:wrote, p, data}) end
+    assert {:ok, feeder, nil} = Lepton.Player.feed(self(), "http://127.0.0.1:#{port}/live", %{}, write)
+    ffmpeg = make_ref()
+    send(feeder, {:port, ffmpeg})
+    assert_receive {:feed_done}, 5000
+    assert sink(ffmpeg, "") == "0123456789abcdefghijklmnopqrstuvwxyzWXYZ01234567tail"
+    assert_receive {:icy, {:title, "One - First"}}
+    # A web page, not a stream: no ffmpeg at all.
+    assert {:error, "that address is a web page" <> _} = Lepton.Player.feed(self(), "http://127.0.0.1:#{port}/page", %{})
+  end
+
+  defp sink(port, acc) do
+    receive do
+      {:wrote, ^port, d} -> sink(port, acc <> d)
+      {:wrote, other, _} -> flunk("written to #{inspect(other)}, not ffmpeg's port")
+    after
+      0 -> acc
+    end
   end
 
   defp collect(tag, acc) do

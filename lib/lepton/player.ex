@@ -295,15 +295,18 @@ defmodule Lepton.Player do
   # A radio stream, read by Lepton (its titles taken out): ffmpeg starts
   # once the station has said what the stream is (its format, so that
   # ffmpeg needn't guess), then gets the audio on its input.
-  # `{:ok, feeder, format}`, or how it ended before any audio.
-  defp feed(player, url, env) do
+  # `{:ok, feeder, format}`, or how it ended before any audio. (`write`:
+  # how the sound reaches ffmpeg's port; another for the tests.)
+  @doc false
+  def feed(player, url, env, write \\ &Port.command/2) do
     me = self()
 
     feeder =
       spawn_link(fn ->
         sink = fn data ->
-          port = Process.get(:port) || receive(do: ({:port, p} -> Process.put(:port, p) && p))
-          Port.command(port, data)
+          # (Process.put gives back the old value: nil)
+          port = Process.get(:port) || receive(do: ({:port, p} -> Process.put(:port, p); p))
+          write.(port, data)
         end
 
         notify = fn

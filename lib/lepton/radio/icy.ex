@@ -7,8 +7,9 @@ defmodule Lepton.Radio.ICY do
   gets the sound alone, and each new title is reported. (ffmpeg reads the
   title a stream starts with, not the next ones.)
 
-  Titles in iHeartRadio's form (`Artist - text="Song" song_spot="M"
-  ...`) are given as `Artist - Song`.
+  Titles in iHeartRadio's forms (`Artist - text="Song" song_spot="M"
+  ...`, `title="Song",artist="Artist",url="..."`) are given as `Artist -
+  Song`.
 
   The stream's format, from its `Content-Type`, is reported before its
   audio (`{:format, f}`, ffmpeg's name for it, or nil when ffmpeg should
@@ -191,18 +192,23 @@ defmodule Lepton.Radio.ICY do
     end
   end
 
-  # iHeartRadio's titles: `Artist - text="Song"`, then its own fields
-  # (song_spot="M" MediaBaseId="..." ...): `Artist - Song`.
+  # iHeartRadio's titles, `Artist - Song` from either form it sends:
+  # `Artist - text="Song"` then its own fields (song_spot="M" ...), or
+  # `title="Song",artist="Artist",url="..."` (its quotes not always closed).
   defp tidy(t) do
-    case Regex.run(~r/^(.*?)\s*(?:-\s*)?\btext="([^"]*)"(?:\s+[\w.-]+="[^"]*")*\s*$/s, t, capture: :all_but_first) do
-      [artist, song] ->
-        case Enum.reject([String.trim(artist), String.trim(song)], &(&1 == "")) do
-          [] -> nil
-          parts -> Enum.join(parts, " - ")
-        end
+    field = fn name -> with [v] <- Regex.run(~r/\b#{name}="([^"]*)"/, t, capture: :all_but_first), do: String.trim(v) end
 
-      _ ->
-        t
+    cond do
+      t =~ ~r/^\s*title="/ and field.("title") -> join([field.("artist"), field.("title")])
+      m = Regex.run(~r/^(.*?)\s*(?:-\s*)?\btext="([^"]*)"(?:\s+[\w.-]+="[^"]*")*\s*$/s, t, capture: :all_but_first) -> join(m)
+      true -> t
+    end
+  end
+
+  defp join(parts) do
+    case Enum.reject(parts, &(&1 in [nil, ""])) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) do
+      [] -> nil
+      parts -> Enum.join(parts, " - ")
     end
   end
 
