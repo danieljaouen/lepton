@@ -68,6 +68,21 @@ defmodule Lepton.MediaTest do
     class
   end
 
+  test "ejecting: a card reader (removable media) stays, so the next card appears; an empty reader holds nothing" do
+    sys = sysfs()
+    # (the reader's sdb and sdc: removable; vda: a disk, detached when ejected)
+    refute Media.detachable?("sdb", sys)
+    refute Media.detachable?("sdc", sys)
+    assert Media.detachable?("vda", sys)
+
+    # The card taken out: the reader's sdb is still there, size 0, its partition gone.
+    File.rm!(Path.join(sys, "sdb1"))
+    File.write!(Path.join(sys, "sdb/size"), "0")
+    present = Media.present(Media.block_devices(sys))
+    refute MapSet.member?(present, "sdb") or MapSet.member?(present, "sdb1")
+    assert MapSet.member?(present, "sdc") and MapSet.member?(present, "vda1")
+  end
+
   test "block devices: disks and partitions, by bus; what is mounted" do
     devices = Media.block_devices(sysfs())
     assert Enum.map(devices, & &1.name) == ~w(mmcblk0 mmcblk0p1 mmcblk0p2 sdb sdb1 sdc vda vda1)

@@ -13,9 +13,14 @@ defmodule Lepton.Media do
     * **Removed** without ejecting: the mount is detached and its
       directory removed. Writes not yet on the device are lost, so...
     * **Eject** first (`eject/1`, the `eject` command): it syncs and
-      unmounts, and a USB drive is detached from the system, so it is
-      safe to unplug and isn't mounted again. An SD card or a drive
-      unmounted by hand stays unmounted until it is plugged in again.
+      unmounts, so it is safe to unplug, and it isn't mounted again
+      until it is plugged in again. A USB disk is also detached from
+      the system (`detachable?/1`), but not a card reader's or a
+      stick's (removable media): detaching would take the reader away,
+      and the next card put in it would never appear. A card taken out
+      and put back (it leaves the reader empty, its device's size 0)
+      is mounted again, as is a drive unmounted by hand once it is
+      plugged in again.
 
   Card readers keep their device when the card comes out, so the kernel
   is asked to check them for a card every two seconds.
@@ -227,8 +232,7 @@ defmodule Lepton.Media do
       |> case do
         {:ok, st} ->
           disks = hits |> Enum.map(&disk_of(elem(&1, 0))) |> Enum.uniq()
-          # A USB drive is detached: it's safe to unplug, and isn't mounted again.
-          for disk <- disks, File.exists?("/sys/block/#{disk}/device/delete"), do: File.write("/sys/block/#{disk}/device/delete", "1")
+          for disk <- disks, do: detach_disk(disk)
           {:reply, {:ok, Enum.map(hits, &elem(&1, 1).dir)}, publish(st)}
 
         {:error, msg, st} ->
@@ -255,8 +259,7 @@ defmodule Lepton.Media do
 
     case unmount_disk(st, disk) do
       {:ok, st} ->
-        delete = "/sys/block/#{disk}/device/delete"
-        if File.exists?(delete), do: File.write(delete, "1")
+        detach_disk(disk)
         Logger.info("media: detached #{disk}")
         {:reply, :ok, publish(%{st | held: MapSet.delete(held(st), disk)})}
 
@@ -266,6 +269,23 @@ defmodule Lepton.Media do
   end
 
   defp held(st), do: Map.get(st, :held, MapSet.new())
+
+  # A USB disk is detached from the system (safe to unplug: written out,
+  # its device gone, spun down), unless its media are removable.
+  defp detach_disk(disk) do
+    delete = "/sys/block/#{disk}/device/delete"
+    if detachable?(disk) and File.exists?(delete), do: File.write(delete, "1")
+  end
+
+  @doc """
+  May `disk` be detached when it is ejected? Not when its media are
+  removable (`/sys/block/DISK/removable`): a card reader (an SD slot that
+  is a USB reader inside, as on a Mac's dongle or hub) would go with it,
+  and the next card put in would never appear until the reader itself
+  was plugged in again. USB sticks say the same and are left too: they
+  are written out and unmounted, safe to pull out all the same.
+  """
+  def detachable?(disk, sys \\ "/sys/block"), do: read_int(Path.join([sys, disk, "removable"])) != 1
 
   # Unmount every filesystem mounted from `disk` (its partitions, or it).
   defp unmount_disk(st, disk) do
@@ -290,9 +310,16 @@ defmodule Lepton.Media do
     end
   end
 
+  @doc """
+  The devices of `devices` that hold something: a card reader keeps its
+  device when the card comes out, empty (size 0). An ejected card that
+  goes (its partitions go too) may be mounted when it comes back.
+  """
+  def present(devices), do: MapSet.new(for d <- devices, d.size > 0, do: d.name)
+
   defp scan(st) do
     devices = block_devices()
-    present = MapSet.new(devices, & &1.name)
+    present = present(devices)
     mounts = Sys.mounts()
     mounted_devs = MapSet.new(mounts, &String.replace_prefix(&1.device, "/dev/", ""))
     mounted_dirs = MapSet.new(mounts, & &1.dir)

@@ -2470,12 +2470,10 @@ defmodule Lepton.PhotonTest do
     System.put_env("LEPTON_STATE_DIR", tmp_dir("look"))
     Look.reload()
 
+    # (afterwards the defaults, not this machine's own look: other tests expect light grey)
     on_exit(fn ->
-      System.put_env("LEPTON_STATE_DIR", tmp_dir("look"))
-      Look.set_theme(:light)
-      Look.set_wallpaper("teal")
       System.delete_env("LEPTON_STATE_DIR")
-      Look.reload()
+      default_keyboard()
     end)
 
     assert Look.state() == %{theme: :light, wallpaper: "teal"}
@@ -2533,7 +2531,7 @@ defmodule Lepton.PhotonTest do
     on_exit(fn ->
       :persistent_term.put({Lepton.Media, :mounted}, prev)
       System.delete_env("LEPTON_STATE_DIR")
-      Lepton.Look.reload()
+      default_keyboard()
     end)
 
     s = Classic.init(1280, 800, {1280, 800})

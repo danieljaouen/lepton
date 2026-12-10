@@ -51,9 +51,12 @@ others. Double-click it to open a terminal in the drive's folder.
 ## Eject before you unplug
 
 Lepton writes to drives in the background, so pulling one out too soon
-can lose what you just saved. `eject` writes everything out, unmounts the
-drive and, for a USB drive, detaches it, so it's safe to remove. It
-isn't mounted again until you plug it back in.
+can lose what you just saved. `eject` writes everything out and unmounts
+the drive, so it's safe to remove (a USB disk is also detached from the
+system), and it isn't mounted again until you plug it back in. An SD
+card ejected from a card reader (a Mac's SD slot, a USB hub's or
+dongle's reader) is mounted again as soon as you take it out and put it
+back, or put in another one: the reader stays.
 
 ```sh
 eject                 # the only drive that is mounted
