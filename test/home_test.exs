@@ -160,6 +160,27 @@ defmodule Lepton.HomeTest do
     end
   end
 
+  test "the shell keeps no history file in a locked home (it would be hidden once it opens)", %{home: home} do
+    alias Lepton.TTY
+    lock_alice()
+
+    session = fn lines ->
+      {:ok, tty} = TTY.start(backend: {Lepton.TTY.Capture, nil})
+      env = %{"HOME" => home, "TERM" => "dumb", "NO_COLOR" => "1", "PATH" => "/bin"}
+      ctx = %Lepton.Ctx{cwd: "/", env: env, stdin: tty, stdout: tty, stderr: tty, tty: tty, user: "alice"}
+      shell = Task.async(fn -> Lepton.Shell.interactive(ctx) end)
+      for l <- lines ++ ["exit"], do: (Process.sleep(250); TTY.input(tty, l <> "\r"))
+      Task.await(shell, 10_000)
+    end
+
+    session.(["echo locked"])
+    refute File.exists?(Path.join(home, ".lsh_history"))
+    # Not encrypted (any more): kept as before.
+    File.rm!(Home.key_path("alice"))
+    session.(["echo open"])
+    assert File.read!(Path.join(home, ".lsh_history")) =~ "echo open"
+  end
+
   test "the programs using a home: a file open there, or their working directory" do
     proc = tmp_dir("homeproc")
     pretend = fn pid, comm, cwd, fds ->

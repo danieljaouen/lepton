@@ -358,7 +358,10 @@ defmodule Lepton.Shell do
       shell
     else
       path = history_path(shell)
-      Lepton.Users.own_new(shell.ctx, path, fn -> File.write(path, src <> "\n", [:append]) end)
+      # (not in a locked encrypted home: its empty folder, which the image
+      # hides once it opens; `home decrypt` found the file there. Kept in
+      # the session; saved again once the home is open.)
+      unless Lepton.Home.locked?(shell.ctx.user), do: Lepton.Users.own_new(shell.ctx, path, fn -> File.write(path, src <> "\n", [:append]) end)
       %{shell | history: Enum.take([src | shell.history], @history_limit)}
     end
   end

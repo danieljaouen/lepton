@@ -121,7 +121,8 @@ working.
 Logging in with your password unlocks the home: on the console, with
 `su`, or with `sudo`. It stays unlocked until `home lock`, or until the
 machine stops. Locked, your home is an empty folder that nobody may
-write to. `passwd` wraps the key with the new password; if root sets a
+write to (a shell still open keeps the commands you type in its own
+history, not in `~/.lsh_history`, until the home is unlocked). `passwd` wraps the key with the new password; if root sets a
 new password while the home is locked, the home still opens with the old
 one (or the recovery key: `home unlock`).
 
