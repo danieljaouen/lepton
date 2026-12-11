@@ -76,16 +76,67 @@ defmodule Lepton.Persist do
   defp open_data(dev) do
     alias Lepton.Persist.Crypt
 
-    if Crypt.encrypted?(dev) do
-      with {:ok, header} <- Crypt.read_header(dev) |> ok_or("its header can't be read"),
-           {master, who, secret} = Crypt.ask(header),
-           {:ok, node} <- Crypt.open(dev, master, 0, Crypt.sectors(dev), Crypt.mapper(), header.offset) do
-        Crypt.remember(dev, master)
-        Logger.info("persist: #{dev} is encrypted: opened (#{if who == :recovery, do: "the recovery key", else: who})")
-        {:ok, node, {who, secret}}
-      end
-    else
-      {:ok, dev, nil}
+    cond do
+      Crypt.encrypted?(dev) ->
+        with {:ok, header} <- Crypt.read_header(dev) |> ok_or("its header can't be read"),
+             {master, who, secret} = Crypt.ask(header) do
+          open_encrypted(dev, header, master, who, secret)
+        end
+
+      # (encrypting it where it is stopped half-way: carried on, Lepton.Persist.Convert)
+      match?({:ok, _}, Lepton.Persist.Convert.in_progress(dev)) ->
+        {:ok, state} = Lepton.Persist.Convert.in_progress(dev)
+
+        with {:ok, header} <- Crypt.parse(state.header) |> ok_or("the waiting header can't be read"),
+             {master, who, secret} = Crypt.ask(header, "encrypting the data partition stopped half-way: type the disk password to finish it."),
+             :ok <- convert(fn -> Lepton.Persist.Convert.resume(dev, master, state, progress: &converting/1) end) do
+          open_encrypted(dev, header, master, who, secret)
+        end
+
+      true ->
+        {:ok, dev, nil}
+    end
+  end
+
+  defp open_encrypted(dev, header, master, who, secret) do
+    alias Lepton.Persist.Crypt
+
+    with {:ok, node} <- Crypt.open(dev, master, 0, Crypt.sectors(dev), Crypt.mapper(), header.offset) do
+      Crypt.remember(dev, master)
+      Logger.info("persist: #{dev} is encrypted: opened (#{if who == :recovery, do: "the recovery key", else: who})")
+      {:ok, node, {who, secret}}
+    end
+  end
+
+  # `data encrypt` scheduled it: the password, then the conversion, before
+  # anything else uses the partition. `{:ok, node, unlocked}`, or
+  # `{:error, why}` (nothing was encrypted: it is mounted as it was).
+  defp convert_pending(dev, text) do
+    alias Lepton.Persist.Crypt
+
+    with {:ok, header} <- Crypt.parse(text) |> ok_or("the scheduled header can't be read"),
+         {master, who, secret} = Crypt.ask(header, "encrypting the data partition, as `data encrypt` asked: type the disk password to begin. It rewrites the whole partition: keep the power on."),
+         :ok <- convert(fn -> Lepton.Persist.Convert.run(dev, text, master, progress: &converting/1) end) do
+      open_encrypted(dev, header, master, who, secret)
+    end
+  end
+
+  defp convert(fun) do
+    Lepton.Init.say("Encrypting the data partition...")
+    t0 = System.monotonic_time(:second)
+    result = fun.()
+    if result == :ok, do: Lepton.Init.say("The data partition is encrypted (#{System.monotonic_time(:second) - t0} s).")
+    result
+  end
+
+  # Every 5%, on the consoles.
+  defp converting(fraction) do
+    pct = trunc(fraction * 100)
+    last = :persistent_term.get({__MODULE__, :converting}, -5)
+
+    if pct >= last + 5 do
+      :persistent_term.put({__MODULE__, :converting}, pct)
+      Lepton.Init.say("Encrypting the data partition: #{pct}%")
     end
   end
 
@@ -105,30 +156,65 @@ defmodule Lepton.Persist do
     if grow?, do: grown(Lepton.Persist.Grow.run(dev, only: :filesystem))
 
     case Sys.mount_ext2(dev, "/persist") do
+      :ok when unlocked == nil ->
+        # (`data encrypt` scheduled encrypting it: now, unmounted again)
+        case File.read(Lepton.Persist.Convert.pending_path("/persist/lepton")) do
+          {:ok, text} ->
+            Sys.umount("/persist")
+
+            case convert_pending(dev, text) do
+              {:ok, node, unlocked} ->
+                mount_data(node, unlocked, false)
+
+              {:error, why} ->
+                Logger.error("persist: encrypting #{dev} failed: #{why}")
+                Lepton.Init.say("Encrypting the data partition failed (#{why}): nothing was encrypted; it starts as it was.")
+                :ok = Sys.mount_ext2(dev, "/persist")
+                File.rm(Lepton.Persist.Convert.pending_path("/persist/lepton"))
+                Sys.umount("/persist")
+                mount_data(dev, :plain, false)
+            end
+
+          _ ->
+            mounted(unlocked)
+        end
+
       :ok ->
-        first = not File.dir?("/persist/root")
-        if first, do: File.cp_r!("/root", "/persist/root")
-        File.mkdir_p!("/persist/lepton")
-        File.mkdir_p!("/persist/home")
-        File.mkdir_p!("/persist/srv")
-        File.mkdir_p!("/persist/www")
-        bind("/persist/root", "/root")
-        bind("/persist/home", "/home")
-        bind("/persist/srv", "/srv")
-        bind("/persist/www", "/var/www")
-        bind("/persist/lepton", @state)
-        # /etc: the release's, with your changes over it (Lepton.Persist.Etc)
-        if not Sys.cmdline_flag?("lepton.etc=reset"), do: Lepton.Persist.Etc.mount()
-        :persistent_term.put({__MODULE__, :installed}, true)
-        :persistent_term.put({__MODULE__, :first_boot}, first or not flag?("booted"))
-        set_flag("booted")
-        unlock_home(unlocked)
-        :installed
+        mounted(unlocked)
 
       {:error, reason} ->
         Logger.error("persist: cannot mount #{dev}: #{reason}")
         :live
     end
+  end
+
+  defp mounted(unlocked) do
+    first = not File.dir?("/persist/root")
+    if first, do: File.cp_r!("/root", "/persist/root")
+    File.mkdir_p!("/persist/lepton")
+    File.mkdir_p!("/persist/home")
+    File.mkdir_p!("/persist/srv")
+    File.mkdir_p!("/persist/www")
+    bind("/persist/root", "/root")
+    bind("/persist/home", "/home")
+    bind("/persist/srv", "/srv")
+    bind("/persist/www", "/var/www")
+    bind("/persist/lepton", @state)
+    # /etc: the release's, with your changes over it (Lepton.Persist.Etc)
+    if not Sys.cmdline_flag?("lepton.etc=reset"), do: Lepton.Persist.Etc.mount()
+    :persistent_term.put({__MODULE__, :installed}, true)
+    :persistent_term.put({__MODULE__, :first_boot}, first or not flag?("booted"))
+    set_flag("booted")
+    unlock_home(unlocked)
+
+    if Lepton.Persist.Crypt.active?() do
+      # (encrypted where it was: the header that waited for it, done with)
+      File.rm(Lepton.Persist.Convert.pending_path())
+      # (unlocking over SSH: the accounts' keys, as they are now)
+      spawn(fn -> Lepton.Persist.Crypt.refresh_ssh() end)
+    end
+
+    :installed
   end
 
   # The disk's password opens that account's encrypted home too.
@@ -828,9 +914,9 @@ defmodule Lepton.Installer do
   end
 
   @doc false
-  def recovery_text(recovery, name) do
+  def recovery_text(recovery, name, lead \\ "The data partition is encrypted.") do
     """
-    \e[1;33mThe data partition is encrypted.\e[0m At every start Lepton asks for the disk
+    \e[1;33m#{lead}\e[0m At every start Lepton asks for the disk
     password: #{name}'s password. If it is ever lost, this recovery key opens it:
 
         \e[1m#{recovery}\e[0m

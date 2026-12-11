@@ -122,6 +122,7 @@ defmodule LeptonBuild.Image do
     {"wpa_supplicant", "sbin/wpa_supplicant"},
     {"hostapd", "usr/sbin/hostapd"},
     {"e2fsprogs", "sbin/e2fsck"},
+    {"e2fsprogs-extra", "usr/sbin/resize2fs"},
     {"alsa-utils", "usr/bin/aplay"},
     # repairing drives (Lepton.Media.Repair)
     {"dosfstools", "sbin/fsck.fat"},

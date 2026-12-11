@@ -143,6 +143,79 @@ defmodule Lepton.Persist.CryptTest do
     after
       # (the loop device goes with the last file open on it: autoclear)
       :file.close(loop_fd)
+      File.rm_rf!(dir)
+    end
+  end
+
+  # Encrypting where it is: an ext2 file system with files on a loop
+  # device, converted half-way, stopped (as if the power went), carried
+  # on; then opened through the new header, every file as it was, and
+  # none of it left to read on the device.
+  @tag :native
+  test "data encrypt: the partition encrypted where it is, stopped half-way and carried on, its files kept" do
+    alias Lepton.Persist.Convert
+    dir = tmp_dir("convert-native")
+    image = Path.join(dir, "data.img")
+    # (small: the VM's /tmp is in its memory)
+    size = 96 * 1024 * 1024
+    {:ok, f} = :file.open(String.to_charlist(image), [:read, :write, :raw, :binary])
+    {:ok, _} = :file.position(f, size)
+    :ok = :file.truncate(f)
+    Lepton.Install.Ext2.format(f, 0, size, "data")
+    :file.close(f)
+    Lepton.Home.load_modules()
+    {:ok, loop, loop_fd} = Lepton.Home.loop_attach(image)
+    mnt = Path.join(dir, "mnt")
+    File.mkdir_p!(mnt)
+
+    try do
+      # Files, one of them spread over many chunks.
+      :ok = Lepton.Sys.mount_ext2(loop, mnt)
+      big = :crypto.strong_rand_bytes(24 * 1024 * 1024)
+      File.write!(Path.join(mnt, "big.bin"), big)
+      File.mkdir_p!(Path.join(mnt, "home/alice"))
+      File.write!(Path.join(mnt, "home/alice/note.txt"), String.duplicate("plain words to hide ", 1000))
+      Lepton.Sys.umount(mnt)
+
+      master = Crypt.new_master()
+      header = Crypt.header(master, [{"alice", "pw"}], Lepton.Home.new_recovery_key(), 1000, div(Convert.chunk(), 512))
+      assert {:error, "stopped"} = Convert.run(loop, header, master, stop_after: 3)
+      assert {:ok, %{next: next, chunks: chunks} = state} = Convert.in_progress(loop)
+      assert next == chunks - 3
+      refute Crypt.encrypted?(loop)
+
+      assert :ok = Convert.resume(loop, master, state)
+      assert Convert.in_progress(loop) == :none
+      assert Crypt.encrypted?(loop)
+      {:ok, h} = Crypt.read_header(loop)
+      assert {:ok, ^master, "alice"} = Crypt.open_key(h, "pw")
+      assert {:ok, dev} = Crypt.open(loop, master, 0, Crypt.sectors(loop), "lepton-test-convert", h.offset)
+
+      try do
+        {_, 0} = System.cmd("/usr/libexec/lepton/e2fsck", ["-f", "-n", dev], stderr_to_stdout: true)
+        :ok = Lepton.Sys.mount_ext2(dev, mnt)
+        assert File.read!(Path.join(mnt, "big.bin")) == big
+        assert File.read!(Path.join(mnt, "home/alice/note.txt")) =~ "plain words to hide"
+        Lepton.Sys.umount(mnt)
+      after
+        Crypt.close("lepton-test-convert")
+      end
+
+      # (read a piece at a time: the VM can't hold much more)
+      {:ok, f} = :file.open(String.to_charlist(image), [:read, :raw, :binary])
+
+      try do
+        for off <- 0..(size - 1)//(4 * 1024 * 1024) do
+          {:ok, chunk} = :file.pread(f, max(off - 32, 0), 4 * 1024 * 1024 + 32)
+          assert :binary.match(chunk, "plain words to hide") == :nomatch
+          assert :binary.match(chunk, binary_part(big, 1_000_000, 64)) == :nomatch
+        end
+      after
+        :file.close(f)
+      end
+    after
+      :file.close(loop_fd)
+      File.rm_rf!(dir)
     end
   end
 end

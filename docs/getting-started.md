@@ -126,8 +126,7 @@ disk: not you, not root.
 What it means:
 
 - Nothing starts until the password is typed: no network, no SSH, no
-  services. A machine you reach only over SSH (a VM on another
-  computer) needs someone at its console at every start.
+  services, unless unlocking over SSH is on (below).
 - It protects a disk that is lost or stolen, not one someone alters and
   gives back: the OS partition (GRUB, the kernel, the initramfs) isn't
   encrypted, so it could be changed to capture the password.
@@ -135,10 +134,53 @@ What it means:
   Apple silicon does in hardware). Its key is random, and stored at the
   start of `LEPTON-DATA` only wrapped by your password (PBKDF2-SHA512,
   AES-256-GCM) and by the recovery key.
-- Only a new install can encrypt; an installed Lepton can't be
-  encrypted where it is yet. Upgrades keep it encrypted.
+- Upgrades keep it encrypted.
 - The account made at install is the one whose password opens the
-  disk. Accounts added later log in as usual, after the disk is open.
+  disk; `sudo data add bob` lets another's open it too (`data remove`,
+  `userdel`: no longer). `sudo data recovery` makes a new recovery key.
+  `data` says how it stands.
+
+#### Encrypting an installed Lepton
+
+`sudo data encrypt` encrypts the data partition of a Lepton that is
+installed already, keeping everything on it. It asks for your password
+and shows the recovery key, and does it at the next start (`sudo
+reboot`): after the disk password, Lepton makes 16 MiB of room at the
+end of the file system for the header, then rewrites the whole
+partition encrypted, saying how far it got. That takes a few minutes for
+every 10 GB. A chunk is never overwritten before its encrypted copy is
+safely written, so a power cut half-way loses nothing: the next start
+asks for the password and carries on. It needs 64 MiB free. Copy what
+you can't lose somewhere else first all the same; `sudo data cancel`
+changes your mind before the restart.
+
+On an SSD, copies of the old, unencrypted data may stay in the drive's
+spare blocks for a while, out of Lepton's reach. A new install with
+`--encrypt` never writes them.
+
+#### Unlocking over SSH
+
+A machine nobody sits at, such as a VM on another computer, can be
+unlocked over the network: `sudo data ssh on`. At every start, while
+the consoles wait for the disk password, a small SSH server listens on
+port **2222**:
+
+```
+$ ssh -p 2222 alice@lepton
+Lepton OS 1.121.0 on lepton: the data on its disk is encrypted.
+Disk password: ********
+Unlocked: Lepton is starting. Log in as usual in a moment (ssh, port 22).
+```
+
+Only keys log in, and only those of the accounts that open the disk:
+their `~/.ssh/authorized_keys`, copied into the partition's header (the
+files themselves are encrypted), and again at every start. Its host key
+is its own, kept unencrypted beside them, since it is needed before the
+disk opens: someone with the disk could read it and pretend to be this
+unlock server (never your sshd, whose key stays encrypted on port 22).
+It needs a wired network (DHCP): Wi-Fi's passwords are on the encrypted
+partition. `sudo data ssh on --port 2200` chooses another port; `sudo
+data ssh off` turns it off.
 
 ### Alongside other systems
 
@@ -267,7 +309,7 @@ so.
 With QEMU, `mix lepton.qemu --disk disk.qcow2` boots the new ISO with
 your disk attached, for `lepton-install`.
 
-<!-- commands: lepton-install -->
+<!-- commands: lepton-install data -->
 
 ## Shut down
 

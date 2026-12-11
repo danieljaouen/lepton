@@ -46,6 +46,9 @@ defmodule LeptonBuild.Sources do
     # (Lepton.Persist.Check): it can't come from an app, which lives there.
     {"main", "e2fsprogs"},
     {"main", "e2fsprogs-libs"},
+    # resize2fs: room for the header before the data partition is encrypted
+    # where it is (Lepton.Persist.Convert)
+    {"main", "e2fsprogs-extra"},
     {"main", "libcom_err"},
     {"main", "libblkid"},
     {"main", "libuuid"},

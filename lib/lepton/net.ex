@@ -28,7 +28,22 @@ defmodule Lepton.Net do
     Agent.update(__MODULE__, &Map.put(&1, iface, lease))
   end
 
+  @doc """
+  Bring up the wired network (DHCP) in the background. Once only: started
+  early (to unlock an encrypted disk over SSH, `Lepton.Persist.UnlockSSH`),
+  the second call, after the data partition is open, only applies its DNS
+  settings.
+  """
   def start_background do
+    if :persistent_term.get({__MODULE__, :started}, false) do
+      spawn(fn -> Lepton.Net.DNS.apply() end)
+    else
+      :persistent_term.put({__MODULE__, :started}, true)
+      do_start_background()
+    end
+  end
+
+  defp do_start_background do
     spawn(fn ->
       # Let unprivileged-style ICMP echo sockets work for `ping`.
       File.write("/proc/sys/net/ipv4/ping_group_range", "0 2147483647")

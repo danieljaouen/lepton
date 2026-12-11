@@ -36,7 +36,8 @@ opens your encrypted home too, if you have one. A recovery key, shown
 once when the install is done, opens the disk if the password is lost:
 write it down. The key is stored at the start of the partition, only
 wrapped by the password and by the recovery key. An installed Lepton
-can't be encrypted in place; upgrades keep the encryption.
+is encrypted where it is with `data encrypt` (data(1)); upgrades keep
+the encryption.
 
 ## OPTIONS
 
@@ -61,4 +62,4 @@ can't be encrypted in place; upgrades keep the encryption.
 
 ## SEE ALSO
 
-lsblk(1), useradd(1), sudo(1), https://trylepton.app/docs/getting-started.html
+lsblk(1), useradd(1), sudo(1), data(1), https://trylepton.app/docs/getting-started.html

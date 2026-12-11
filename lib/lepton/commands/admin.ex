@@ -706,6 +706,179 @@ defmodule Lepton.Commands.Admin do
     1
   end
 
+  defcmd "data", "the data partition: encrypt it where it is, who opens it, unlocking it over SSH at boot",
+    usage: "data [status] | encrypt [--password-stdin] [USER] | cancel | add [--password-stdin] USER | remove USER | recovery | ssh on [--port PORT] | ssh off" do
+    # (--port PORT as well as --port=PORT)
+    args = Enum.chunk_while(args, nil, fn
+      "--port", nil -> {:cont, :port}
+      v, :port -> {:cont, "--port=" <> v, nil}
+      a, nil -> {:cont, a, nil}
+    end, fn nil -> {:cont, nil}; :port -> {:cont, "--port", nil} end)
+    {opts, rest} = getopt(args, "")
+
+    case rest do
+      r when r in [[], ["status"]] -> data_status(ctx)
+      [sub | _] when ctx.user != "root" -> Lepton.Users.denied(ctx, "data #{sub}")
+      ["encrypt"] -> data_encrypt(ctx, ctx.env["SUDO_USER"], opts)
+      ["encrypt", name] -> data_encrypt(ctx, name, opts)
+      ["cancel"] -> data_result(ctx, Lepton.Persist.Convert.cancel(), "The data partition won't be encrypted at the next start.")
+      ["add", name] -> data_add(ctx, name, opts)
+      ["remove", name] -> data_remove(ctx, name)
+      ["recovery"] -> data_recovery(ctx)
+      ["ssh", "on"] -> data_ssh_on(ctx, opts)
+      ["ssh", "off"] -> data_encrypted(ctx, fn -> data_result(ctx, Lepton.Persist.Crypt.ssh_off(), "Unlocking over SSH is off: only the consoles ask for the disk password.") end)
+      _ -> (IO.err(ctx, "usage: data [status] | encrypt [USER] | cancel | add USER | remove USER | recovery | ssh on [--port PORT] | ssh off"); 2)
+    end
+  end
+
+  defp data_status(ctx) do
+    alias Lepton.Persist.{Convert, Crypt, UnlockSSH}
+    dev = Crypt.device() || Lepton.Persist.data_partition()
+
+    cond do
+      not Lepton.Persist.installed?() ->
+        IO.puts(ctx, "Lepton runs live (from the ISO): there is no data partition. lepton-install --encrypt installs one encrypted.")
+
+      Crypt.active?() ->
+        {:ok, h} = Crypt.current()
+        IO.puts(ctx, "The data partition (#{dev}) is encrypted (AES-256-XTS).")
+        IO.puts(ctx, "It opens with the password of: #{Enum.join(Enum.sort(Map.keys(h.users)), ", ")} (or the recovery key).")
+
+        if UnlockSSH.enabled?(h) do
+          {:ok, key} = UnlockSSH.host_key(h)
+          IO.puts(ctx, "Unlocking over SSH at boot: on, port #{UnlockSSH.port(h)}, #{length(h.ssh_keys)} key#{if length(h.ssh_keys) == 1, do: "", else: "s"} (host key #{Lepton.SSH.fingerprint(Lepton.SSH.public(key))}).")
+        else
+          IO.puts(ctx, "Unlocking over SSH at boot: off (sudo data ssh on).")
+        end
+
+      Convert.scheduled?() ->
+        IO.puts(ctx, "The data partition (#{dev}) isn't encrypted yet: it will be at the next start (sudo reboot), after the disk password. sudo data cancel: not after all.")
+
+      true ->
+        IO.puts(ctx, "The data partition (#{dev}) isn't encrypted. sudo data encrypt encrypts it where it is, at the next start.")
+    end
+
+    0
+  end
+
+  defp data_result(ctx, :ok, message), do: (IO.puts(ctx, message); 0)
+  defp data_result(ctx, :none, _message), do: (IO.err(ctx, "data: the data partition isn't encrypted"); 1)
+  defp data_result(ctx, {:error, why}, _message), do: (IO.err(ctx, "data: " <> why); 1)
+
+  defp data_encrypted(ctx, fun) do
+    if Lepton.Persist.Crypt.active?(), do: fun.(), else: (IO.err(ctx, "data: the data partition isn't encrypted (sudo data encrypt)"); 1)
+  end
+
+  # An account's password, asked and checked.
+  defp data_password(ctx, name, opts) do
+    case home_secret(ctx, opts, "#{name}'s password: ") do
+      nil -> {:error, "a password is needed (on a terminal, or --password-stdin)"}
+      pw -> if Lepton.Users.verify(name, pw), do: {:ok, pw}, else: (Process.sleep(1000); {:error, "that isn't #{name}'s password"})
+    end
+  end
+
+  defp data_encrypt(ctx, nil, _opts), do: (IO.err(ctx, "data: name the account whose password will open the disk: sudo data encrypt USER"); 2)
+
+  defp data_encrypt(ctx, name, opts) do
+    alias Lepton.Persist.Convert
+
+    with %Lepton.Users{} <- Lepton.Users.get(name) || {:error, "no user #{name}"},
+         :ok <- if(Convert.scheduled?(), do: {:error, "it is scheduled already (sudo data cancel, to not)"}, else: Convert.check()),
+         _ <- IO.puts(ctx, "Encrypting the data partition where it is: your files, accounts, apps and settings stay. It happens\nat the next start: Lepton asks for the disk password (#{name}'s), then rewrites the whole partition."),
+         {:ok, password} <- data_password(ctx, name, opts),
+         recovery = Lepton.Home.new_recovery_key(),
+         :ok <- Convert.schedule(name, password, recovery) do
+      IO.puts(ctx, "")
+      IO.puts(ctx, Lepton.Installer.recovery_text(recovery, name, "The data partition will be encrypted at the next start."))
+
+      IO.puts(ctx, """
+      Restart to encrypt it (sudo reboot). It reads and writes the whole partition, a few
+      minutes for every 10 GB: keep the power on (if it stops, the next start carries on).
+      Copy what you can't lose somewhere else first. sudo data cancel: not after all.
+      """)
+
+      0
+    else
+      {:error, why} -> (IO.err(ctx, "data: " <> why); 1)
+    end
+  end
+
+  defp data_add(ctx, name, opts) do
+    data_encrypted(ctx, fn ->
+      with %Lepton.Users{} <- Lepton.Users.get(name) || {:error, "no user #{name}"},
+           {:ok, password} <- data_password(ctx, name, opts),
+           :ok <- Lepton.Persist.Crypt.add(name, password) do
+        Lepton.Persist.Crypt.refresh_ssh()
+        IO.puts(ctx, "#{name}'s password opens the disk too.")
+        0
+      else
+        {:error, why} -> (IO.err(ctx, "data: " <> why); 1)
+        :none -> (IO.err(ctx, "data: the data partition isn't encrypted"); 1)
+      end
+    end)
+  end
+
+  defp data_remove(ctx, name) do
+    data_encrypted(ctx, fn ->
+      case Lepton.Persist.Crypt.remove(name) do
+        :ok -> (IO.puts(ctx, "#{name}'s password no longer opens the disk."); 0)
+        :none -> (IO.err(ctx, "data: #{name} doesn't open the disk, or is the last account that does (it would open with the recovery key only)"); 1)
+        {:error, why} -> (IO.err(ctx, "data: " <> why); 1)
+      end
+    end)
+  end
+
+  defp data_recovery(ctx) do
+    data_encrypted(ctx, fn ->
+      recovery = Lepton.Home.new_recovery_key()
+
+      data_result(ctx, Lepton.Persist.Crypt.new_recovery(recovery), """
+      A new recovery key opens the disk (the old one no longer does):
+
+          \e[1m#{recovery}\e[0m
+
+      Write it down now and keep it apart from the computer: it isn't shown again.
+      """)
+    end)
+  end
+
+  defp data_ssh_on(ctx, opts) do
+    alias Lepton.Persist.{Crypt, UnlockSSH}
+
+    data_encrypted(ctx, fn ->
+      {:ok, h} = Crypt.current()
+      keys = Crypt.account_keys(Map.keys(h.users))
+
+      port =
+        case opts["port"] && Integer.parse(opts["port"]) do
+          {p, ""} when p > 0 and p < 65_536 and p != 22 -> {:ok, p}
+          nil -> {:ok, nil}
+          _ -> {:error, "--port: a port number other than 22 (sshd's)"}
+        end
+
+      with {:ok, port} <- port,
+           true <- keys != [] || {:error, "no SSH keys: put your public key in ~/.ssh/authorized_keys first (the accounts that open the disk: #{Enum.join(Map.keys(h.users), ", ")})"},
+           :ok <- Crypt.set_ssh(keys, port),
+           {:ok, h} <- Crypt.current(),
+           {:ok, key} <- UnlockSSH.host_key(h) do
+        IO.puts(ctx, """
+        Unlocking over SSH is on. At the next starts, while Lepton waits for the disk password:
+
+            ssh -p #{UnlockSSH.port(h)} #{hd(Enum.sort(Map.keys(h.users)))}@#{Lepton.Sys.hostname()}
+
+        logs in with a key (#{length(keys)} of them, from ~/.ssh/authorized_keys: copied again at every
+        start) and asks for it. Wired networks only. Its host key is its own, kept unencrypted:
+            #{Lepton.SSH.fingerprint(Lepton.SSH.public(key))}
+        """)
+
+        0
+      else
+        {:error, why} -> (IO.err(ctx, "data: " <> why); 1)
+        _ -> (IO.err(ctx, "data: the data partition isn't encrypted"); 1)
+      end
+    end)
+  end
+
   defcmd "home", "encrypted homes: encrypt yours (it opens with your password when you log in), unlock, lock, decrypt",
     usage: "home [status] [USER] | encrypt [--size SIZE] [--password-stdin] [USER] | unlock [--password-stdin] [USER] | lock [USER] | decrypt [USER] | recovery [--password-stdin] [USER]" do
     # (--size SIZE as well as --size=SIZE)

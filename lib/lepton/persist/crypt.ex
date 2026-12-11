@@ -40,6 +40,9 @@ defmodule Lepton.Persist.Crypt do
   @recovery_iterations 10_000
   @aad "lepton-data-v1"
   @mapper "lepton-data"
+  # Unlocking over SSH, at boot: a port of its own, apart from sshd's 22
+  # (its host key is another: clients keep the two apart).
+  @ssh_port 2222
 
   @doc "The header's size in bytes: the encrypted data starts after it."
   def header_bytes, do: @header_bytes
@@ -54,17 +57,40 @@ defmodule Lepton.Persist.Crypt do
   The header's text for `master`, opened by `users` (`[{name, password}]`)
   and by `recovery` (a recovery key, `Lepton.Home.new_recovery_key/0`).
   """
-  def header(master, users, recovery, iterations \\ @password_iterations) do
-    slots = for {name, password} <- users, do: "password #{name} #{Home.wrap(master, password, iterations, @aad)}\n"
-
-    @magic <> "cipher #{@cipher}\noffset #{@header_sectors}\n" <> Enum.join(slots) <>
-      "recovery #{Home.wrap(master, Home.normalize_recovery(recovery), min(iterations, @recovery_iterations), @aad)}\n"
+  def header(master, users, recovery, iterations \\ @password_iterations, offset \\ @header_sectors) do
+    render(%{
+      cipher: @cipher,
+      offset: offset,
+      users: Map.new(users, fn {name, password} -> {name, Home.wrap(master, password, iterations, @aad)} end),
+      recovery: wrap_recovery(master, recovery, min(iterations, @recovery_iterations)),
+      ssh_keys: []
+    })
   end
 
-  @doc "Parse a header's text: `{:ok, %{cipher, offset, users: %{name => wrapped}, recovery}}` or `:error`."
+  defp wrap_recovery(master, recovery, iterations), do: Home.wrap(master, Home.normalize_recovery(recovery), iterations, @aad)
+
+  @doc """
+  A parsed header as text again (`parse/1`): the accounts' wraps, the
+  recovery key's, and unlocking over SSH (`ssh_port`, `ssh_host_key`, the
+  `ssh_keys` that may: `[{name, authorized_keys line}]`).
+  """
+  def render(h) do
+    slots = for {name, wrapped} <- Enum.sort(h.users), do: "password #{name} #{wrapped}\n"
+
+    ssh =
+      if h[:ssh_host_key] do
+        ["ssh-port #{h[:ssh_port] || @ssh_port}\n", "ssh-host-key #{h.ssh_host_key}\n" | for({name, line} <- h[:ssh_keys] || [], do: "ssh-key #{name} #{line}\n")]
+      else
+        []
+      end
+
+    @magic <> "cipher #{h.cipher}\noffset #{h.offset}\n" <> Enum.join(slots) <> "recovery #{h.recovery}\n" <> Enum.join(ssh)
+  end
+
+  @doc "Parse a header's text: `{:ok, %{cipher, offset, users: %{name => wrapped}, recovery, ssh_keys...}}` or `:error`."
   def parse(@magic <> rest) do
     fields =
-      for line <- String.split(rest, "\n", trim: true), reduce: %{users: %{}} do
+      for line <- String.split(rest, "\n", trim: true), reduce: %{users: %{}, ssh_keys: []} do
         acc ->
           case String.split(line, " ", parts: 2) do
             ["password", v] ->
@@ -74,6 +100,13 @@ defmodule Lepton.Persist.Crypt do
             ["offset", v] -> Map.put(acc, :offset, String.to_integer(v))
             ["cipher", v] -> Map.put(acc, :cipher, v)
             ["recovery", v] -> Map.put(acc, :recovery, v)
+            ["ssh-port", v] -> Map.put(acc, :ssh_port, String.to_integer(v))
+            ["ssh-host-key", v] -> Map.put(acc, :ssh_host_key, v)
+
+            ["ssh-key", v] ->
+              [name, key] = String.split(v, " ", parts: 2)
+              %{acc | ssh_keys: acc.ssh_keys ++ [{name, key}]}
+
             _ -> acc
           end
       end
@@ -194,44 +227,123 @@ defmodule Lepton.Persist.Crypt do
   `:ok`, `:none` (the disk isn't encrypted, or `name` can't open it) or
   `{:error, why}`.
   """
-  def rewrap(name, password), do: update_slots(name, fn users -> if Map.has_key?(users, name), do: Map.put(users, name, {:new, password}) end)
+  def rewrap(name, password) do
+    update(fn h, master -> if Map.has_key?(h.users, name), do: put_in(h.users[name], wrap_password(master, password)) end)
+  end
 
   @doc """
-  `name` removed (`userdel`): their password no longer opens the disk.
-  Not the last account that opens it: the disk would then open with the
-  recovery key only.
+  `name`'s password opens the disk too (`data add`). `:ok`, `:none` (not
+  encrypted) or `{:error, why}`.
   """
-  def remove(name), do: update_slots(name, fn users -> if Map.has_key?(users, name) and map_size(users) > 1, do: Map.delete(users, name) end)
+  def add(name, password), do: update(fn h, master -> put_in(h.users[name], wrap_password(master, password)) end)
 
-  defp update_slots(_name, change) do
+  @doc """
+  `name` removed (`userdel`, `data remove`): their password no longer
+  opens the disk. Not the last account that opens it: the disk would
+  then open with the recovery key only.
+  """
+  def remove(name) do
+    update(fn h, _ ->
+      if Map.has_key?(h.users, name) and map_size(h.users) > 1,
+        do: %{h | users: Map.delete(h.users, name), ssh_keys: Enum.reject(h.ssh_keys, &(elem(&1, 0) == name))}
+    end)
+  end
+
+  @doc "A new recovery key (the old one stops opening the disk). `:ok` or `:none`."
+  def new_recovery(recovery), do: update(fn h, master -> %{h | recovery: wrap_recovery(master, recovery, @recovery_iterations)} end)
+
+  @doc "Unlocking over SSH off: its host key and keys forgotten."
+  def ssh_off, do: update(fn h, _ -> h |> Map.drop([:ssh_host_key, :ssh_port]) |> Map.put(:ssh_keys, []) end)
+
+  @doc """
+  Unlocking over SSH on, for `keys` (`[{name, authorized_keys line}]`),
+  on `port` (default 2222); its host key is made the first time.
+  """
+  def set_ssh(keys, port \\ nil) do
+    update(fn h, _ ->
+      host = h[:ssh_host_key] || Base.encode64(Lepton.SSH.encode_private(Lepton.SSH.generate(), "unlock@" <> Lepton.Sys.hostname()))
+      %{h | ssh_keys: keys} |> Map.put(:ssh_host_key, host) |> Map.put(:ssh_port, port || h[:ssh_port] || @ssh_port)
+    end)
+  end
+
+  @doc "The data partition's header, while it is open (`{:ok, parsed}` or `:error`)."
+  def current do
+    case device() do
+      nil -> :error
+      dev -> read_header(dev)
+    end
+  end
+
+  @doc """
+  The `authorized_keys` lines of accounts `names` (`[{name, line}]`), for
+  unlocking over SSH: from their homes, or the copy kept beside a locked
+  encrypted home.
+  """
+  def account_keys(names) do
+    for name <- names,
+        user = Lepton.Users.get(name),
+        user != nil,
+        text = keys_text(user),
+        line <- String.split(text, "\n"),
+        line = String.trim(line),
+        line != "" and not String.starts_with?(line, "#"),
+        Lepton.SSHD.authorized_keys(line) != [],
+        do: {name, line}
+  end
+
+  defp keys_text(user) do
+    if Home.locked?(user.name) do
+      Home.keys_copy(user.name) || ""
+    else
+      case File.read(Path.join([user.home, ".ssh", "authorized_keys"])) do
+        {:ok, text} -> text
+        _ -> ""
+      end
+    end
+  end
+
+  @doc """
+  Unlocking over SSH on: the keys copied again from the accounts (at
+  every start, after the disk opens, so a key added since counts).
+  """
+  def refresh_ssh do
+    with {:ok, h} <- current(), true <- is_binary(h[:ssh_host_key]) do
+      keys = account_keys(Map.keys(h.users))
+      if keys != h.ssh_keys, do: set_ssh(keys), else: :ok
+    else
+      _ -> :none
+    end
+  end
+
+  defp wrap_password(master, password), do: Home.wrap(master, password, @password_iterations, @aad)
+
+  # Change the open partition's header: `change.(parsed, master)` returns
+  # the new one, or nil for no change.
+  defp update(change) do
     with dev when is_binary(dev) <- device(),
          master when is_binary(master) <- :persistent_term.get({__MODULE__, :master}, nil),
          {:ok, h} <- read_header(dev),
-         users when is_map(users) <- change.(h.users) do
-      lines =
-        for {n, v} <- Enum.sort(users) do
-          wrapped = case v do
-            {:new, password} -> Home.wrap(master, password, @password_iterations, @aad)
-            w -> w
+         %{} = new <- change.(h, master) do
+      text = render(new)
+
+      cond do
+        byte_size(text) > @text_bytes ->
+          {:error, "the disk's header has no room for that (too many keys)"}
+
+        true ->
+          case :file.open(String.to_charlist(dev), [:read, :write, :raw, :binary]) do
+            {:ok, f} ->
+              try do
+                write_header(f, 0, text)
+                :file.sync(f)
+                :ok
+              after
+                :file.close(f)
+              end
+
+            {:error, why} ->
+              {:error, "can't write the disk's header: #{inspect(why)}"}
           end
-
-          "password #{n} #{wrapped}\n"
-        end
-
-      text = @magic <> "cipher #{h.cipher}\noffset #{h.offset}\n" <> Enum.join(lines) <> "recovery #{h.recovery}\n"
-
-      case :file.open(String.to_charlist(dev), [:read, :write, :raw, :binary]) do
-        {:ok, f} ->
-          try do
-            write_header(f, 0, text)
-            :file.sync(f)
-            :ok
-          after
-            :file.close(f)
-          end
-
-        {:error, why} ->
-          {:error, "can't write the disk's header: #{inspect(why)}"}
       end
     else
       _ -> :none
@@ -246,27 +358,51 @@ defmodule Lepton.Persist.Crypt do
   secret}`. The consoles' terminals are kept for their logins
   (`Lepton.Session.open_tty/1`).
   """
-  def ask(header) do
+  def ask(header, intro \\ nil) do
     consoles = Lepton.Init.consoles()
     consoles = if consoles == [], do: ["/dev/console"], else: consoles
     parent = self()
 
+    # (over SSH too, if the disk allows it: the wired network first; said
+    # before the consoles ask)
+    ssh = start_ssh(header, parent)
+
     for dev <- consoles do
       tty = Lepton.Session.open_tty(dev)
-      spawn(fn -> prompt(tty, dev, header, parent) end)
+      spawn(fn -> prompt(tty, dev, header, parent, intro) end)
     end
 
     receive do
       {:unlocked, master, who, secret} ->
         # (the other consoles stop asking within a second: Lepton.Setup)
         Lepton.Setup.answered(:disk_password)
+        # (a moment for its session to say so, then the port is free)
+        if ssh, do: spawn(fn -> Process.sleep(2000); Lepton.Persist.UnlockSSH.stop(ssh) end)
         {master, who, secret}
     end
   end
 
-  defp prompt(tty, dev, header, parent) do
+  defp start_ssh(header, parent) do
+    alias Lepton.Persist.UnlockSSH
+
+    if UnlockSSH.enabled?(header) do
+      Lepton.Net.start_background()
+
+      case UnlockSSH.start(header, parent) do
+        {:ok, daemon} ->
+          Lepton.Init.say("The disk can be unlocked over SSH too: ssh -p #{UnlockSSH.port(header)} USER@#{Lepton.Sys.hostname()}")
+          daemon
+
+        {:error, why} ->
+          Lepton.Init.say("Unlocking over SSH didn't start: #{inspect(why)}")
+          nil
+      end
+    end
+  end
+
+  defp prompt(tty, dev, header, parent, intro) do
     ctx = Lepton.Session.login_ctx(tty, dev)
-    Lepton.IO.write(ctx, "\r\nLepton OS #{Lepton.Init.version()}: the data on this disk is encrypted.\r\n")
+    Lepton.IO.write(ctx, "\r\nLepton OS #{Lepton.Init.version()}: " <> (intro || "the data on this disk is encrypted.") <> "\r\n")
     prompt_loop(ctx, header, parent)
   end
 

@@ -240,6 +240,10 @@ connection "is not using a post-quantum key exchange algorithm".
   only with the password: a login with a terminal asks for it before
   the shell starts, and a command or SFTP without one is refused until
   the home is unlocked.
+- A Lepton whose [data partition is encrypted](getting-started.html#encrypting-the-data-partition)
+  starts nothing, sshd included, until its disk password is typed:
+  `sudo data ssh on` lets you type it over SSH too, on port 2222
+  (`ssh -p 2222 alice@HOST`), with the keys of `~/.ssh/authorized_keys`.
 - A login gets its own terminal, which follows your window's size:
   `le`, `tmux`, `top` and `sudo` work as on the console. Closing the
   connection ends everything the session started.

@@ -12,6 +12,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       mix lepton.qemu --no-cd --disk DISK --login USER:PASS --run "cmd"  # an installed system
       mix lepton.qemu --no-cd --disk DISK --disk-password PASS --login USER:PASS --run "cmd"  # ... its data encrypted
       mix lepton.qemu --ssh-port 2222  # forward the Mac's port 2222 to the VM's sshd (port 22)
+      mix lepton.qemu --unlock-port 2223  # ... and this one to the disk's unlock server (2222): without --disk-password, it waits for it
       mix lepton.qemu --vdagent SOCKET # the SPICE agent's port (UTM's clipboard sharing) on a Unix socket
       mix lepton.qemu --nested     # nested virtualization: Lepton's KVM, for VMs inside Lepton (M3 or later)
       mix lepton.qemu --kernel asahi --test  # the Asahi kernel (Macs with Apple silicon: 16K pages), emulated
@@ -34,7 +35,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
   def run(args) do
     {opts, _} =
       OptionParser.parse!(args,
-        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string, test_args: :string, stick: :boolean, disk_password: :string]
+        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string, test_args: :string, stick: :boolean, disk_password: :string, unlock_port: :integer]
       )
 
     iso = opts[:iso] || @iso
@@ -154,7 +155,8 @@ defmodule Mix.Tasks.Lepton.Qemu do
         "-device",
         "virtio-net-pci,netdev=net0",
         "-netdev",
-        "user,id=net0" <> if(opts[:ssh_port], do: ",hostfwd=tcp:127.0.0.1:#{opts[:ssh_port]}-:22", else: ""),
+        "user,id=net0" <> if(opts[:ssh_port], do: ",hostfwd=tcp:127.0.0.1:#{opts[:ssh_port]}-:22", else: "") <>
+          if(opts[:unlock_port], do: ",hostfwd=tcp:127.0.0.1:#{opts[:unlock_port]}-:2222", else: ""),
         "-device",
         "virtio-rng-pci",
         "-device",
@@ -307,11 +309,17 @@ defmodule LeptonBuild.QemuHarness do
 
   # An encrypted data partition: its password, asked before the login.
   defp unlock_disk(port, log, password, deadline) do
-    if password && Regex.match?(~r/Disk password: $/, strip_ansi(log)) do
-      send_line(port, password)
-      log <> wait_for(port, ~r/\$ |# |❯ |SSID[^:]*: $|\[Y\/n\] $|login: $|Sorry, /, "", deadline)
-    else
-      log
+    cond do
+      not Regex.match?(~r/Disk password: $/, strip_ansi(log)) ->
+        log
+
+      password ->
+        send_line(port, password)
+        log <> wait_for(port, ~r/\$ |# |❯ |SSID[^:]*: $|\[Y\/n\] $|login: $|Sorry, /, "", deadline)
+
+      # (none given: unlocked another way, over SSH; an installed system's login follows)
+      true ->
+        log <> wait_for(port, ~r/login: $/, "", deadline)
     end
   end
 
