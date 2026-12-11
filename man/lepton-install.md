@@ -24,6 +24,20 @@ and its own partitions are never offered. Installed on the SSD, Lepton's
 boot loader goes in the EFI partition Asahi's installer made, so the
 Mac starts Lepton from there.
 
+## ENCRYPTION
+
+A new install can encrypt its data partition, `LEPTON-DATA`: the
+installer asks, after your account (`--encrypt` answers yes; `-y`
+alone means no). Everything on it (homes, accounts, Wi-Fi passwords,
+apps, logs) is then encrypted with dm-crypt (AES-256-XTS), and at every
+start each console asks for the disk password, before anything else
+starts. It is your account's password (`passwd` changes both); it
+opens your encrypted home too, if you have one. A recovery key, shown
+once when the install is done, opens the disk if the password is lost:
+write it down. The key is stored at the start of the partition, only
+wrapped by the password and by the recovery key. An installed Lepton
+can't be encrypted in place; upgrades keep the encryption.
+
 ## OPTIONS
 
 - `-y`, `--yes`: do not ask: install, or upgrade an existing Lepton.
@@ -35,11 +49,13 @@ Mac starts Lepton from there.
   `sudo reboot`.
 - `-u NAME`: the user account to create.
 - `--password-stdin`: read the account's password from standard input.
+- `--encrypt`: encrypt the data partition, without asking (see ENCRYPTION).
 
 ## EXAMPLES
 
     lepton-install
     echo PASSWORD | lepton-install -y -u alice --password-stdin /dev/vda
+    echo PASSWORD | lepton-install -y -u alice --password-stdin --encrypt /dev/vda
     lepton-install /dev/vda3
     sudo lepton-install --iso ~/Downloads/lepton.iso
 

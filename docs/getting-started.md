@@ -98,6 +98,48 @@ The live ISO keeps everything in RAM. To keep your files, install it:
 For an unattended install, `echo PASSWORD | lepton-install -y -u NAME
 --password-stdin /dev/vda` skips every question.
 
+### Encrypting the data partition
+
+`lepton-install` also asks whether to **encrypt the data partition**
+(`--encrypt` says yes without asking). Then everything on it, meaning
+your files, the accounts and their password hashes, Wi-Fi passwords,
+SSH keys, apps, Docker images and logs, can't be read from the disk
+without your password: a stolen laptop or a copied VM disk shows only
+noise.
+
+At every start, before anything else, each console asks for it:
+
+```
+Lepton OS 1.120.0: the data on this disk is encrypted.
+Disk password: ********
+```
+
+The disk password is your account's password: the one the installer
+asked for, and the one `passwd` sets from then on. If your
+[home is encrypted](users.html#encrypted-homes) too, the same password
+opens it at the same time. The installer shows a **recovery key**
+once, when it is done: write it down and keep it apart from the
+computer. Typed at the same prompt, it opens the disk if the password is
+lost. Without the password or the recovery key, nobody can read the
+disk: not you, not root.
+
+What it means:
+
+- Nothing starts until the password is typed: no network, no SSH, no
+  services. A machine you reach only over SSH (a VM on another
+  computer) needs someone at its console at every start.
+- It protects a disk that is lost or stolen, not one someone alters and
+  gives back: the OS partition (GRUB, the kernel, the initramfs) isn't
+  encrypted, so it could be changed to capture the password.
+- The data is encrypted with the kernel's dm-crypt (AES-256-XTS, which
+  Apple silicon does in hardware). Its key is random, and stored at the
+  start of `LEPTON-DATA` only wrapped by your password (PBKDF2-SHA512,
+  AES-256-GCM) and by the recovery key.
+- Only a new install can encrypt; an installed Lepton can't be
+  encrypted where it is yet. Upgrades keep it encrypted.
+- The account made at install is the one whose password opens the
+  disk. Accounts added later log in as usual, after the disk is open.
+
 ### Alongside other systems
 
 A disk that already has partitions (macOS's, say, with room made for
@@ -173,7 +215,8 @@ can't grow until it has been checked.) What it found is in
 With QEMU: `qemu-img create -f qcow2 disk.qcow2 8G`, then
 `mix lepton.qemu --disk disk.qcow2` to install and
 `mix lepton.qemu --no-cd --disk disk.qcow2` to boot the installed system
-(add `--login NAME:PASSWORD` with `--run` to script it).
+(add `--login NAME:PASSWORD` with `--run` to script it, and
+`--disk-password PASSWORD` for an encrypted data partition).
 
 ## Upgrade to a new release
 
@@ -206,6 +249,7 @@ running; the new release starts at the next boot.
 | `lepton-install /dev/vda3` | install into that partition, leaving the disk's other partitions alone |
 | boot menu: **live: leave installed disks alone** | start the ISO without your disk's files, accounts and settings (to erase that disk, say) |
 | `lepton-install --iso FILE` | install or upgrade from a downloaded ISO file |
+| `lepton-install --encrypt` | install with the data partition encrypted (asked otherwise) |
 
 Started from an ISO that is using your disk, `lepton-install` can only
 upgrade it; to erase the disk and start over, choose **live: leave

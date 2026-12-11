@@ -10,6 +10,10 @@ When root sets the password of someone whose encrypted home is locked,
 it can't be: the home still opens with the old password, or the
 recovery key (`home unlock`).
 
+On a Lepton whose data partition is encrypted (`lepton-install
+--encrypt`), the disk's key is wrapped with the new password as well,
+so the password asked for at every start is the new one.
+
 ## OPTIONS
 
 - `--stdin`: read the new password from standard input (root only, for
@@ -17,4 +21,4 @@ recovery key (`home unlock`).
 
 ## SEE ALSO
 
-useradd(1), home(1), sudo(1), su(1)
+useradd(1), home(1), sudo(1), su(1), lepton-install(1)

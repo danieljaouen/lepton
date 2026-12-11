@@ -17,6 +17,10 @@ defmodule Lepton.Persist do
 
   On the first boot after installation `/persist/root` is seeded from the
   image's `/root`.
+
+  An encrypted partition (`lepton-install --encrypt`, `Lepton.Persist.Crypt`)
+  is opened first, with the password every console asks for, and its
+  file system mounted from the device-mapper device.
   """
 
   require Logger
@@ -50,48 +54,94 @@ defmodule Lepton.Persist do
 
       dev ->
         Lepton.Kmod.modprobe("ext4")
-        # Not left cleanly (a crash, the VM stopped from outside) or marked
-        # with errors: checked and repaired first (Lepton.Persist.Check).
-        case Lepton.Persist.Check.run(dev) do
-          {:failed, status, _} -> Logger.error("persist: e2fsck couldn't repair #{dev} (status #{status}): see the lines above")
-          {:error, why} -> Logger.warning("persist: not checked: #{why}")
-          _ -> :ok
-        end
+        grow? = not Sys.cmdline_flag?("lepton.nogrow=1")
+        # A disk made bigger: the partition grows into it (Lepton.Persist.Grow).
+        if grow?, do: grown(Lepton.Persist.Grow.run(dev, only: :partition))
 
-        # A disk made bigger: the partition and its file system grow into it
-        # (Lepton.Persist.Grow), before they're mounted.
-        if not Sys.cmdline_flag?("lepton.nogrow=1") do
-          for {what, from, to} <- Lepton.Persist.Grow.run(dev) do
-            Logger.info("persist: grew the data #{what} from #{Lepton.Install.Disk.human(from)} to #{Lepton.Install.Disk.human(to)}")
-          end
-        end
-
-        case Sys.mount_ext2(dev, "/persist") do
-          :ok ->
-            first = not File.dir?("/persist/root")
-            if first, do: File.cp_r!("/root", "/persist/root")
-            File.mkdir_p!("/persist/lepton")
-            File.mkdir_p!("/persist/home")
-            File.mkdir_p!("/persist/srv")
-            File.mkdir_p!("/persist/www")
-            bind("/persist/root", "/root")
-            bind("/persist/home", "/home")
-            bind("/persist/srv", "/srv")
-            bind("/persist/www", "/var/www")
-            bind("/persist/lepton", @state)
-            # /etc: the release's, with your changes over it (Lepton.Persist.Etc)
-            if not Sys.cmdline_flag?("lepton.etc=reset"), do: Lepton.Persist.Etc.mount()
-            :persistent_term.put({__MODULE__, :installed}, true)
-            :persistent_term.put({__MODULE__, :first_boot}, first or not flag?("booted"))
-            set_flag("booted")
-            :installed
-
-          {:error, reason} ->
-            Logger.error("persist: cannot mount #{dev}: #{reason}")
-            :live
+        # (encrypted: opened with the password every console asks for, Lepton.Persist.Crypt)
+        case open_data(dev) do
+          {:ok, fs, unlocked} -> mount_data(fs, unlocked, grow?)
+          {:error, why} -> Logger.error("persist: cannot open #{dev}: #{why}"); :live
         end
     end
   end
+
+  defp grown(steps) do
+    for {what, from, to} <- steps do
+      Logger.info("persist: grew the data #{what} from #{Lepton.Install.Disk.human(from)} to #{Lepton.Install.Disk.human(to)}")
+    end
+  end
+
+  # The file system's device: the partition, or its encrypted data opened.
+  defp open_data(dev) do
+    alias Lepton.Persist.Crypt
+
+    if Crypt.encrypted?(dev) do
+      with {:ok, header} <- Crypt.read_header(dev) |> ok_or("its header can't be read"),
+           {master, who, secret} = Crypt.ask(header),
+           {:ok, node} <- Crypt.open(dev, master, 0, Crypt.sectors(dev), Crypt.mapper(), header.offset) do
+        Crypt.remember(dev, master)
+        Logger.info("persist: #{dev} is encrypted: opened (#{if who == :recovery, do: "the recovery key", else: who})")
+        {:ok, node, {who, secret}}
+      end
+    else
+      {:ok, dev, nil}
+    end
+  end
+
+  defp ok_or(:error, why), do: {:error, why}
+  defp ok_or(ok, _why), do: ok
+
+  defp mount_data(dev, unlocked, grow?) do
+    # Not left cleanly (a crash, the VM stopped from outside) or marked
+    # with errors: checked and repaired first (Lepton.Persist.Check).
+    case Lepton.Persist.Check.run(dev) do
+      {:failed, status, _} -> Logger.error("persist: e2fsck couldn't repair #{dev} (status #{status}): see the lines above")
+      {:error, why} -> Logger.warning("persist: not checked: #{why}")
+      _ -> :ok
+    end
+
+    # The file system grows into a bigger partition, before it's mounted.
+    if grow?, do: grown(Lepton.Persist.Grow.run(dev, only: :filesystem))
+
+    case Sys.mount_ext2(dev, "/persist") do
+      :ok ->
+        first = not File.dir?("/persist/root")
+        if first, do: File.cp_r!("/root", "/persist/root")
+        File.mkdir_p!("/persist/lepton")
+        File.mkdir_p!("/persist/home")
+        File.mkdir_p!("/persist/srv")
+        File.mkdir_p!("/persist/www")
+        bind("/persist/root", "/root")
+        bind("/persist/home", "/home")
+        bind("/persist/srv", "/srv")
+        bind("/persist/www", "/var/www")
+        bind("/persist/lepton", @state)
+        # /etc: the release's, with your changes over it (Lepton.Persist.Etc)
+        if not Sys.cmdline_flag?("lepton.etc=reset"), do: Lepton.Persist.Etc.mount()
+        :persistent_term.put({__MODULE__, :installed}, true)
+        :persistent_term.put({__MODULE__, :first_boot}, first or not flag?("booted"))
+        set_flag("booted")
+        unlock_home(unlocked)
+        :installed
+
+      {:error, reason} ->
+        Logger.error("persist: cannot mount #{dev}: #{reason}")
+        :live
+    end
+  end
+
+  # The disk's password opens that account's encrypted home too.
+  defp unlock_home({who, secret}) when is_binary(who) do
+    spawn(fn ->
+      case Lepton.Home.unlock_on_login(who, secret) do
+        :ok -> :ok
+        {:error, why} -> Logger.info("persist: #{who}'s home stays locked: #{why}")
+      end
+    end)
+  end
+
+  defp unlock_home(_), do: :ok
 
   defp bind(from, to) do
     File.mkdir_p!(to)
@@ -191,8 +241,10 @@ defmodule Lepton.Installer do
   alias Lepton.IO
   alias Lepton.Install.{Disk, Ext2, FAT16, GPT}
   alias Lepton.Media.FS
+  alias Lepton.Persist.Crypt
 
   @os_mib 512
+  @install_mapper "lepton-install"
   @media "/run/install/media"
 
   def run(args, ctx) do
@@ -220,9 +272,10 @@ defmodule Lepton.Installer do
   # `place` is :disk (all of it) or a place on it (`places/1`).
   defp run_install(ctx, disk, place, media, opts, yes) do
     with :ok <- confirm(ctx, disk, place, yes),
-         {:ok, account} <- account(ctx, opts) do
-      if place == :disk, do: install(ctx, disk, media), else: install_into(ctx, disk, place, media)
-      create_account(ctx, disk, account)
+         {:ok, account} <- account(ctx, opts),
+         {:ok, crypt} <- encryption(ctx, opts, account, yes) do
+      if place == :disk, do: install(ctx, disk, media, crypt), else: install_into(ctx, disk, place, media, crypt)
+      create_account(ctx, disk, account, crypt)
       mac = mac_internal?(disk) && mac_boot(ctx, disk, media)
       where = if place == :disk, do: disk.path, else: "#{disk.path}, alongside the partitions already there"
 
@@ -247,6 +300,7 @@ defmodule Lepton.Installer do
       again: it replaces Lepton and keeps your files, apps and accounts.
       """)
 
+      if crypt, do: IO.puts(ctx, recovery_text(crypt.recovery, account.name))
       0
     else
       error -> finish(ctx, error)
@@ -648,7 +702,9 @@ defmodule Lepton.Installer do
 
   # The disk the running system keeps its data on (it can't be erased under it).
   defp own_disk?(disk) do
-    Enum.any?(Lepton.Sys.mounts(), &(&1.dir == "/persist" and String.starts_with?(&1.device, disk.path)))
+    # (encrypted, /persist is a device-mapper device: the partition under it)
+    String.starts_with?(Crypt.device() || "-", disk.path) or
+      Enum.any?(Lepton.Sys.mounts(), &(&1.dir == "/persist" and String.starts_with?(&1.device, disk.path)))
   end
 
   defp confirm(_ctx, _disk, _place, true), do: :ok
@@ -724,19 +780,87 @@ defmodule Lepton.Installer do
   end
 
   # Mount the new data partition and create the account and its home there.
-  defp create_account(ctx, disk, account) do
+  defp create_account(ctx, disk, account, crypt) do
     step(ctx, "Creating user #{account.name}")
     Lepton.Sys.shim("blockdev", ["--rereadpt", disk.path])
-    dev = wait_for_partition(Path.basename(disk.path), 40) || raise "the new data partition did not appear"
+    part = wait_for_partition(Path.basename(disk.path), 40) || raise "the new data partition did not appear"
     Lepton.Kmod.modprobe("ext2")
     target = "/run/install/data"
     File.mkdir_p!(target)
+    {:ok, dev} = if crypt, do: Crypt.open(part, crypt.master, 0, Crypt.sectors(part), @install_mapper), else: {:ok, part}
     :ok = Lepton.Sys.mount("ext2", dev, target)
 
     try do
       {:ok, _} = Lepton.Users.create(account.name, account.password, gecos: account.gecos, state_dir: Path.join(target, "lepton"), home_root: Path.join(target, "home"))
     after
       Lepton.Sys.umount(target)
+      if crypt, do: Crypt.close(@install_mapper)
+    end
+  end
+
+  # -- encrypting the data partition -----------------------------------------------------------
+
+  # `--encrypt`, or asked (not with -y): `{:ok, nil}` or `{:ok, %{master, header, recovery}}`,
+  # the disk's key wrapped with the account's password and a new recovery key.
+  defp encryption(ctx, opts, account, yes) do
+    wanted =
+      cond do
+        opts["encrypt"] == true -> true
+        yes or !ctx.tty -> false
+        true ->
+          IO.puts(ctx, """
+
+          \e[1mEncrypt the data partition?\e[0m Your files, accounts, Wi-Fi passwords and apps
+          are then unreadable from the disk without your password, which Lepton asks for
+          at every start (before anything else: no network or SSH until it's typed).
+          """)
+
+          ask(ctx, "Encrypt it? [y/N]: ") in ["y", "Y", "yes"]
+      end
+
+    if wanted do
+      master = Crypt.new_master()
+      recovery = Lepton.Home.new_recovery_key()
+      {:ok, %{master: master, recovery: recovery, header: Crypt.header(master, [{account.name, account.password}], recovery)}}
+    else
+      {:ok, nil}
+    end
+  end
+
+  @doc false
+  def recovery_text(recovery, name) do
+    """
+    \e[1;33mThe data partition is encrypted.\e[0m At every start Lepton asks for the disk
+    password: #{name}'s password. If it is ever lost, this recovery key opens it:
+
+        \e[1m#{recovery}\e[0m
+
+    Write it down now and keep it apart from the computer: it isn't shown again,
+    and without the password or this key nobody can read the disk, not even you.
+    """
+  end
+
+  # The new data partition's file system: on the partition, or, encrypted,
+  # behind its header, through a dm-crypt mapping of the disk (the
+  # partition's own device appears only once the table is read again).
+  defp format_data(fd, _disk, offset, bytes, nil), do: Ext2.format(fd, offset, bytes)
+
+  defp format_data(fd, disk, offset, bytes, crypt) do
+    Crypt.write_header(fd, offset, crypt.header)
+    :file.sync(fd)
+    {:ok, dev} = Crypt.open(disk.path, crypt.master, div(offset, 512), div(bytes, 512), @install_mapper)
+
+    try do
+      {:ok, dfd} = Disk.open(dev)
+
+      try do
+        Ext2.format(dfd, 0, bytes - Crypt.header_bytes())
+        :file.sync(dfd)
+      after
+        :file.close(dfd)
+      end
+    after
+      Crypt.close(@install_mapper)
     end
   end
 
@@ -798,7 +922,7 @@ defmodule Lepton.Installer do
   # -- writing ------------------------------------------------------------------------------
 
   @doc "Install afresh: partition `disk`, write the OS partition and format the data partition."
-  def install(ctx, disk, media) do
+  def install(ctx, disk, media, crypt \\ nil) do
     ss = Disk.sector(disk)
     mib = div(1024 * 1024, ss)
     sectors = div(disk.bytes, ss)
@@ -825,8 +949,8 @@ defmodule Lepton.Installer do
       step(ctx, "Writing Lepton to LEPTON-OS (FAT16 EFI system partition: GRUB, kernel and initramfs)")
       write_os(fd, os_first, os_last - os_first + 1, os_files(media), ss)
 
-      step(ctx, "Formatting LEPTON-DATA (ext2, #{Disk.human((data_last - data_first + 1) * ss)})")
-      Ext2.format(fd, data_first * ss, (data_last - data_first + 1) * ss)
+      step(ctx, "Formatting LEPTON-DATA (ext2#{if crypt, do: ", encrypted"}, #{Disk.human((data_last - data_first + 1) * ss)})")
+      format_data(fd, disk, data_first * ss, (data_last - data_first + 1) * ss, crypt)
       :file.sync(fd)
       step(ctx, "Done")
     after
@@ -965,7 +1089,7 @@ defmodule Lepton.Installer do
   are made there, and the partition table keeps every other partition as
   it was (its number, IDs, attributes); nothing else on the disk is written.
   """
-  def install_into(ctx, disk, place, media) do
+  def install_into(ctx, disk, place, media, crypt \\ nil) do
     {:ok, fd} = Disk.open(disk.path)
     ss = Disk.sector(disk)
     mib = div(1024 * 1024, ss)
@@ -1000,8 +1124,8 @@ defmodule Lepton.Installer do
       step(ctx, "Writing Lepton to LEPTON-OS (FAT16 EFI system partition: GRUB, kernel and initramfs)")
       write_os(fd, first, os_last - first + 1, os_files(media), ss)
 
-      step(ctx, "Formatting LEPTON-DATA (ext2, #{Disk.human((data_last - data_first + 1) * ss)})")
-      Ext2.format(fd, data_first * ss, (data_last - data_first + 1) * ss)
+      step(ctx, "Formatting LEPTON-DATA (ext2#{if crypt, do: ", encrypted"}, #{Disk.human((data_last - data_first + 1) * ss)})")
+      format_data(fd, disk, data_first * ss, (data_last - data_first + 1) * ss, crypt)
       :file.sync(fd)
       step(ctx, "Done")
     after

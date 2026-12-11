@@ -31,6 +31,12 @@ defmodule Lepton.Setup do
   defp done?(key), do: :persistent_term.get({__MODULE__, key}, false)
   defp done!(key), do: :persistent_term.put({__MODULE__, key}, true)
 
+  @doc false
+  # A question every console asks at once (the disk's password) has been answered on one.
+  def answered(key), do: done!(key)
+  @doc false
+  def answered?(key), do: done?(key)
+
   defp wifi(ctx) do
     unless done?(:wifi) or (Persist.installed?() and Wifi.configured?()) do
       # Give DHCP a moment so the summary can show the wired address.
@@ -235,6 +241,10 @@ defmodule Lepton.Setup do
   @doc "Read a line without echoing it (`*` per character); nil if cancelled."
   def read_secret(ctx, prompt), do: read(ctx, prompt, :secret, false, true)
 
+  @doc false
+  # A secret every console asks for at once: nil once another has answered `key` (`answered/1`).
+  def read_secret(ctx, prompt, key), do: read(ctx, prompt, key, false, true)
+
   # Line input with an optional timeout; aborts when another console has
   # already answered `key`.
   defp read(ctx, prompt, key, timeout?, secret) do
@@ -253,7 +263,7 @@ defmodule Lepton.Setup do
 
   defp read_loop(tty, acc, key, deadline, secret) do
     cond do
-      done?(key) and key in [:wifi, :tutorial_answer] -> nil
+      done?(key) and key in [:wifi, :tutorial_answer, :disk_password] -> nil
       deadline && System.monotonic_time(:millisecond) > deadline -> nil
       true ->
         case TTY.read_key(tty, 1000) do

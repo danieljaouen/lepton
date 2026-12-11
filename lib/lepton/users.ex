@@ -203,6 +203,7 @@ defmodule Lepton.Users do
       groups = for {g, {gid, m}} <- groups(opts), g != name, into: %{}, do: {g, {gid, m -- [name]}}
       write_groups(d, groups)
       if opts[:remove_home], do: (Lepton.Home.remove(name); File.rm_rf(Path.join(d.homes, name)))
+      if Keyword.delete(opts, :remove_home) == [], do: Lepton.Persist.Crypt.remove(name)
       :ok
     else
       {:error, "user '#{name}' does not exist"}
@@ -213,6 +214,8 @@ defmodule Lepton.Users do
     d = dirs(opts)
     others = Enum.reject(read_lines(file(d, "shadow")), &String.starts_with?(&1, name <> ":"))
     write_lines(file(d, "shadow"), others ++ ["#{name}:#{hash_password(password)}"], 0o600)
+    # (an encrypted data partition this account opens: its key wrapped with the new password)
+    if opts == [], do: Lepton.Persist.Crypt.rewrap(name, password)
     :ok
   end
 

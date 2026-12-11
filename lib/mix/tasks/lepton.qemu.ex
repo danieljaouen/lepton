@@ -10,6 +10,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       mix lepton.qemu --run "cmd"  # headless: boot, run shell commands, print output
       mix lepton.qemu --stick --run "cmd"  # ... with the self-tests' USB sticks plugged in
       mix lepton.qemu --no-cd --disk DISK --login USER:PASS --run "cmd"  # an installed system
+      mix lepton.qemu --no-cd --disk DISK --disk-password PASS --login USER:PASS --run "cmd"  # ... its data encrypted
       mix lepton.qemu --ssh-port 2222  # forward the Mac's port 2222 to the VM's sshd (port 22)
       mix lepton.qemu --vdagent SOCKET # the SPICE agent's port (UTM's clipboard sharing) on a Unix socket
       mix lepton.qemu --nested     # nested virtualization: Lepton's KVM, for VMs inside Lepton (M3 or later)
@@ -33,7 +34,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
   def run(args) do
     {opts, _} =
       OptionParser.parse!(args,
-        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string, test_args: :string, stick: :boolean]
+        strict: [print: :boolean, test: :boolean, run: :keep, iso: :string, timeout: :integer, mem: :integer, disk: :string, no_cd: :boolean, login: :string, displays: :integer, ssh_port: :integer, vdagent: :string, nested: :boolean, kernel: :string, test_args: :string, stick: :boolean, disk_password: :string]
       )
 
     iso = opts[:iso] || @iso
@@ -48,14 +49,14 @@ defmodule Mix.Tasks.Lepton.Qemu do
       opts[:test] ->
         # (--test-args "-v": each test named as it passes, to find one that hangs)
         commands = [String.trim("lepton-test " <> (opts[:test_args] || ""))]
-        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick(opts) ++ test_gpu() ++ sound("wav,path=#{scratch("sound-test.wav", opts)}"), commands, opts[:timeout] || 600_000, login)
+        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ usb_stick(opts) ++ test_gpu() ++ sound("wav,path=#{scratch("sound-test.wav", opts)}"), commands, opts[:timeout] || 600_000, login, opts[:disk_password])
         IO.write(output)
         unless output =~ ~r/\d+ tests?, 0 failures/, do: Mix.raise("in-OS test suite failed")
 
       cmds = Keyword.get_values(opts, :run) |> then(&if(&1 == [], do: nil, else: &1)) ->
         # (--stick: the self-tests' USB sticks, as with --test)
         sticks = if opts[:stick], do: usb_stick(opts), else: []
-        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ sticks ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-run.wav"])}"), cmds, opts[:timeout] || 120_000, login)
+        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ sticks ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-run.wav"])}"), cmds, opts[:timeout] || 120_000, login, opts[:disk_password])
         IO.write(output)
 
       true ->
@@ -256,13 +257,14 @@ defmodule LeptonBuild.QemuHarness do
   @prompt_marker "LEPTON-HARNESS-READY"
 
   # `login`: {user, password} for an installed system's login prompt.
-  def session(qemu, args, commands, timeout, login \\ nil) do
+  def session(qemu, args, commands, timeout, login \\ nil, disk_password \\ nil) do
     args = args ++ ["-display", "none", "-serial", "stdio", "-monitor", "none"]
     port = Port.open({:spawn_executable, qemu}, [:binary, :exit_status, :stderr_to_stdout, args: args])
     deadline = System.monotonic_time(:millisecond) + timeout
 
     try do
-      boot_log = wait_for(port, ~r/\$ |# |❯ |SSID[^:]*: $|\[Y\/n\] $|login: $/, "", deadline)
+      boot_log = wait_for(port, ~r/\$ |# |❯ |SSID[^:]*: $|\[Y\/n\] $|login: $|Disk password: $/, "", deadline)
+      boot_log = unlock_disk(port, boot_log, disk_password, deadline)
       boot_log = log_in(port, boot_log, login, deadline)
       boot_log = answer_setup(port, boot_log, deadline)
       # Plain line-oriented terminal (TERM=dumb disables the line editor)
@@ -300,6 +302,16 @@ defmodule LeptonBuild.QemuHarness do
       # (inside Lepton: busybox's)
       File.exists?("/bin/busybox") -> System.cmd("/bin/busybox", ["kill", to_string(pid)], stderr_to_stdout: true)
       true -> :ok
+    end
+  end
+
+  # An encrypted data partition: its password, asked before the login.
+  defp unlock_disk(port, log, password, deadline) do
+    if password && Regex.match?(~r/Disk password: $/, strip_ansi(log)) do
+      send_line(port, password)
+      log <> wait_for(port, ~r/\$ |# |❯ |SSID[^:]*: $|\[Y\/n\] $|login: $|Sorry, /, "", deadline)
+    else
+      log
     end
   end
 

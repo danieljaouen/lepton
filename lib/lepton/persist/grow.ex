@@ -40,18 +40,22 @@ defmodule Lepton.Persist.Grow do
   Grow the data partition `dev` (`/dev/vda2`) and its file system as far
   as the disk allows. Returns a list of what was done, for the boot log:
   `[{:partition, old_bytes, new_bytes}, {:filesystem, old_bytes, new_bytes}]`
-  (empty when nothing changed); never raises.
+  (empty when nothing changed); never raises. `only: :partition` or
+  `only: :filesystem` does one step (an encrypted partition: the
+  partition, then the file system in it once it is open).
   """
   def run(dev, opts \\ []) do
     part =
-      case partition(dev) do
+      case opts[:only] != :filesystem && partition(dev) do
+        false -> []
         {:grown, a, b} -> [{:partition, a * 512, b * 512}]
         :same -> []
         {:error, why} -> Logger.warning("grow: #{dev}: #{why}"); []
       end
 
     fs =
-      case filesystem(dev, opts[:mount_at] || "/run/lepton/grow") do
+      case opts[:only] != :partition && filesystem(dev, opts[:mount_at] || "/run/lepton/grow") do
+        false -> []
         {:grown, a, b} -> [{:filesystem, a, b}]
         :same -> []
         {:error, why} -> Logger.warning("grow: #{dev}'s file system: #{why}"); []

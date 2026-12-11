@@ -89,7 +89,7 @@ defmodule Lepton.Session do
   alias Lepton.{Ctx, TTY}
 
   def start_console(device) do
-    term = if device =~ ~r/tty\d/, do: "linux", else: "xterm-256color"
+    term = console_term(device)
     spawn(fn ->
       try do
         run(device, {Lepton.TTY.Device, device}, term)
@@ -104,8 +104,30 @@ defmodule Lepton.Session do
     run("stdio", {Lepton.TTY.Stdio, nil}, System.get_env("TERM", "xterm-256color"), :once)
   end
 
+  defp console_term(device), do: if(device =~ ~r/tty\d/, do: "linux", else: "xterm-256color")
+
+  @doc """
+  A terminal on console `device` before its login starts (the disk's
+  password, asked at boot: `Lepton.Persist.Crypt.ask/1`). Its session
+  takes it over, so nothing typed on it is lost.
+  """
+  def open_tty(device) do
+    {:ok, tty} = TTY.start_link(backend: {Lepton.TTY.Device, device}, name: device, term: console_term(device))
+    Process.unlink(tty)
+    :persistent_term.put({__MODULE__, :tty, device}, tty)
+    tty
+  end
+
   def run(name, backend, term, mode \\ :forever) do
-    {:ok, tty} = TTY.start_link(backend: backend, name: name, term: term)
+    tty =
+      case :persistent_term.get({__MODULE__, :tty, name}, nil) do
+        pid when is_pid(pid) ->
+          :persistent_term.erase({__MODULE__, :tty, name})
+          if Process.alive?(pid), do: (Process.link(pid); pid), else: start_tty(backend, name, term)
+
+        _ ->
+          start_tty(backend, name, term)
+      end
 
     # Serial lines don't know their size; ask the terminal emulator.
     if term != "linux" and TTY.size(tty) == {24, 80} do
@@ -113,6 +135,11 @@ defmodule Lepton.Session do
     end
 
     loop(tty, name, mode)
+  end
+
+  defp start_tty(backend, name, term) do
+    {:ok, tty} = TTY.start_link(backend: backend, name: name, term: term)
+    tty
   end
 
   defp loop(tty, name, mode) do

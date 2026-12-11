@@ -510,6 +510,9 @@ defmodule Lepton.Media do
       "crypto_LUKS" ->
         "#{name} isn't mounted: it's encrypted (LUKS), which Lepton can't open."
 
+      "lepton_crypt" ->
+        "#{name} isn't mounted: it's another Lepton's encrypted data partition, which opens only when that Lepton starts from it."
+
       nil ->
         "#{name} isn't mounted: Lepton doesn't recognise its filesystem (it may be blank). FAT, exFAT, NTFS and ext4 drives are mounted."
 

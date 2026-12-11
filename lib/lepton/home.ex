@@ -111,21 +111,21 @@ defmodule Lepton.Home do
 
   @doc false
   # `master` wrapped with a key from `secret`: "ITERATIONS SALT IV CIPHERTEXT TAG" (base64).
-  def wrap(master, secret, iterations) do
+  def wrap(master, secret, iterations, aad \\ @aad) do
     salt = :crypto.strong_rand_bytes(16)
     iv = :crypto.strong_rand_bytes(12)
     kek = :crypto.pbkdf2_hmac(:sha512, secret, salt, iterations, 32)
-    {ct, tag} = :crypto.crypto_one_time_aead(:aes_256_gcm, kek, iv, master, @aad, true)
+    {ct, tag} = :crypto.crypto_one_time_aead(:aes_256_gcm, kek, iv, master, aad, true)
     Enum.join([iterations | Enum.map([salt, iv, ct, tag], &Base.encode64(&1, padding: false))], " ")
   end
 
   @doc false
-  def unwrap(line, secret) do
+  def unwrap(line, secret, aad \\ @aad) do
     with [iter | rest] <- String.split(line),
          {iterations, ""} <- Integer.parse(iter),
          [{:ok, salt}, {:ok, iv}, {:ok, ct}, {:ok, tag}] <- Enum.map(rest, &Base.decode64(&1, padding: false)),
          kek = :crypto.pbkdf2_hmac(:sha512, secret, salt, iterations, 32),
-         master when is_binary(master) <- :crypto.crypto_one_time_aead(:aes_256_gcm, kek, iv, ct, @aad, tag, false) do
+         master when is_binary(master) <- :crypto.crypto_one_time_aead(:aes_256_gcm, kek, iv, ct, aad, tag, false) do
       {:ok, master}
     else
       _ -> :error
@@ -775,8 +775,7 @@ defmodule Lepton.Home do
 
   # The image through a loop device and a dm-crypt mapping: `{:ok, "/dev/dm-N"}`.
   defp open_image(name, master) do
-    # (built into the Asahi kernel; modules of the lts one)
-    Enum.each(~w(loop dm-mod dm-crypt ecb xts aes_generic aes-ce-blk aes-neon-blk), &Lepton.Kmod.modprobe/1)
+    load_modules()
     close_device(name)
 
     with {:ok, loop, loop_fd} <- loop_attach(image_path(name)) do
@@ -787,6 +786,10 @@ defmodule Lepton.Home do
       result
     end
   end
+
+  @doc false
+  # dm-crypt and AES (built into the Asahi kernel; modules of the lts one).
+  def load_modules, do: Enum.each(~w(loop dm-mod dm-crypt ecb xts aes_generic aes-ce-blk aes-neon-blk), &Lepton.Kmod.modprobe/1)
 
   defp close_device(name) do
     case dm_remove(mapper_name(name)) do
@@ -872,14 +875,17 @@ defmodule Lepton.Home do
   # disk, through the loop device, as a hole in the sparse image. It
   # shows which parts of the image are free, which the image's holes
   # showed already.)
-  def crypt_params(master, device), do: "#{@cipher} #{Base.encode16(master, case: :lower)} 0 #{device} 0 1 allow_discards"
+  # `offset`: where the encrypted data starts on `device`, in 512-byte sectors.
+  def crypt_params(master, device, offset \\ 0), do: "#{@cipher} #{Base.encode16(master, case: :lower)} 0 #{device} #{offset} 1 allow_discards"
 
-  defp dm_open(name, device, sectors, master) do
+  @doc false
+  # A dm-crypt mapping `name` of `sectors`, over `device` from sector `offset`: `{:ok, "/dev/dm-N"}`.
+  def dm_open(name, device, sectors, master, offset \\ 0) do
     with {:ok, ctl} <- :file.open(~c"/dev/mapper/control", [:read, :write, :raw, :binary]) do
       try do
         with {:ok, _, out} <- FD.ioctl(ctl, dm_request(@dm_dev_create), dm_ioctl_struct(name)),
              <<_::binary-40, dev::native-64, _::binary>> = out,
-             {:ok, _, _} <- FD.ioctl(ctl, dm_request(@dm_table_load), dm_ioctl_struct(name, dm_target("crypt", sectors, crypt_params(master, device)), 1)),
+             {:ok, _, _} <- FD.ioctl(ctl, dm_request(@dm_table_load), dm_ioctl_struct(name, dm_target("crypt", sectors, crypt_params(master, device, offset)), 1)),
              {:ok, _, _} <- FD.ioctl(ctl, dm_request(@dm_dev_suspend), dm_ioctl_struct(name)) do
           # (the device's minor number, from the kernel's huge encoding: dm-MINOR)
           minor = band(dev, 0xFF) ||| band(dev >>> 12, 0xFFF00)
@@ -899,7 +905,8 @@ defmodule Lepton.Home do
     end
   end
 
-  defp dm_remove(name) do
+  @doc false
+  def dm_remove(name) do
     with {:ok, ctl} <- :file.open(~c"/dev/mapper/control", [:read, :write, :raw, :binary]) do
       result = FD.ioctl(ctl, dm_request(@dm_dev_remove), dm_ioctl_struct(name))
       :file.close(ctl)

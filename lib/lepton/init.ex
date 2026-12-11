@@ -333,6 +333,12 @@ defmodule Lepton.Init do
     end
   end
 
+  @doc "The consoles a login starts on (waiting a moment for the screen's to appear)."
+  def consoles do
+    wait_for_consoles()
+    Enum.filter(@consoles, &usable_console?/1)
+  end
+
   defp verbose(msg) do
     if verbose?(), do: say(msg)
     Logger.info(msg)

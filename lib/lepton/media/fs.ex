@@ -12,7 +12,8 @@ defmodule Lepton.Media.FS do
 
   It also knows what Lepton doesn't mount but must not take for empty
   (the installer looks for empty partitions): `"apfs"` and `"hfsplus"`
-  (macOS), `"bitlocker"`, `"crypto_LUKS"`, `"LVM2_member"`, `"btrfs"`,
+  (macOS), `"bitlocker"`, `"crypto_LUKS"`, `"lepton_crypt"` (an encrypted
+  Lepton data partition), `"LVM2_member"`, `"btrfs"`,
   `"xfs"` and `"swap"`. `mountable?/1` tells them apart.
   """
 
@@ -35,6 +36,8 @@ defmodule Lepton.Media.FS do
       match?(<<c1, c2, _::binary>> when <<c1, c2>> in ["H+", "HX"], super) -> {"hfsplus", nil}
       match?(<<_::binary-3, "-FVE-FS-", _::binary>>, boot) -> {"bitlocker", nil}
       match?(<<"LUKS", 0xBA, 0xBE, _::binary>>, boot) -> {"crypto_LUKS", nil}
+      # (an encrypted Lepton data partition: Lepton.Persist.Crypt)
+      match?(<<"LEPTON-CRYPT ", _::binary>>, boot) -> {"lepton_crypt", nil}
       match?(<<"XFSB", _::binary>>, boot) -> {"xfs", nil}
       binary_part(read.(512, 8) <> <<0::64>>, 0, 8) == "LABELONE" -> {"LVM2_member", nil}
       binary_part(read.(65_600, 8) <> <<0::64>>, 0, 8) == "_BHRfS_M" -> {"btrfs", nil}
