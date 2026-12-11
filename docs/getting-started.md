@@ -152,7 +152,8 @@ every 10 GB. A chunk is never overwritten before its encrypted copy is
 safely written, so a power cut half-way loses nothing: the next start
 asks for the password and carries on. It needs 64 MiB free. Copy what
 you can't lose somewhere else first all the same; `sudo data cancel`
-changes your mind before the restart.
+changes your mind before the restart. A password changed with `passwd`
+before then is the disk's too.
 
 On an SSD, copies of the old, unencrypted data may stay in the drive's
 spare blocks for a while, out of Lepton's reach. A new install with

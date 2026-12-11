@@ -18,7 +18,7 @@ defmodule Lepton.Persist.UnlockTest do
 
   setup do
     on_exit(fn ->
-      for k <- [{Crypt, :device}, {Crypt, :master}, {Lepton.Setup, :disk_password}], do: :persistent_term.erase(k)
+      for k <- [{Crypt, :device}, {Crypt, :master}, {Convert, :master}, {Lepton.Setup, :disk_password}], do: :persistent_term.erase(k)
     end)
   end
 
@@ -124,6 +124,39 @@ defmodule Lepton.Persist.UnlockTest do
     assert h.offset == div(Convert.chunk(), 512)
     assert {:ok, _, "alice"} = Crypt.open_key(h, "pw")
     assert File.stat!(Convert.pending_path(state)).mode |> Bitwise.band(0o777) == 0o600
+  end
+
+  test "a password changed before the restart is the scheduled encryption's too" do
+    state = tmp_dir("convert-state")
+    assert :none = Convert.rewrap("alice", "new", state: state)
+    recovery = Lepton.Home.new_recovery_key()
+    assert :ok = Convert.schedule("alice", "old", recovery, force: true, state: state, iterations: 1000)
+    path = Convert.pending_path(state)
+    {:ok, h} = path |> File.read!() |> Crypt.parse()
+    {:ok, master, "alice"} = Crypt.open_key(h, "old")
+
+    assert :none = Convert.rewrap("bob", "new", state: state)
+    assert :ok = Convert.rewrap("alice", "new", state: state)
+    {:ok, h} = path |> File.read!() |> Crypt.parse()
+    assert {:ok, ^master, "alice"} = Crypt.open_key(h, "new")
+    assert :error = Crypt.open_key(h, "old")
+    # (the recovery key shown, and where the data goes, as they were)
+    assert {:ok, ^master, :recovery} = Crypt.open_key(h, recovery)
+    assert h.offset == div(Convert.chunk(), 512)
+    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+    assert File.ls!(state) == ["encrypt-pending"]
+
+    :persistent_term.erase({Convert, :master})
+    assert {:error, _} = Convert.rewrap("alice", "newer", state: state)
+  end
+
+  test "a disk header that can't be changed is an error, not silence" do
+    {path, _master} = open_disk([{"alice", "pw"}])
+    File.write!(path, :binary.copy(<<0>>, 64 * 1024))
+    assert {:error, why} = Crypt.rewrap("alice", "new")
+    assert why =~ "header"
+    File.rm!(path)
+    assert {:error, _} = Crypt.rewrap("alice", "new")
   end
 
   test "a conversion stopped half-way is found by its progress record" do

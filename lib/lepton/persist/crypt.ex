@@ -228,7 +228,12 @@ defmodule Lepton.Persist.Crypt do
   `{:error, why}`.
   """
   def rewrap(name, password) do
-    update(fn h, master -> if Map.has_key?(h.users, name), do: put_in(h.users[name], wrap_password(master, password)) end)
+    update(&rewrapped(&1, &2, name, password))
+  end
+
+  @doc "Header `h` with `master` wrapped with `name`'s new `password`, or nil (`name` doesn't open it)."
+  def rewrapped(h, master, name, password) do
+    if Map.has_key?(h.users, name), do: put_in(h.users[name], wrap_password(master, password))
   end
 
   @doc """
@@ -322,7 +327,7 @@ defmodule Lepton.Persist.Crypt do
   defp update(change) do
     with dev when is_binary(dev) <- device(),
          master when is_binary(master) <- :persistent_term.get({__MODULE__, :master}, nil),
-         {:ok, h} <- read_header(dev),
+         {:ok, h} <- read_header(dev) |> then(&if(&1 == :error, do: {:error, "the disk's header can't be read"}, else: &1)),
          %{} = new <- change.(h, master) do
       text = render(new)
 
@@ -335,8 +340,9 @@ defmodule Lepton.Persist.Crypt do
             {:ok, f} ->
               try do
                 write_header(f, 0, text)
-                :file.sync(f)
-                :ok
+                :ok = :file.sync(f)
+              rescue
+                e in MatchError -> {:error, "can't write the disk's header: #{inspect(e.term)}"}
               after
                 :file.close(f)
               end
@@ -346,6 +352,7 @@ defmodule Lepton.Persist.Crypt do
           end
       end
     else
+      {:error, _} = e -> e
       _ -> :none
     end
   end

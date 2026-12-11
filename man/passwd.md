@@ -12,7 +12,10 @@ recovery key (`home unlock`).
 
 On a Lepton whose data partition is encrypted (`lepton-install
 --encrypt`), the disk's key is wrapped with the new password as well,
-so the password asked for at every start is the new one.
+so the password asked for at every start is the new one. The same goes
+for one that `data encrypt` is to encrypt at the next start. If the key
+can't be wrapped again, `passwd` says so, and how to put it right, and
+exits with status 1: your login password has changed, the disk's hasn't.
 
 ## OPTIONS
 
@@ -21,4 +24,4 @@ so the password asked for at every start is the new one.
 
 ## SEE ALSO
 
-useradd(1), home(1), sudo(1), su(1), lepton-install(1)
+useradd(1), home(1), sudo(1), su(1), data(1), lepton-install(1)

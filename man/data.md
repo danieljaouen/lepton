@@ -20,7 +20,9 @@ account's password or the recovery key.
     system (`resize2fs`), and rewrites the whole partition encrypted: a
     few minutes for every 10 GB. If it stops (a power cut), the next
     start asks for the password again and carries on. It needs 64 MiB
-    free. Copy what you can't lose somewhere else first.
+    free. Copy what you can't lose somewhere else first. If USER's
+    password changes before the restart (`passwd`), the new one opens
+    the disk.
 
 `data cancel`
 :   Don't encrypt it at the next start after all.

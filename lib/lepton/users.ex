@@ -214,9 +214,25 @@ defmodule Lepton.Users do
     d = dirs(opts)
     others = Enum.reject(read_lines(file(d, "shadow")), &String.starts_with?(&1, name <> ":"))
     write_lines(file(d, "shadow"), others ++ ["#{name}:#{hash_password(password)}"], 0o600)
-    # (an encrypted data partition this account opens: its key wrapped with the new password)
-    if opts == [], do: Lepton.Persist.Crypt.rewrap(name, password)
-    :ok
+    if opts == [], do: set_disk_password(name, password), else: :ok
+  end
+
+  # An encrypted data partition this account opens (or one to be encrypted
+  # at the next start): its key wrapped with the new password.
+  defp set_disk_password(name, password) do
+    alias Lepton.Persist.{Convert, Crypt}
+
+    if Crypt.active?() do
+      with {:error, why} <- Crypt.rewrap(name, password),
+           do: {:error, "the disk still opens with the old password (#{why}): sudo data add #{name} sets it to the new one"}
+    else
+      with {:error, why} <- Convert.rewrap(name, password),
+           do: {:error, "the encryption scheduled for the next start still has the old password (#{why}): sudo data cancel, then sudo data encrypt again"}
+    end
+    |> case do
+      {:error, _} = e -> e
+      _ -> :ok
+    end
   end
 
   # -- passwords ----------------------------------------------------------------------------------

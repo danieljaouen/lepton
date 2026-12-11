@@ -73,18 +73,66 @@ defmodule Lepton.Persist.Convert do
   """
   def schedule(name, password, recovery, opts \\ []) do
     with :ok <- if(opts[:force], do: :ok, else: check()) do
-      text = Crypt.header(Crypt.new_master(), [{name, password}], recovery, opts[:iterations] || 300_000, @offset)
-      path = pending_path(opts[:state] || Lepton.Persist.state_dir())
-      File.write!(path, text)
-      File.chmod!(path, 0o600)
+      master = Crypt.new_master()
+      text = Crypt.header(master, [{name, password}], recovery, opts[:iterations] || 300_000, @offset)
+
+      with :ok <- write_pending(pending_path(opts[:state] || Lepton.Persist.state_dir()), text) do
+        # (in memory only, never on the disk as it is: to wrap it again
+        # if the password changes before the restart, `rewrap/3`)
+        :persistent_term.put({__MODULE__, :master}, master)
+        :ok
+      end
+    end
+  end
+
+  @doc """
+  `name`'s password changed before the start that encrypts: the waiting
+  header takes the new one. `:ok`, `:none` (nothing is scheduled, or not
+  with `name`'s password) or `{:error, why}`.
+  """
+  def rewrap(name, password, opts \\ []) do
+    path = pending_path(opts[:state] || Lepton.Persist.state_dir())
+
+    case File.read(path) do
+      {:ok, text} ->
+        with {:ok, h} <- Crypt.parse(text),
+             master when is_binary(master) <- :persistent_term.get({__MODULE__, :master}, nil) do
+          case Crypt.rewrapped(h, master, name, password) do
+            nil -> :none
+            new -> write_pending(path, Crypt.render(new))
+          end
+        else
+          _ -> {:error, "the scheduled encryption's key isn't at hand"}
+        end
+
+      {:error, :enoent} ->
+        :none
+
+      {:error, why} ->
+        {:error, "can't read the scheduled header: #{inspect(why)}"}
+    end
+  end
+
+  # Whole or not at all, and never readable by others.
+  defp write_pending(path, text) do
+    tmp = path <> ".new"
+
+    with :ok <- File.write(tmp, "", [:sync]),
+         :ok <- File.chmod(tmp, 0o600),
+         :ok <- File.write(tmp, text, [:sync]),
+         :ok <- File.rename(tmp, path) do
       :ok
+    else
+      {:error, why} ->
+        File.rm(tmp)
+        {:error, "can't write the scheduled header: #{inspect(why)}"}
     end
   end
 
   @doc "Don't, after all (before the start that would). `:ok` or `{:error, why}`."
   def cancel do
     case File.rm(pending_path()) do
-      :ok -> :ok
+      :ok -> :persistent_term.erase({__MODULE__, :master}) && :ok
       {:error, :enoent} -> {:error, "no encryption is scheduled"}
       {:error, why} -> {:error, inspect(why)}
     end

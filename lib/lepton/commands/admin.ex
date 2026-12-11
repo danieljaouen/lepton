@@ -690,7 +690,7 @@ defmodule Lepton.Commands.Admin do
 
   # (an encrypted home's key is wrapped with the new password too: Lepton.Home)
   defp set_new_password(ctx, name, password, old) when is_binary(password) and byte_size(password) >= 4 do
-    Lepton.Users.set_password(name, password)
+    disk = Lepton.Users.set_password(name, password)
     IO.puts(ctx, "passwd: password updated for #{name}")
 
     case Lepton.Home.rewrap(name, old, password) do
@@ -698,7 +698,10 @@ defmodule Lepton.Commands.Admin do
       _ -> :ok
     end
 
-    0
+    case disk do
+      {:error, why} -> (IO.err(ctx, "passwd: " <> why); 1)
+      :ok -> 0
+    end
   end
 
   defp set_new_password(ctx, _name, _password, _old) do
@@ -1096,7 +1099,13 @@ defmodule Lepton.Commands.Admin do
     case rest do
       [name] ->
         case Lepton.Users.delete(name, remove_home: opts["r"] == true) do
-          :ok -> Lepton.Users.sync_etc(); IO.puts(ctx, "Deleted #{name}#{if opts["r"], do: " and its home", else: ""}."); 0
+          :ok ->
+            Lepton.Users.sync_etc()
+            IO.puts(ctx, "Deleted #{name}#{if opts["r"], do: " and its home", else: ""}.")
+            # (the last account that opens an encrypted disk: kept, or only the recovery key would)
+            if Lepton.Persist.Crypt.slot?(name), do: IO.err(ctx, "userdel: #{name}'s password still opens the disk: sudo data add USER (another account), then sudo data remove #{name}")
+            0
+
           {:error, msg} -> IO.err(ctx, "userdel: " <> msg); 1
         end
 
