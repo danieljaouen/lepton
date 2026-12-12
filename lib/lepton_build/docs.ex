@@ -452,6 +452,8 @@ defmodule LeptonBuild.Docs do
       <meta name="description" content="#{e.(page.summary || "Documentation for Lepton OS, a Unix-like operating system with an Elixir userland.")}">
       <meta name="theme-color" content="#1b1d1e">
       <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2366d9ef'/%3E%3Cpath d='M22 14v32h20' stroke='%231b1d1e' stroke-width='8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+      <link rel="icon" href="../favicon.ico" sizes="16x16 32x32 48x48">
+      <link rel="apple-touch-icon" href="../apple-touch-icon.png">
       <link rel="stylesheet" href="../assets/style.css">
       <link rel="stylesheet" href="../assets/docs.css">
       <script>try { var t = localStorage.getItem("lepton-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
