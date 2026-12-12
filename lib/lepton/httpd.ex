@@ -4,7 +4,9 @@ defmodule Lepton.HTTPD do
   in front of Phoenix).
 
   Each **site** is chosen by the request's host name (`*` for any) and
-  either serves a directory (`root`) or passes requests on to an app
+  either serves a directory (`root`), sends every request on to another
+  address (`redirect`, as `https://example.com`: a 301 keeping the path
+  and query) or passes requests on to an app
   (`proxy`, as `http://127.0.0.1:4000`), adding `X-Forwarded-For`,
   `-Proto`, `-Host` and `-Port` (which Phoenix's `Plug.RewriteOn` reads).
   A WebSocket (Phoenix's LiveView and channels) is passed through as it
@@ -55,6 +57,10 @@ defmodule Lepton.HTTPD do
       [site.myapp]
       host = "myapp.example.com"
       proxy = "http://127.0.0.1:4000"
+
+      [site.myapp-www]
+      host = "www.myapp.example.com"
+      redirect = "https://myapp.example.com"
 
       [site.files]
       host = "*"
@@ -118,16 +124,37 @@ defmodule Lepton.HTTPD do
 
   defp sites(tables) do
     Enum.reduce_while(Enum.sort(tables), {:ok, []}, fn {name, s}, {:ok, acc} ->
-      case limit(s["rate_limit"], "site.#{name}.rate_limit") do
-        {:ok, limit} ->
-          site = %{host: s["host"] || "*", root: s["root"] && Path.expand(s["root"]), proxy: s["proxy"], cert: s["cert"], key: s["key"], rate_limit: limit}
-          {:cont, {:ok, acc ++ [site]}}
-
-        error ->
-          {:halt, error}
+      with {:ok, limit} <- limit(s["rate_limit"], "site.#{name}.rate_limit"),
+           {:ok, redirect} <- redirect(s["redirect"], "site.#{name}.redirect"),
+           :ok <- if(redirect && (s["root"] || s["proxy"]), do: {:error, "site.#{name}: redirect, root and proxy: one of them"}, else: :ok) do
+        site = %{host: s["host"] || "*", root: s["root"] && Path.expand(s["root"]), proxy: s["proxy"], redirect: redirect,
+                 cert: s["cert"], key: s["key"], rate_limit: limit}
+        {:cont, {:ok, acc ++ [site]}}
+      else
+        error -> {:halt, error}
       end
     end)
   end
+
+  @doc false
+  # Where a site sends every request: an http(s) address with a host, its
+  # path (if any) put before the request's, without a query or fragment
+  # (the request's are kept). `{:ok, url}` (no trailing slash), or
+  # `{:error, why}`.
+  def redirect(nil, _), do: {:ok, nil}
+
+  def redirect(url, name) when is_binary(url) do
+    u = URI.parse(url)
+
+    if u.scheme in ["http", "https"] and is_binary(u.host) and u.host != "" and u.query == nil and u.fragment == nil and
+         u.userinfo == nil and not String.match?(url, ~r/[\s"<>\\^`{|}]/) do
+      {:ok, String.trim_trailing(url, "/")}
+    else
+      {:error, "#{name} = #{inspect(url)}: an address to send visitors to, as \"https://example.com\" (no query or #fragment)"}
+    end
+  end
+
+  def redirect(v, name), do: {:error, "#{name} = #{inspect(v)}: an address, as \"https://example.com\""}
 
   defp limit(nil, _), do: {:ok, nil}
 
@@ -252,7 +279,7 @@ defmodule Lepton.HTTPD do
     case start(cfg) do
       {:ok, ports} ->
         cfg.log.("httpd: http on port #{ports.http}" <> if(ports.https, do: ", https on port #{ports.https}", else: ""))
-        for s <- cfg.sites, do: cfg.log.("httpd: #{s.host} -> #{s.proxy || s.root}" <> limit_note(cfg, s))
+        for s <- cfg.sites, do: cfg.log.("httpd: #{s.host} -> #{if s[:redirect], do: "301 " <> s.redirect, else: s.proxy || s.root}" <> limit_note(cfg, s))
     if cfg.ban_after > 0, do: cfg.log.("httpd: an address is banned for #{Bans.describe(cfg.ban_for)} after #{cfg.ban_after} failed requests in a row (ban_after, ban_for)")
         send(self(), :renew)
         wait(cfg)
@@ -491,6 +518,14 @@ defmodule Lepton.HTTPD do
         {seconds, limit} = limited
         respond(conn, req, cfg, 429, [{"Retry-After", to_string(seconds)}, {"Content-Type", "text/plain"}],
                 "429 Too Many Requests: over #{RateLimit.describe(limit)} from your address; try again in #{seconds}s\n")
+        keep(req)
+
+      # (a site that sends visitors elsewhere, as www. to the name without
+      # it: straight there, before HTTP is sent to HTTPS, in one step; not
+      # a failed request, nor a success, for bans)
+      site && site[:redirect] ->
+        path = if String.starts_with?(req.path, "/"), do: req.path, else: "/"
+        respond(conn, req, cfg, 301, [{"Location", site.redirect <> path}], "", false)
         keep(req)
 
       cfg.redirect_https and not tls? and cfg.tls_port != nil and forwarded(conn, req)[:proto] != "https" ->
@@ -984,19 +1019,21 @@ defmodule Lepton.HTTPD do
     ["HTTP/1.1 #{status} #{@reasons[status] || ""}\r\n", "Server: Lepton httpd\r\n", Enum.map(headers, fn {k, v} -> "#{k}: #{v}\r\n" end), "\r\n"]
   end
 
-  defp respond(conn, req, cfg, status, headers, body) do
+  # (count?: false: the answer counts neither for nor against the client's
+  # address, for bans)
+  defp respond(conn, req, cfg, status, headers, body, count? \\ true) do
     body = if req.method == "HEAD", do: "", else: body
     headers = if List.keymember?(headers, "Content-Type", 0), do: headers, else: [{"Content-Type", "text/plain; charset=utf-8"} | headers]
     send_data(conn, [head(status, headers ++ [{"Content-Length", to_string(byte_size(body))}] ++ connection_header(req)), body])
-    log(cfg, conn, req, status)
+    log(cfg, conn, req, status, count?)
   end
 
   # (the client's address: a proxy's, cloudflared's, says whose request it is)
-  defp log(cfg, conn, req, status) do
+  defp log(cfg, conn, req, status, count? \\ true) do
     client = conn_client(conn, req)
     ip = case client do nil -> "-"; ip -> to_string(:inet.ntoa(ip)) end
     cfg.log.("#{ip} \"#{req.method} #{loggable(req.path)}\" #{status} #{req.h["host"] || "-"}")
-    strike(cfg, client, status, req.path)
+    if count?, do: strike(cfg, client, status, req.path)
   end
 
   # Query parameters whose values are secrets (session and CSRF tokens,

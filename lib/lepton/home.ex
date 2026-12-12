@@ -349,8 +349,9 @@ defmodule Lepton.Home do
          :ok <- mount_home(dev, home_of(user)) do
       remember(name, dev, master)
       save_keys_copy(user)
-      # (room freed before discards came along, or while one failed: given back now)
-      spawn(fn -> trim(home_of(user)) end)
+      # (room freed before discards came along, or while one failed: given back now;
+      # a lock waits for it, as fstrim keeps the mount busy)
+      :persistent_term.put({__MODULE__, :trim, name}, spawn(fn -> trim(home_of(user)) end))
       Logger.info("home: #{name}'s home unlocked")
       {:ok, how}
     else
@@ -389,6 +390,7 @@ defmodule Lepton.Home do
       not unlocked?(name) -> :ok
       true ->
         save_keys_copy(user)
+        wait_trim(name)
         Sys.sync()
 
         case Sys.umount(home_of(user)) do
@@ -653,6 +655,22 @@ defmodule Lepton.Home do
       :ok -> :ok
       {:error, _} -> Sys.mount_ext2(dev, path)
     end
+  end
+
+  # The trim begun when `name`'s home was unlocked, finished (at most a
+  # minute: then the unmount says the home is busy, as it is).
+  defp wait_trim(name, timeout \\ 60_000) do
+    with pid when is_pid(pid) <- :persistent_term.get({__MODULE__, :trim, name}, nil) do
+      ref = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _} -> :persistent_term.erase({__MODULE__, :trim, name})
+      after
+        timeout -> Process.demonitor(ref, [:flush])
+      end
+    end
+
+    :ok
   end
 
   @doc "Give the room `path`'s filesystem has free back to the disk (`fstrim`). `:ok` or `{:error, why}`."

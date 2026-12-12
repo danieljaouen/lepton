@@ -115,7 +115,7 @@ defmodule Lepton.HTTPDTest do
     if n == 0, do: "", else: binary_part(rest, 0, n) <> dechunk(binary_part(rest, n + 2, byte_size(rest) - n - 2))
   end
 
-  defp site(fields), do: Map.merge(%{host: "*", root: nil, proxy: nil, cert: nil, key: nil}, Map.new(fields))
+  defp site(fields), do: Map.merge(%{host: "*", root: nil, proxy: nil, redirect: nil, cert: nil, key: nil}, Map.new(fields))
 
   # httpd runs in Lepton's VM, as root: files are served with the rights
   # of who started it, and links don't lead out of the folder.
@@ -653,6 +653,48 @@ defmodule Lepton.HTTPDTest do
     assert {_, 1} = sh("cert local x.test", user: "nobody")
     assert {"", 0} = sh("cert rm box.test")
     assert {_, 1} = sh("cert rm box.test")
+  end
+
+  test "a site that redirects: www. to the name without it, the path and query kept, in one step from HTTP; never a ban" do
+    root = tmp_dir("wwwredirect")
+    File.write!(Path.join(root, "index.html"), "home")
+    File.mkdir_p!(Certs.challenge_dir())
+    File.write!(Path.join(Certs.challenge_dir(), "tok-www"), "tok-www.key")
+    on_exit(fn -> File.rm(Path.join(Certs.challenge_dir(), "tok-www")) end)
+
+    %{http: port} =
+      start(%HTTPD{redirect_https: true, tls_port: 8443, ban_after: 2, ban_for: 60_000,
+                   sites: [site(host: "www.quiz.test", redirect: "https://quiz.test"), site(host: "quiz.test", root: root)]})
+
+    www = fn path, extra -> get(port, path, [{"Host", "www.quiz.test"} | extra]) end
+    assert {301, %{"location" => "https://quiz.test/"}, ""} = www.("/", [])
+    assert {301, %{"location" => "https://quiz.test/about?x=1&y=2"}, _} = www.("/about?x=1&y=2", [])
+    # (over HTTPS too, as a proxy in front says: the same place)
+    assert {301, %{"location" => "https://quiz.test/a/b/"}, _} = www.("/a/b/", [{"X-Forwarded-Proto", "https"}])
+    # Let's Encrypt can still check the www name, for its certificate.
+    assert {200, _, "tok-www.key"} = www.("/.well-known/acme-challenge/tok-www", [])
+    # Redirects aren't failed requests: a visitor sent on many times isn't banned.
+    for _ <- 1..5, do: assert({301, _, _} = www.("/", [{"CF-Connecting-IP", "198.51.100.60"}]))
+    assert {301, %{"location" => "https://quiz.test/"}, _} = www.("/", [{"CF-Connecting-IP", "198.51.100.60"}])
+    # The other site: as before (HTTP sent to HTTPS, keeping its name).
+    assert {301, %{"location" => "https://quiz.test:" <> _}, _} = get(port, "/", [{"Host", "quiz.test"}])
+
+    # In the config file: checked.
+    conf = Path.join(tmp_dir("redirconf"), "httpd.toml")
+    File.write!(conf, "[site.www]\nhost = \"www.quiz.test\"\nredirect = \"https://quiz.test/\"\n")
+    assert {:ok, cfg} = HTTPD.config(conf)
+    assert HTTPD.site(cfg, "www.quiz.test").redirect == "https://quiz.test"
+    File.write!(conf, "[site.www]\nhost = \"www.quiz.test\"\nredirect = \"https://quiz.test/docs\"\n")
+    assert {:ok, cfg} = HTTPD.config(conf)
+    assert HTTPD.site(cfg, "www.quiz.test").redirect == "https://quiz.test/docs"
+
+    for bad <- ["quiz.test", "ftp://quiz.test", "https://quiz.test/?a=1", "https://quiz.test/#top", "https://a b.test", "https://user@quiz.test"] do
+      File.write!(conf, "[site.www]\nhost = \"www.quiz.test\"\nredirect = #{inspect(bad)}\n")
+      assert {:error, "site.www.redirect = " <> _} = HTTPD.config(conf), bad
+    end
+
+    File.write!(conf, "[site.www]\nhost = \"www.quiz.test\"\nredirect = \"https://quiz.test\"\nroot = \"/srv/www\"\n")
+    assert {:error, "site.www: redirect, root and proxy: one of them"} = HTTPD.config(conf)
   end
 
   test "the config file: sites by name" do

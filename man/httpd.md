@@ -64,7 +64,9 @@ carry secrets (names ending in `token`, `secret`, `password`,
 - `-f CONFIG`: sites from CONFIG (TOML: `port`, `tls_port`,
   `redirect_https`, `max_body`, `max_connections`, `rate_limit`,
   `rate_limit_max`, `ban_after`, `ban_for`, and
-  `[site.NAME]` tables with `host` and `root` or `proxy`, optionally
+  `[site.NAME]` tables with `host` and `root`, `proxy` or `redirect`
+  (an address every request is sent on to, with a 301, keeping its
+  path and query: `www.` to the name without it), optionally
   `cert`, `key` and `rate_limit`: a site's own is counted on its own,
   and `"off"` exempts it).
 

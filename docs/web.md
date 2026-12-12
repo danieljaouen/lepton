@@ -300,8 +300,9 @@ and ports 80 and 443 reaching it:
 
 Several sites, by name, are set in a TOML file (`httpd -f FILE`). Each
 `[site.NAME]` has a `host` (`*` for any name; `*.example.com` for its
-subdomains) and either `root` (files) or `proxy` (an app); `cert` and
-`key` give its certificate instead of the one kept for its name.
+subdomains) and either `root` (files), `proxy` (an app) or `redirect`
+(another address, below); `cert` and `key` give its certificate instead
+of the one kept for its name.
 
 ```toml
 port = 80
@@ -318,6 +319,10 @@ ban_for = "1h"           # how long a ban lasts
 host = "myapp.example.com"
 proxy = "http://127.0.0.1:4000"
 
+[site.myapp-www]
+host = "www.myapp.example.com"
+redirect = "https://myapp.example.com"
+
 [site.blog]
 host = "blog.example.com"
 root = "/srv/blog"
@@ -333,6 +338,23 @@ Numbers may be written with `_` between digits, as TOML allows
 than being guessed at.
 
 Options on the command line add a site for any name, after these.
+
+### Redirecting a name (www)
+
+A site with `redirect` sends every request on to another address,
+keeping its path and query: with `redirect = "https://myapp.example.com"`,
+`http://www.myapp.example.com/about?x=1` goes to
+`https://myapp.example.com/about?x=1`, with a `301` (moved for good, so
+browsers and search engines remember the one address). A plain HTTP
+request goes there in one step, even with `redirect_https`. The address
+may have a path (`https://example.com/blog`: put before the request's),
+but no query or `#fragment`; a site has `redirect`, `root` or `proxy`,
+not two of them.
+
+The www name still answers Let's Encrypt (`sudo cert letsencrypt ...
+www.myapp.example.com`), and visitors sent on aren't counted as failed
+requests (see [Bans](#bans)). Behind a tunnel, as Cloudflare's, route the
+www name to `httpd` like the other.
 
 ## Limits
 
