@@ -16,10 +16,10 @@ to 6889). A magnet link's list of files comes from the first peer that
 has it. Every piece is checked (SHA-1) before it's kept.
 
 With a proxy set (proxy(1)), peers and HTTP(S) trackers are reached
-through it, and UDP trackers and the DHT aren't used: they speak UDP,
-which a proxy can't carry, and going around it would give your address
-away. `torrent add` says so, and the list shows "peers (through the
-proxy)".
+through it, and the list shows "peers (through the proxy)". UDP
+trackers and the DHT speak UDP, which a proxy can't carry: they're
+reached directly (`torrent add` says so). A VPN (vpn(1)) carries them
+too.
 
 ## COMMANDS
 
@@ -75,4 +75,4 @@ line for a few seconds, then the keys come back.
 
 ## SEE ALSO
 
-play(1), fzf(1), proxy(1), https://trylepton.app/docs/torrents.html
+play(1), fzf(1), proxy(1), vpn(1), https://trylepton.app/docs/torrents.html

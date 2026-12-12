@@ -121,6 +121,8 @@ defmodule Lepton.Init do
       # A MacBook Pro's Touch Bar: brightness and volume (only on Macs that have one)
       Lepton.TouchBar.start()
       Lepton.Net.start_background()
+      # (the VPN chosen with vpn up, once the network is)
+      Lepton.VPN.boot()
       Lepton.Services.boot()
       wait_for_consoles()
       ms = System.monotonic_time(:millisecond) - t0

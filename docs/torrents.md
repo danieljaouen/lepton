@@ -73,15 +73,14 @@ With a [proxy](proxy.html) set (`sudo proxy set ...`), Torrents uses it
 for what it can carry, so peers and trackers see the proxy's address
 rather than yours:
 
-- connections to peers, and HTTP and HTTPS trackers, go through it;
-- UDP trackers and the DHT are **not used**: they speak UDP, which
-  proxies don't carry, and reaching them directly would give your
-  address away. `torrent add` says so, and the list shows "peers
-  (through the proxy)".
+- connections to peers, and HTTP and HTTPS trackers, go through it, and
+  the list shows "peers (through the proxy)";
+- UDP trackers and the DHT speak UDP, which proxies don't carry: they're
+  reached **directly**, so they see your address. `torrent add` says so.
 
-So with a proxy, peers come only from HTTP(S) trackers, from `--peer`,
-and from peers that connect to Lepton. A magnet link with only UDP
-trackers, or none, finds no peers this way.
+To hide your address from all of them, use a [VPN](vpn.html): it
+carries UDP too, so trackers, the DHT and peers alike see only the
+VPN's server.
 
 ## Sharing your own files
 

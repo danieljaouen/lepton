@@ -139,6 +139,11 @@ network or one you've saved), and for your password if you aren't root,
 since joining changes the saved networks. It closes itself once you're
 connected. **Refresh** looks for networks again; opening the list does too.
 
+Below the networks, the **VPN** list has your saved [VPNs](vpn.html):
+click one to connect it, the connected one to disconnect, or **Add
+VPN...** for your provider's WireGuard file (see [VPN on the classic
+desktop](vpn.html#on-the-classic-desktop)).
+
 ### Hardware
 
 Virtual machines have no Wi-Fi of their own: their network is virtio

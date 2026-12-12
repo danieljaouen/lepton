@@ -516,7 +516,12 @@ defmodule Lepton.Commands.Network do
 
   defp dns_show(ctx, cur) do
     servers = if cur.servers == [], do: "(none yet)", else: Enum.map_join(cur.servers, " ", &Lepton.Net.DNS.format/1)
-    from = if cur.source == :custom, do: "yours (dns set; dns dhcp goes back to DHCP's)", else: "from DHCP"
+    from =
+      case cur.source do
+        :custom -> "yours (dns set; dns dhcp goes back to DHCP's)"
+        :vpn -> "the VPN's, while it's up (vpn; vpn down goes back to " <> if(Lepton.Net.DNS.custom(), do: "yours)", else: "DHCP's)")
+        _ -> "from DHCP"
+      end
     IO.puts(ctx, "servers: #{servers}\n         #{from}")
     if cur.search != [], do: IO.puts(ctx, "search:  #{Enum.join(cur.search, " ")}")
     0
@@ -888,6 +893,190 @@ defmodule Lepton.Commands.Network do
     IO.err(ctx, "usage: proxy [status] | set URL... | off | no-proxy HOST,... | test [URL]")
     2
   end
+
+  @vpn_usage "usage: vpn [status] | list | add [--up] [NAME] [FILE | -] | up NAME | down | remove NAME"
+
+  defcmd "vpn", "a VPN (WireGuard): every connection through it, from your VPN provider's file",
+    usage: "vpn [status] | list | add [--up] [NAME] [FILE | -] | up NAME | down | remove NAME" do
+    vpn(args, ctx)
+  end
+
+  defp vpn(args, ctx) when args in [[], ["status"]] do
+    alias Lepton.VPN
+
+    case VPN.status() do
+      nil ->
+        IO.puts(ctx, "No VPN: connections go directly#{if Lepton.Proxy.proxied?(), do: " (or through the proxy: proxy)", else: ""}.")
+
+      st ->
+        what =
+          case st.full do
+            [] -> "only to the networks it routes"
+            [:inet] -> "every IPv4 connection (IPv6 turned away: this VPN doesn't carry it)"
+            [:inet6] -> "every IPv6 connection (IPv4 turned away: this VPN doesn't carry it)"
+            _ -> "every connection"
+          end
+
+        IO.puts(ctx, "Connected to #{st.name}: #{what}.")
+
+        for p <- st.peers do
+          seen = if p.handshake, do: "last handshake #{Lepton.Torrent.eta(p.handshake)} ago", else: "no handshake yet"
+          IO.puts(ctx, "  server #{vpn_endpoint(p.endpoint)}: #{seen}; received #{Lepton.Torrent.human(p.rx)}, sent #{Lepton.Torrent.human(p.tx)}")
+        end
+
+        IO.puts(ctx, "  your public key: #{Base.encode64(st.public_key || "")}")
+        dns = Lepton.Net.DNS.current()
+        if dns.source == :vpn, do: IO.puts(ctx, "  DNS: #{Enum.map_join(dns.servers, " ", &Lepton.Net.DNS.format/1)} (the VPN's)")
+    end
+
+    case {VPN.active(), VPN.connected()} do
+      {name, nil} when name != nil -> IO.puts(ctx, "#{name} is chosen but not connected yet (vpn up #{name} tries again).")
+      _ -> :ok
+    end
+
+    saved = VPN.saved()
+    IO.puts(ctx, if(saved == [], do: "No saved VPNs: sudo vpn add FILE saves your provider's WireGuard file.", else: "Saved: #{Enum.join(saved, ", ")}"))
+    0
+  end
+
+  defp vpn(["list"], ctx) do
+    s = Lepton.VPN.summary()
+
+    for name <- Lepton.VPN.saved() do
+      mark = cond do
+        name == s.connected -> "  (connected)"
+        name == Lepton.VPN.active() -> "  (chosen; connecting)"
+        true -> ""
+      end
+
+      IO.puts(ctx, name <> mark)
+    end
+
+    0
+  end
+
+  defp vpn([cmd | _], ctx) when cmd in ~w(add up connect down off disconnect remove rm) and ctx.user != "root", do: Lepton.Users.denied(ctx, "vpn #{cmd}")
+
+  defp vpn(["add" | rest], ctx) do
+    {up?, rest} = {"--up" in rest, rest -- ["--up"]}
+
+    source =
+      case rest do
+        [name, "-"] -> {:ok, name, "-"}
+        [name, file] -> {:ok, name, file}
+        [file] -> {:ok, Lepton.VPN.name_for(file), file}
+        [] when ctx.tty != nil -> vpn_ask(ctx)
+        _ -> :usage
+      end
+
+    with {:ok, name, file} <- source,
+         {:ok, text} <- vpn_read(ctx, file),
+         {:ok, cfg} <- Lepton.VPN.add(name, text) do
+      servers = for(%{endpoint: {h, port}} <- cfg.peers, do: "#{vpn_host(h)}:#{port}") |> Enum.join(", ")
+
+      what =
+        case Lepton.VPN.full(cfg) do
+          [] -> "for " <> (cfg.peers |> Enum.flat_map(& &1.allowed) |> Enum.map_join(", ", fn {ip, len} -> "#{Lepton.Net.DNS.format(ip)}/#{len}" end))
+          _ -> "for every connection"
+        end
+
+      IO.puts(ctx, "Saved #{name}: through #{servers}, #{what}.")
+      if cfg.ignored != [], do: IO.puts(ctx, "Not used: #{Enum.join(cfg.ignored, ", ")} (Lepton runs no commands from a VPN's file, and sets up its routes itself).")
+      if up?, do: vpn(["up", name], ctx), else: (IO.puts(ctx, "sudo vpn up #{name} connects it."); 0)
+    else
+      :usage -> IO.err(ctx, @vpn_usage); 2
+      :cancel -> IO.err(ctx, "vpn: cancelled"); 1
+      {:error, why} -> IO.err(ctx, "vpn: #{why}"); 1
+    end
+  end
+
+  defp vpn([up, name], ctx) when up in ["up", "connect"] do
+    IO.puts(ctx, "Connecting to #{name}...")
+
+    case Lepton.VPN.up(name) do
+      :ok ->
+        IO.puts(ctx, "Connected: every connection the VPN carries goes through #{name}, and again after a restart (vpn down to stop).")
+        vpn_handshake(ctx, 50)
+
+      {:error, why} ->
+        IO.err(ctx, "vpn: #{name}: #{why}")
+        1
+    end
+  end
+
+  defp vpn([down], ctx) when down in ["down", "off", "disconnect"] do
+    was = Lepton.VPN.connected() || Lepton.VPN.active()
+    :ok = Lepton.VPN.down()
+    IO.puts(ctx, if(was, do: "Disconnected from #{was}: connections go directly.", else: "No VPN was connected."))
+    0
+  end
+
+  defp vpn([rm, name], ctx) when rm in ["remove", "rm"] do
+    case Lepton.VPN.remove(name) do
+      :ok -> IO.puts(ctx, "Removed #{name}."); 0
+      {:error, why} -> IO.err(ctx, "vpn: #{why}"); 1
+    end
+  end
+
+  defp vpn(_, ctx) do
+    IO.err(ctx, @vpn_usage)
+    2
+  end
+
+  # (WireGuard says nothing until it hears from the server: wait a little
+  # for the first handshake, so a wrong key shows)
+  defp vpn_handshake(ctx, 0) do
+    IO.err(ctx, "vpn: no answer from the server yet: check the file's keys and that its server is reachable (vpn shows the status).")
+    0
+  end
+
+  defp vpn_handshake(ctx, n) do
+    case Lepton.VPN.status() do
+      %{peers: peers} when peers != [] ->
+        if Enum.any?(peers, & &1.handshake), do: (IO.puts(ctx, "The server answered."); 0), else: (Process.sleep(200); vpn_handshake(ctx, n - 1))
+
+      _ ->
+        0
+    end
+  end
+
+  defp vpn_ask(ctx) do
+    Elixir.IO.write(ctx.stdout, "Your VPN provider's WireGuard file (as ~/Downloads/vpn.conf): ")
+
+    case IO.read_line(ctx) do
+      :eof -> :cancel
+      line ->
+        case String.trim(line) do
+          "" -> :cancel
+          file ->
+            default = Lepton.VPN.name_for(file)
+            Elixir.IO.write(ctx.stdout, "A name for it [#{default}]: ")
+
+            case IO.read_line(ctx) do
+              :eof -> :cancel
+              name -> {:ok, (case String.trim(name) do "" -> default; n -> n end), file}
+            end
+        end
+    end
+  end
+
+  defp vpn_read(ctx, "-"), do: {:ok, IO.read_all(ctx.stdin)}
+
+  defp vpn_read(ctx, file) do
+    path = file |> String.replace_prefix("~/", Lepton.Ctx.home(ctx) <> "/") |> Path.expand(ctx.cwd)
+
+    case File.read(path) do
+      {:ok, text} -> {:ok, text}
+      {:error, e} -> {:error, "#{file}: #{:file.format_error(e)}"}
+    end
+  end
+
+  defp vpn_host(h) when is_tuple(h), do: Lepton.Net.DNS.format(h)
+  defp vpn_host(h), do: h
+
+  defp vpn_endpoint({ip, port}) when tuple_size(ip) == 8, do: "[#{Lepton.Net.DNS.format(ip)}]:#{port}"
+  defp vpn_endpoint({ip, port}), do: "#{Lepton.Net.DNS.format(ip)}:#{port}"
+  defp vpn_endpoint(nil), do: "(no address yet)"
 
   defcmd "nc", "connect to a TCP port and pass standard input and output (netcat), optionally through a proxy",
     usage: "nc [-x PROXY[:PORT]] [-X 4|5|connect] [-w SECONDS] [-z] [-v] HOST PORT" do

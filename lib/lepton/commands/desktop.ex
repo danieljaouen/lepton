@@ -1094,6 +1094,9 @@ defmodule Lepton.Commands.Desktop do
       ssid = opts[:wifi] ->
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: wifi_command(ssid, opts[:open], Users.root?(ctx)), title: "Wi-Fi: #{ssid}")
 
+      args = opts[:vpn] ->
+        Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: vpn_command(args, Users.root?(ctx)), title: opts[:title] || "VPN")
+
       opts[:camera] ->
         Lepton.Camera.Window.start(env: env, user: ctx.user)
 
@@ -1124,6 +1127,10 @@ defmodule Lepton.Commands.Desktop do
   def wifi_command(ssid, open?, root?) do
     admin_command(["wifi", "connect", ssid] ++ if(open?, do: [""], else: []), root?)
   end
+
+  @doc false
+  # The Wi-Fi applet's VPN commands: `vpn up NAME`, `vpn down`, `vpn add --up`.
+  def vpn_command(args, root?), do: admin_command(["vpn" | args], root?)
 
   @doc false
   # The Bluetooth applet's commands: `bluetooth ...`, or installing it.

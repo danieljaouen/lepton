@@ -230,7 +230,7 @@ defmodule Lepton.Commands.Media do
           case Lepton.Torrent.add(ctx, src, dir: o.dir, peers: o.peers) do
             {:ok, id} ->
               IO.puts(ctx, "Added #{Lepton.Torrent.short(id)}: downloading into #{Path.expand(o.dir || Path.join(Lepton.Ctx.home(ctx), "Downloads"), ctx.cwd)} (torrent shows its progress)")
-              if Lepton.Proxy.proxied?(), do: IO.puts(ctx, "Through the proxy: peers and HTTP trackers. UDP trackers and the DHT can't go through it, so they aren't used.")
+              if Lepton.Proxy.proxied?() and !Lepton.VPN.connected(), do: IO.puts(ctx, "Through the proxy: peers and HTTP trackers. UDP trackers and the DHT can't go through a proxy: they're reached directly (a VPN carries them too: vpn).")
               status
 
             {:error, why} ->

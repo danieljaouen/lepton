@@ -20,6 +20,9 @@ Looking and scanning are for everyone; connecting and forgetting take
   name) and connect, interactively. Lepton asks the same at startup when
   nothing is saved.
 
+On the classic desktop, clicking the Wi-Fi signal lists the networks in
+range, and the saved VPNs (vpn(1)) to connect or disconnect.
+
 ## EXAMPLES
 
     wifi scan
@@ -28,4 +31,4 @@ Looking and scanning are for everyone; connecting and forgetting take
 
 ## SEE ALSO
 
-ip(1), dhclient(1), ping(1), https://trylepton.app/docs/networking.html
+ip(1), dhclient(1), ping(1), vpn(1), https://trylepton.app/docs/networking.html

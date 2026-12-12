@@ -265,7 +265,9 @@ Photon with a different window manager, styled after Windows 95:
   the left of the screen, then a second column)
 - a **taskbar** with a button for each window (click to bring it to the
   front, click again to minimize it), the Wi-Fi signal (click it to pick
-  a network: [Wi-Fi](networking.html#on-the-classic-desktop)), the
+  a network: [Wi-Fi](networking.html#on-the-classic-desktop), or a
+  [VPN](vpn.html#on-the-classic-desktop); a padlock on it while one is
+  connected), the
   Bluetooth rune (click it for your devices: [Bluetooth](bluetooth.html)), the
   volume's speaker (click it for the volume control: [Sound](sound.html)),
   the emoji picker (below), the microphone (click it for

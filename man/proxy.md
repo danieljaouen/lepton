@@ -47,4 +47,4 @@ hosts to reach directly (upper-case names too).
 
 ## SEE ALSO
 
-curl(1), nc(1), ssh(1), radio(1), torrent(1), https://trylepton.app/docs/proxy.html
+curl(1), nc(1), ssh(1), radio(1), torrent(1), vpn(1), https://trylepton.app/docs/proxy.html

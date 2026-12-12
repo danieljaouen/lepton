@@ -3,7 +3,8 @@ defmodule Lepton.Net.DNS do
   Which DNS servers the system asks: those DHCP gives (the router's, as
   each network comes up), or servers of your own, set with `dns set`
   and kept (`/var/lib/lepton/dns`, one address a line) across reboots
-  and reconnects until `dns dhcp` goes back to DHCP's.
+  and reconnects until `dns dhcp` goes back to DHCP's. While a VPN that
+  names servers is up (`Lepton.VPN`), its servers come first of all.
 
   `apply/1` puts them to use: `/etc/resolv.conf` (what native programs,
   `dig` and `nslookup` read), and Erlang's resolver (what Lepton's own
@@ -65,15 +66,23 @@ defmodule Lepton.Net.DNS do
     from_dhcp = leases |> Enum.sort() |> Enum.flat_map(fn {_, l} -> l.dns || [] end) |> Enum.uniq()
     search = leases |> Enum.sort() |> Enum.map(fn {_, l} -> l[:domain] end) |> Enum.reject(&is_nil/1) |> Enum.uniq()
 
-    case custom() do
-      nil -> %{servers: from_dhcp, source: :dhcp, search: search}
-      ips -> %{servers: ips, source: :custom, search: search}
+    # (a VPN's servers while it's up: asked through it, they don't give
+    # away what you look up)
+    case {Lepton.VPN.dns(), custom()} do
+      {%{servers: ips, search: more}, _} -> %{servers: ips, source: :vpn, search: Enum.uniq(more ++ search)}
+      {nil, nil} -> %{servers: from_dhcp, source: :dhcp, search: search}
+      {nil, ips} -> %{servers: ips, source: :custom, search: search}
     end
   end
 
   @doc "`/etc/resolv.conf`'s text for `current/1`'s answer."
   def resolv_conf(%{servers: servers, search: search} = cur) do
-    head = if cur.source == :custom, do: "# Lepton: your servers (dns set); dns dhcp goes back to DHCP's\n", else: ""
+    head =
+      case cur.source do
+        :custom -> "# Lepton: your servers (dns set); dns dhcp goes back to DHCP's\n"
+        :vpn -> "# Lepton: the VPN's servers, while it's up (vpn)\n"
+        _ -> ""
+      end
     search = if search == [], do: "", else: "search #{Enum.join(search, " ")}\n"
     head <> search <> Enum.map_join(servers, "", &"nameserver #{format(&1)}\n")
   end

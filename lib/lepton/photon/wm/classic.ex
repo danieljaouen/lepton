@@ -168,7 +168,7 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   def signature(s, info) do
-    {s.menu, s.hover, s.selected, s.context, Lepton.Look.state(), s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Lepton.Dictation.status(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
+    {s.menu, s.hover, s.selected, s.context, Lepton.Look.state(), s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.VPN.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Lepton.Dictation.status(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
   end
 
   @impl true
@@ -294,6 +294,8 @@ defmodule Lepton.Photon.WM.Classic do
     |> keyboard_icon(tray.keyboard, 7, s.keyboard)
     |> Canvas.text(tray.keyboard + 19, 7, keyboard_label(), Render.rgb(pal(:text)), face)
     |> then(&if(tray.wifi, do: wifi_icon(&1, tray.wifi, 8, if(wifi.ssid, do: Lepton.Wifi.bars(wifi.signal) |> max(1), else: 0)), else: &1))
+    # (a padlock on it while a VPN is connected)
+    |> then(&if(tray.wifi && Lepton.VPN.summary().connected, do: Canvas.art(&1, tray.wifi + 9, 13, lock_art(), %{"k" => pal(:navy)}), else: &1))
     |> then(&if(tray.bluetooth, do: bt_icon(&1, tray.bluetooth + 2, 7, bt_on?()), else: &1))
     |> speaker(tray.speaker, 7, muted)
     |> smiley(tray.emoji, 7, s.emoji != nil)
@@ -309,8 +311,9 @@ defmodule Lepton.Photon.WM.Classic do
   # dictation's microphone, the battery.
   @doc false
   def tray(s) do
-    # (each icon only with its hardware: Wi-Fi, a Bluetooth adapter)
-    icons = Enum.filter([wifi: Lepton.Wifi.summary().iface != nil, bluetooth: Lepton.Bluetooth.summary().controllers != []], &elem(&1, 1))
+    # (each icon only with its hardware: Wi-Fi, a Bluetooth adapter; the
+    # Wi-Fi one also with a saved VPN, which its list connects)
+    icons = Enum.filter([wifi: Lepton.Wifi.summary().iface != nil or Lepton.VPN.summary().saved != [], bluetooth: Lepton.Bluetooth.summary().controllers != []], &elem(&1, 1))
     kw = keyboard_w()
     battery_w = if b = battery(), do: 20 + Canvas.text_width(battery_label(b)) + 8, else: 0
     x = s.bar_w - Canvas.text_width(clock()) - 82 - kw - 20 * length(icons) - battery_w
@@ -500,24 +503,36 @@ defmodule Lepton.Photon.WM.Classic do
   @max_rows 10
 
   @lock ["  kkk  ", " k   k ", " k   k ", "kkkkkkk", "kkk kkk", "kkk kkk", "kkkkkkk"]
+  @max_vpns 5
+
+  defp lock_art, do: @lock
 
   @doc false
   # The network list's layout, in screen coordinates: `%{rect, rows:
-  # [{network, rect}], list, status_y, refresh}`.
+  # [{network, rect}], list, status_y, vpn_y, vpns: [{name, rect}],
+  # vpn_list, add_vpn, refresh}`: the networks, then the saved VPNs.
   def wifi_layout(s) do
     wifi = Lepton.Wifi.summary()
+    vpn = Lepton.VPN.summary()
     nets = Enum.take(wifi.networks, @max_rows)
     list_h = max(length(nets), 1) * @row_h + 4
     status_y = 26 + list_h + 8
-    h = status_y + 20 + 22 + 8
+    vpn_y = status_y + 26
+    names = Enum.take(vpn.saved, @max_vpns)
+    vpn_h = max(length(names), 1) * @row_h + 4
+    buttons_y = vpn_y + 20 + vpn_h + 8
+    h = buttons_y + 22 + 8
     x = min((tray(s).wifi || s.bar_w) - 120, s.bar_w - @wifi_w - 2)
     y = s.h - @taskbar - h
     rows = for {n, i} <- Enum.with_index(nets), do: {n, {x + 8, y + 28 + i * @row_h, @wifi_w - 16, @row_h}}
-    %{rect: {x, y, @wifi_w, h}, rows: rows, list: {6, 26, @wifi_w - 12, list_h}, status_y: status_y, refresh: {x + @wifi_w - 80, y + status_y + 20, 72, 22}, wifi: wifi}
+    vpns = for {n, i} <- Enum.with_index(names), do: {n, {x + 8, y + vpn_y + 22 + i * @row_h, @wifi_w - 16, @row_h}}
+
+    %{rect: {x, y, @wifi_w, h}, rows: rows, list: {6, 26, @wifi_w - 12, list_h}, status_y: status_y, vpn_y: vpn_y, vpns: vpns, vpn_list: {6, vpn_y + 20, @wifi_w - 12, vpn_h},
+      add_vpn: {x + 8, y + buttons_y, 96, 22}, refresh: {x + @wifi_w - 80, y + buttons_y, 72, 22}, wifi: wifi, vpn: vpn}
   end
 
   defp wifi_popup(s) do
-    %{rect: {x, y, w, h}, rows: rows, list: {lx, ly, lw, lh}, status_y: sy, refresh: {rx, ry, rw, rh}, wifi: wifi} = wifi_layout(s)
+    %{rect: {x, y, w, h}, rows: rows, list: {lx, ly, lw, lh}, status_y: sy, refresh: {rx, ry, rw, rh}, wifi: wifi} = layout = wifi_layout(s)
     face = Render.rgb(pal(:face))
     dark = Render.rgb(pal(:text))
     white = Render.rgb(pal(:sel))
@@ -552,11 +567,41 @@ defmodule Lepton.Photon.WM.Classic do
         wifi.ssid && wifi.ip -> "Connected to #{wifi.ssid} (#{wifi.ip})"
         wifi.ssid -> "Connected to #{wifi.ssid} (no address yet)"
         wifi.state in ["ASSOCIATING", "ASSOCIATED", "AUTHENTICATING", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE"] -> "Connecting..."
+        wifi.iface == nil -> "No Wi-Fi hardware."
         true -> "Not connected: click a network."
       end
 
+    %{vpn_y: vy, vpns: vpns, vpn_list: {vx, vly, vw, vh}, add_vpn: {ax, ay, aw, ah}, vpn: vpn} = layout
+
+    c =
+      c
+      |> Canvas.text(8, sy, status, dark, face, max_w: w - 16)
+      |> Canvas.text(8, vy, "VPN", dark, face, bold: true)
+      |> Canvas.bevel(vx, vly, vw, vh, :sunken, pal(:field))
+
+    # (the VPNs: the connected one highlighted, with a padlock; click one
+    # to connect it, the connected one to disconnect)
+    c =
+      if vpns == [] do
+        Canvas.text(c, vx + 8, vly + 4, "None saved: Add VPN... takes your provider's file", Render.rgb(pal(:dim)), field, max_w: vw - 16)
+      else
+        Enum.reduce(vpns, c, fn {name, {_, ny, _, _}}, c ->
+          on? = name == vpn.connected
+          {fg, bg} = if on?, do: {white, navy}, else: {dark, field}
+          ry0 = ny - y
+          label = if !on? and name == vpn.active, do: name <> " (connecting...)", else: name
+
+          c
+          |> Canvas.fill(vx + 2, ry0, vw - 4, @row_h, bg)
+          |> then(&if(on?, do: Canvas.art(&1, vx + 8, ry0 + 6, @lock, %{"k" => @white}), else: &1))
+          |> Canvas.text(vx + 26, ry0 + 2, label, fg, bg, bold: on?, max_w: vw - 70)
+          |> then(&if(on?, do: Canvas.text(&1, vx + vw - 8 - Canvas.text_width("on"), ry0 + 2, "on", fg, bg), else: &1))
+        end)
+      end
+
     c
-    |> Canvas.text(8, sy, status, dark, face, max_w: w - 16)
+    |> Canvas.bevel(ax - x, ay - y, aw, ah, :raised)
+    |> Canvas.text(ax - x + div(aw - Canvas.text_width("Add VPN..."), 2), ay - y + 3, "Add VPN...", dark, face)
     |> Canvas.bevel(rx - x, ry - y, rw, rh, :raised)
     |> Canvas.text(rx - x + div(rw - Canvas.text_width("Refresh"), 2), ry - y + 3, "Refresh", dark, face)
     |> layer(x, y)
@@ -564,8 +609,10 @@ defmodule Lepton.Photon.WM.Classic do
 
   # A click in the network list: a network to join (in a terminal, which
   # asks for its passphrase), Refresh, or outside it.
+  # A VPN: connected (or disconnected, the one that is), or one added
+  # from a file, in a terminal (they're root's: sudo asks).
   defp wifi_click(s, {px, py}) do
-    %{rect: rect, rows: rows, refresh: refresh, wifi: wifi} = wifi_layout(s)
+    %{rect: rect, rows: rows, refresh: refresh, wifi: wifi, vpns: vpns, add_vpn: add_vpn, vpn: vpn} = wifi_layout(s)
     inside? = fn {x, y, w, h} -> px >= x and px < x + w and py >= y and py < y + h end
 
     cond do
@@ -574,6 +621,13 @@ defmodule Lepton.Photon.WM.Classic do
 
       inside?.(refresh) ->
         Lepton.Wifi.scan_async()
+
+      inside?.(add_vpn) ->
+        {:join, [vpn: ["add", "--up"], title: "Add a VPN"]}
+
+      row = Enum.find(vpns, fn {_, r} -> inside?.(r) end) ->
+        {name, _} = row
+        if name == vpn.connected or name == vpn.active, do: {:join, [vpn: ["down"], title: "VPN: #{name}"]}, else: {:join, [vpn: ["up", name], title: "VPN: #{name}"]}
 
       row = Enum.find(rows, fn {_, r} -> inside?.(r) end) ->
         {n, _} = row

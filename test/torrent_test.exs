@@ -182,7 +182,7 @@ defmodule Lepton.TorrentTest do
     port
   end
 
-  test "with a proxy: peers through it; UDP trackers and the DHT (UDP, which it can't carry) not used, and it says so" do
+  test "with a proxy: peers through it; UDP trackers (which it can't carry) still used, directly" do
     state = tmp_dir("torrentproxy")
     System.put_env("LEPTON_STATE_DIR", state)
     on_exit(fn -> System.delete_env("LEPTON_STATE_DIR") end)
@@ -206,7 +206,8 @@ defmodule Lepton.TorrentTest do
     assert eventually(fn -> Session.status(leech).state == :seeding end, 200)
     assert same_files(src, Path.join(base, "dl")) == [true, true, true]
     s = Session.status(leech)
-    assert s.trackers[udp] == {:error, "not used: UDP can't go through the proxy"}
+    # (UDP trackers too: directly, as a proxy carries only TCP)
+    refute match?({:error, "not used" <> _}, s.trackers[udp])
     assert s.proxied
     assert elem(Torrent.CLI.describe(%{s | state: :downloading}), 1) =~ "peers (through the proxy)"
   end

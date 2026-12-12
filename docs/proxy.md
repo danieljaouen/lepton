@@ -48,10 +48,10 @@ Everything Lepton connects to: `curl`, `www`, `git` and `gh`, `lpm`,
 [Radio](media.html) (its station search and the stations' streams) and
 [Torrents](torrents.html) (peers, and HTTP and HTTPS trackers).
 
-What speaks UDP can't go through a proxy. The NTP time servers are
-reached directly; Torrents' UDP trackers and the DHT aren't used at all
-while a proxy is set, since reaching them directly would give your
-address away (see [Torrents through a proxy](torrents.html#through-a-proxy)).
+What speaks UDP can't go through a proxy, so it's reached directly: the
+NTP time servers, and Torrents' UDP trackers and DHT (see [Torrents
+through a proxy](torrents.html#through-a-proxy)). To send everything
+through, UDP included, use a [VPN](vpn.html) instead (or as well).
 
 Some hosts are always reached directly: by default `localhost`,
 `127.0.0.1`, `::1` and names ending in `.local`. Change the list with

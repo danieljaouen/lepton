@@ -114,6 +114,9 @@ defmodule LeptonBuild.Image do
     macvlan ipvlan vxlan
   )
 
+  # A VPN (Lepton.VPN): WireGuard, loaded when one connects.
+  @vpn_modules ~w(wireguard)
+
   # The musl-linked programs (Alpine), kept apart from ERTS's glibc
   # libraries: binaries in /usr/libexec/lepton, libraries in /usr/lib/musl.
   # ({package, path in it}; installed as /usr/libexec/lepton/BASENAME)
@@ -653,7 +656,7 @@ defmodule LeptonBuild.Image do
     root = modules_root(src, kver)
 
     deps = module_deps(root)
-    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @input_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules ++ @container_modules)
+    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @input_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules ++ @container_modules ++ @vpn_modules)
     shipped = MapSet.new(wanted, &module_name/1)
 
     # Aliases of the shipped modules only, for loading drivers by hardware

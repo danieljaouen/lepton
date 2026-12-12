@@ -225,8 +225,7 @@ defmodule Lepton.Torrent.Session do
 
   @impl true
   def terminate(_reason, st) do
-    udp_ok = !Lepton.Proxy.proxied?()
-    if st.meta, do: spawn(fn -> for url <- st.trackers, udp_ok || !udp?(url), do: Tracker.announce(url, announce_args(st, :stopped)) end)
+    if st.meta, do: spawn(fn -> for url <- st.trackers, do: Tracker.announce(url, announce_args(st, :stopped)) end)
     :ok
   end
 
@@ -312,20 +311,9 @@ defmodule Lepton.Torrent.Session do
     Enum.reduce(st.trackers, st, fn url, st -> if Map.get(st.announces, url, 0) <= now, do: announce(st, url, nil, now), else: st end)
   end
 
-  @proxied_udp "not used: UDP can't go through the proxy"
-
+  # (UDP trackers directly, even with a proxy, which carries only TCP: a
+  # VPN carries them too)
   defp announce(st, url, event, now) do
-    if udp?(url) and Lepton.Proxy.proxied?() do
-      # (not around the proxy: the tracker would see our address)
-      %{st | announces: Map.put(st.announces, url, now + 600_000), announced: Map.put(st.announced, url, {:error, @proxied_udp})}
-    else
-      announce_now(st, url, event, now)
-    end
-  end
-
-  defp udp?(url), do: String.starts_with?(url, "udp:")
-
-  defp announce_now(st, url, event, now) do
     me = self()
     args = announce_args(st, event)
     spawn(fn -> send(me, {:announced, url, Tracker.announce(url, args)}) end)
@@ -340,8 +328,7 @@ defmodule Lepton.Torrent.Session do
     # (nil: never yet; the monotonic clock may be below zero, so not 0)
     due = st.dht_at == nil or t - st.dht_at > @dht_every
 
-    # (the DHT is UDP: not with a proxy, which can't carry it)
-    if st.use_dht && st.state != :seeding && (now? || (few && due)) && !(st.meta && st.meta.private) && !Lepton.Proxy.proxied?() do
+    if st.use_dht && st.state != :seeding && (now? || (few && due)) && !(st.meta && st.meta.private) do
       me = self()
       hash = st.info_hash
       spawn(fn -> send(me, {:dht_peers, DHT.get_peers(hash)}) end)

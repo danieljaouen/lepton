@@ -9,6 +9,9 @@ through Erlang's resolver, and native programs (Firefox, nmap...),
 `/var/lib/lepton/dns`) across reboots and reconnects, until `dns dhcp`
 goes back to DHCP's. The search domain DHCP gives is kept either way.
 
+While a VPN that names DNS servers is connected (vpn(1)), its servers
+are used instead, through the tunnel; `vpn down` brings back these.
+
 Names in `/etc/hosts` are looked up first, before any server.
 
 Showing is for everyone; changing takes `sudo`.
@@ -31,4 +34,4 @@ Showing is for everyone; changing takes `sudo`.
 
 ## SEE ALSO
 
-dig(1), nslookup(1), dhclient(1), wifi(1)
+dig(1), nslookup(1), dhclient(1), wifi(1), vpn(1)
