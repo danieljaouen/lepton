@@ -34,6 +34,9 @@ defmodule Lepton.Git.Remote do
 
   # -- HTTP --------------------------------------------------------------------------------
 
+  # (a download that stops: how long until it is given up, in milliseconds)
+  @idle_ms 60_000
+
   defp http(method, url, body, content_type, opts) do
     :inets.start()
     :ssl.start()
@@ -45,13 +48,87 @@ defmodule Lepton.Git.Remote do
         :post -> {String.to_charlist(url), headers, String.to_charlist(content_type), body}
       end
 
-    case :httpc.request(method, request, [ssl: ssl_opts(opts), timeout: 120_000, autoredirect: true], [body_format: :binary], Lepton.Proxy.httpc_profile(url, opts[:env] || %{})) do
+    # (streamed: a big pack takes as long as it takes, while it comes;
+    # only a stall, nothing for @idle_ms, ends it)
+    profile = Lepton.Proxy.httpc_profile(url, opts[:env] || %{})
+
+    result =
+      case :httpc.request(method, request, [ssl: ssl_opts(opts), connect_timeout: 30_000, autoredirect: true], [sync: false, stream: :self, body_format: :binary], profile) do
+        {:ok, ref} -> receive_body(ref, profile, opts[:progress], opts[:idle_ms] || @idle_ms, [], 0)
+        {:error, reason} -> {:error, reason}
+      end
+
+    case result do
       {:ok, {{_, 200, _}, _h, resp}} -> {:ok, resp}
       {:ok, {{_, 401, _}, _, _}} -> {:error, "authentication required (run `gh auth login` or set GH_TOKEN)"}
       {:ok, {{_, 403, _}, _, body}} -> {:error, "permission denied: #{String.slice(to_string(body), 0, 200)}"}
       {:ok, {{_, 404, _}, _, _}} -> {:error, "repository not found"}
       {:ok, {{_, code, _}, _, body}} -> {:error, "HTTP #{code}: #{String.slice(to_string(body), 0, 200)}"}
+      {:error, reason} when is_binary(reason) -> {:error, "network error: #{reason}"}
       {:error, reason} -> {:error, "network error: #{inspect(reason)}"}
+    end
+  end
+
+  # A streamed response, as :httpc.request/4 gives a synchronous one
+  # (`idle`: how long without a byte it waits, in milliseconds);
+  # `progress` (a fun, or nil) is told the bytes so far, then `:done`.
+  defp receive_body(ref, profile, progress, idle, acc, n) do
+    receive do
+      {:http, {^ref, :stream_start, _headers}} ->
+        receive_body(ref, profile, progress, idle, acc, n)
+
+      {:http, {^ref, :stream, data}} ->
+        n = n + byte_size(data)
+        if progress, do: progress.(n)
+        receive_body(ref, profile, progress, idle, [acc, data], n)
+
+      {:http, {^ref, :stream_end, headers}} ->
+        if progress, do: progress.(:done)
+        {:ok, {{~c"HTTP/1.1", 200, ~c"OK"}, headers, IO.iodata_to_binary(acc)}}
+
+      # (not a 200: the whole answer at once)
+      {:http, {^ref, {:error, reason}}} ->
+        if progress, do: progress.(:done)
+        {:error, reason}
+
+      {:http, {^ref, {status, headers, body}}} ->
+        {:ok, {status, headers, body}}
+    after
+      idle ->
+        :httpc.cancel_request(ref, profile)
+        if progress, do: progress.(:done)
+        {:error, "nothing received for #{div(idle, 1000)} #{if idle == 1000, do: "second", else: "seconds"}"}
+    end
+  end
+
+  @doc """
+  What `clone`, `fetch` and `pull` show while a pack comes, in a terminal:
+  `Receiving objects: 12.5 MiB` on one line, redrawn as it grows (from 1
+  MiB on: small answers say nothing), and a newline at the end. Nil when
+  `quiet`, or without a terminal.
+  """
+  def progress(ctx, quiet \\ false) do
+    if quiet || !ctx.tty do
+      nil
+    else
+      shown = :counters.new(1, [])
+
+      fn
+        :done ->
+          if :counters.get(shown, 1) > 0, do: Lepton.IO.write(ctx.stderr, "\n")
+
+        n when n >= 1_048_576 ->
+          # (each tenth of a MiB, once)
+          tenth = div(n, 104_858)
+
+          if tenth > :counters.get(shown, 1) do
+            :counters.put(shown, 1, tenth)
+            Lepton.IO.write(ctx.stderr, "\rReceiving objects: #{:erlang.float_to_binary(n / 1_048_576, decimals: 1)} MiB")
+          end
+
+        _ ->
+          :ok
+      end
     end
   end
 

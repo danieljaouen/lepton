@@ -150,9 +150,13 @@ defmodule Lepton.Commands.Dev do
 
           :error ->
             since = System.os_time(:second)
-            status = git_cmd(cmd, rest, ctx)
-            adopt_git(cmd, ctx, since)
-            status
+
+            try do
+              git_cmd(cmd, rest, ctx)
+            after
+              # (a command that fails part way has written too)
+              adopt_git(cmd, ctx, since)
+            end
         end
     end
   rescue
@@ -200,12 +204,18 @@ defmodule Lepton.Commands.Dev do
 
   # Git writes as root: what a command wrote in the repository (objects,
   # the index, checked-out files) is the user's. Commands that only read
-  # are skipped (the walk costs a look at every file).
+  # are skipped (the walk costs a look at every file). In .git, all of
+  # root's files become the user's, not only this command's: a command
+  # stopped part way (Ctrl-C) leaves root's objects behind, which git
+  # running as the user (a program of theirs, a chroot) can't add to.
   @git_readers ~w(status log diff show blame help version ls-files rev-parse clone)
 
   defp adopt_git(cmd, ctx, since) do
     if cmd not in @git_readers and ctx.user not in [nil, "root"] do
-      if root = Lepton.Git.root(ctx.cwd), do: Lepton.Users.adopt(ctx, root, since)
+      if root = Lepton.Git.root(ctx.cwd) do
+        Lepton.Users.adopt(ctx, root, since)
+        Lepton.Users.own(ctx, Path.join(root, ".git"))
+      end
     end
   end
 
@@ -767,7 +777,7 @@ defmodule Lepton.Commands.Dev do
   end
 
   defp git_cmd("clone", rest, ctx) do
-    {_opts, args} = getopt(rest, "b:q")
+    {opts, args} = getopt(rest, "b:q")
 
     case args do
       [url | dir] ->
@@ -776,7 +786,7 @@ defmodule Lepton.Commands.Dev do
         IO.puts(ctx, "Cloning into '#{Path.basename(dest)}'...")
 
         # (the folders it makes on the way, as well as the repository, are the user's)
-        case Lepton.Users.own_new(ctx, dest, fn -> Remote.clone(url, dest, home: Ctx.home(ctx), env: ctx.env) end) do
+        case Lepton.Users.own_new(ctx, dest, fn -> Remote.clone(url, dest, home: Ctx.home(ctx), env: ctx.env, progress: Remote.progress(ctx, opts["q"])) end) do
           {:ok, msg} -> Lepton.Users.own(ctx, dest); IO.puts(ctx, msg); 0
           {:error, e} -> IO.err(ctx, "fatal: #{e}"); 128
         end
@@ -791,7 +801,7 @@ defmodule Lepton.Commands.Dev do
     repo = repo!(ctx)
     {quiet, rest} = quiet_flag(rest)
 
-    case Remote.fetch(repo, List.first(rest) || "origin", home: Ctx.home(ctx), env: ctx.env) do
+    case Remote.fetch(repo, List.first(rest) || "origin", home: Ctx.home(ctx), env: ctx.env, progress: Remote.progress(ctx, quiet)) do
       {:ok, msg} -> quiet || IO.puts(ctx, msg); 0
       {:error, e} -> IO.err(ctx, "fatal: #{e}"); 128
     end
@@ -810,7 +820,7 @@ defmodule Lepton.Commands.Dev do
         remote = List.first(rest) || "origin"
         # --autostash: your changes put aside for the pull, and back after it
         stashed = autostash and not Git.clean?(repo) and match?({:ok, _}, Git.stash(repo, "autostash"))
-        result = Remote.pull(repo, remote, Enum.at(rest, 1) || Git.current_branch(repo), home: Ctx.home(ctx), env: ctx.env, rebase: rebase)
+        result = Remote.pull(repo, remote, Enum.at(rest, 1) || Git.current_branch(repo), home: Ctx.home(ctx), env: ctx.env, rebase: rebase, progress: Remote.progress(ctx, quiet))
 
         unstash = fn ->
           case stashed && Git.stash_pop(repo) do

@@ -116,6 +116,14 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
 Over HTTPS, git uses the token stored by `gh auth login` (or `GH_TOKEN`).
 Over SSH it uses your keys in `~/.ssh` (see `ssh`).
 
+## DOWNLOADS
+
+`clone`, `fetch` and `pull` over HTTPS take as long as a big repository
+takes to come, however slow the connection, as long as it keeps coming:
+one that sends nothing for 60 seconds is given up ("nothing received
+for 60 seconds"). In a terminal, a line shows how much has come once
+it's past 1 MiB (`Receiving objects: 12.5 MiB`); `-q` hides it.
+
 ## BUGS
 
 `merge` and `pull` only fast-forward: branches that have diverged (each

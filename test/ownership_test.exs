@@ -45,6 +45,23 @@ defmodule Lepton.OwnershipTest do
     # Writing to a file that exists doesn't change its owner.
     assert uid.("roots.txt") == 0
     assert File.read!(Path.join(home, "roots.txt")) == "root's\nappended\n"
+
+    # A git command stopped part way (Ctrl-C: no clean-up) left root's
+    # objects, long ago: the next one makes all of .git the user's; a
+    # file made with sudo in the working tree stays root's.
+    old = System.os_time(:second) - 3600
+    left = Path.join(home, "repo/.git/objects/zz")
+    File.mkdir_p!(left)
+    File.write!(Path.join(left, "obj"), "x")
+    sudo = Path.join(home, "repo/sudo.txt")
+    File.write!(sudo, "root's\n")
+    for p <- [left, Path.join(left, "obj"), sudo], do: (File.chown!(p, 0); File.touch!(p, old))
+    # (chown sets their change time to now, which can't be set back: the
+    # command starts in a later second, as one that came later would)
+    Process.sleep(1100)
+    assert {_, 0} = sh("cd repo; git add a.txt", user: name, home: home, cwd: home)
+    assert uid.("repo/.git/objects/zz") == user.uid and uid.("repo/.git/objects/zz/obj") == user.uid
+    assert uid.("repo/sudo.txt") == 0
   end
 
   @tag :native

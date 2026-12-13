@@ -129,6 +129,51 @@ defmodule Lepton.GitTest do
     assert {_, 1} = sh("git rebase -i up", cwd: dir, env: env)
   end
 
+  # An HTTP server that sends `body` in `pieces`, `gap` milliseconds apart (chunked).
+  defp trickle(body, pieces, gap) do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(l)
+
+    spawn_link(fn ->
+      {:ok, s} = :gen_tcp.accept(l)
+      {:ok, _request} = :gen_tcp.recv(s, 0, 5000)
+      :gen_tcp.send(s, "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nTransfer-Encoding: chunked\r\n\r\n")
+      size = div(byte_size(body) + pieces - 1, pieces)
+
+      for i <- 0..(pieces - 1), (start = i * size) < byte_size(body) do
+        piece = binary_part(body, start, min(size, byte_size(body) - start))
+        Process.sleep(gap)
+        :gen_tcp.send(s, Integer.to_string(byte_size(piece), 16) <> "\r\n" <> piece <> "\r\n")
+      end
+
+      :gen_tcp.send(s, "0\r\n\r\n")
+      Process.sleep(500)
+      :gen_tcp.close(s)
+    end)
+
+    "http://127.0.0.1:#{port}/repo.git"
+  end
+
+  test "HTTP remotes: an answer that keeps coming takes as long as it takes; one that stops is given up" do
+    alias Lepton.Git.Remote
+    sha = String.duplicate("ab", 20)
+    advert = Remote.pkt("# service=git-upload-pack\n") <> Remote.flush() <> Remote.pkt("#{sha} HEAD\0multi_ack\n") <> Remote.pkt("#{sha} refs/heads/main\n") <> Remote.flush()
+
+    # 6 pieces, 300 ms apart: 1.8 s in all, longer than the 1 s allowed without a byte.
+    assert {:ok, [{"HEAD", ^sha}, {"refs/heads/main", ^sha}], _caps} = Remote.ls_remote(trickle(advert, 6, 300), "git-upload-pack", idle_ms: 1000)
+    # A stall longer than that: given up, saying so.
+    assert {:error, "network error: nothing received for 1 second"} = Remote.ls_remote(trickle(advert, 2, 1500), "git-upload-pack", idle_ms: 1000)
+
+    # The progress line, in a terminal: from 1 MiB, a tenth of a MiB at a time; a newline at the end.
+    {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+    progress = Remote.progress(%Lepton.Ctx{tty: tty, stderr: tty})
+    for n <- [1000, 2_000_000, 2_010_000, 3_000_000], do: progress.(n)
+    progress.(:done)
+    {_, agent} = :sys.get_state(tty).backend
+    assert Lepton.TTY.Capture.output(agent) =~ ~r/^\rReceiving objects: 1\.9 MiB\rReceiving objects: 2\.9 MiB\r?\n$/
+    assert Remote.progress(%Lepton.Ctx{tty: tty, stderr: tty}, true) == nil and Remote.progress(%Lepton.Ctx{}) == nil
+  end
+
   test "stash push PATH...: just those changes put aside (staged ones too), the rest left as they are; pop brings them back" do
     dir = tmp_dir("gitstashpath")
     run = fn cmd, cwd -> sh(cmd <> " 2>&1", cwd: cwd) end
