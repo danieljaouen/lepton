@@ -291,6 +291,25 @@ defmodule Lepton.EditorTest do
     assert cursor(st) == {1, 5}
   end
 
+  test "helm's candidates: C-j and C-k move down and up, as C-n and C-p do; RET opens the one chosen" do
+    dir = tmp_dir("helmkeys")
+    File.mkdir_p!(Path.join(dir, ".git"))
+    for f <- ~w(a.txt b.txt c.txt), do: File.write!(Path.join(dir, f), f <> "\n")
+    ctx = %Lepton.Ctx{cwd: dir, env: %{"XDG_STATE_HOME" => tmp_dir("lestate"), "HOME" => dotfiles_home()}, tty: nil}
+    st = keys(Editor.init([Path.join(dir, "a.txt")], ctx), ["SPC", "p", "f"])
+    assert length(st.minibuffer.candidates) >= 3 and st.minibuffer.selected == 0
+    moves = for k <- ~w(C-j C-j C-k C-n C-p C-p C-k), reduce: {st, []} do
+      {st, seen} -> (st = keys(st, [k]); {st, seen ++ [st.minibuffer.selected]})
+    end
+
+    # (and never above the first)
+    assert elem(moves, 1) == [1, 2, 1, 2, 1, 0, 0]
+    {st, _} = moves
+    chosen = Enum.at(st.minibuffer.candidates, 1)
+    st = keys(st, ["C-j", "RET"])
+    assert st.minibuffer == nil and text(st) == File.read!(Path.join(dir, to_string(chosen)))
+  end
+
   describe "project replace" do
     # A project of three files with matches (and one without), le on the first.
     defp project do

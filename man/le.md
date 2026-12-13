@@ -45,6 +45,9 @@ Some Spacemacs leader keys:
   maximise.
 - `SPC p f` find a file in the project, `SPC s s` search the buffer,
   `SPC s p` or `SPC /` search the project (`RET` on a result opens it).
+- In a candidate list (helm: `SPC f f`, `SPC p f`, `SPC b b`, `SPC SPC`),
+  `C-j` or `C-n` moves down, `C-k` or `C-p` up, `RET` chooses, `C-u`
+  clears what you typed.
 - `SPC p R` replace in the whole project (`SPC p %`: a regexp): each
   match asks `y` (replace), `n` (skip), `!` (all the rest), `.` (this one
   and stop) or `q`; the files changed are saved with `:wa` (`SPC f S`).

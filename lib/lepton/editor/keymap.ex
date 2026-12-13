@@ -264,11 +264,14 @@ defmodule Lepton.Editor.Keymap do
     {"l l", :magit_log}, {"b b", :magit_checkout}, {"b c", :magit_branch_create}, {"x", :magit_discard}
   ]
 
+  # (helm, as in Spacemacs: C-j and C-k move down and up the candidates,
+  # as C-n and C-p do; RET chooses, C-u clears what's typed)
   @minibuffer [
-    {"RET", :mb_accept}, {"C-j", :mb_accept}, {"ESC", :mb_cancel}, {"C-g", :mb_cancel},
+    {"RET", :mb_accept}, {"ESC", :mb_cancel}, {"C-g", :mb_cancel},
     {"DEL", :backspace}, {"TAB", :mb_complete}, {"C-n", :mb_next}, {"C-p", :mb_previous},
+    {"C-j", :mb_next}, {"C-k", :mb_previous},
     {"<down>", :mb_next}, {"<up>", :mb_previous}, {"C-u", :mb_kill}, {"<left>", :left},
-    {"<right>", :right}, {"C-a", :bol}, {"C-e", :eol}, {"C-k", :kill_eol}
+    {"<right>", :right}, {"C-a", :bol}, {"C-e", :eol}
   ]
 
   @completion [{"TAB", :completion_accept}, {"RET", :completion_accept_or_newline}, {"ESC", :completion_abort}]

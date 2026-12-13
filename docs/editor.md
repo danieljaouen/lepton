@@ -47,7 +47,10 @@ The full list of what was loaded is on the
   (`RET` on a result opens its file at that line; motions such as `w`
   and `b` move in the results), `SPC t n/r` line numbers, `SPC x a r`
   align, `SPC q q` quit, `SPC SPC` M-x, `SPC ?` bindings;
-- helm-style candidate lists;
+- helm-style candidate lists (`SPC f f`, `SPC p f`, `SPC b b`, `SPC SPC`):
+  `C-j` or `C-n` (or Down) the next candidate, `C-k` or `C-p` (or Up) the
+  one before, `RET` chooses, `C-u` clears what you typed, `C-g` or `ESC`
+  gives up;
 - evil operators, motions and text objects with counts and `.`, visual
   modes (`o` or `C-o` goes to the selection's other end), undo/redo, yank and paste, and splits; the case operators
   `g~`, `gu` and `gU`, and `g?`, ROT13 (`g?w` a word, `g??` the line, `g?`
