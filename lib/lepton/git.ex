@@ -1092,44 +1092,79 @@ defmodule Lepton.Git do
   Put the local changes (staged and not, to tracked files) aside on the
   stash stack and return the tree to HEAD. Untracked files stay, as with
   git. The stack is git's: refs/stash and its log, so `stash@{N}`.
+  With `paths` (from the top of the tree: files, or folders, "" the
+  whole tree), just their changes: the rest stay as they are.
   """
-  def stash(repo, message \\ nil) do
+  def stash(repo, message \\ nil, paths \\ nil)
+
+  def stash(repo, message, paths) when is_list(paths) do
+    head = head_sha(repo) || raise "You do not have the initial commit yet"
+    in? = fn p -> Enum.any?(paths, &(&1 == "" or p == &1 or String.starts_with?(p, &1 <> "/"))) end
+    tree = head_tree(repo)
+    index = Index.read(repo)
+    # (HEAD, with the changes to those paths: staged ones in the index; the working tree's)
+    keep = for {p, e} <- tree_index(repo, tree), not in?.(p), into: %{}, do: {p, e}
+    sel_index = Map.merge(keep, for({p, e} <- index, in?.(p), into: %{}, do: {p, e}))
+    sel_work = worktree_index(repo, sel_index, in?)
+    head_tree_sha = read_commit(repo, head).tree
+
+    if write_tree(repo, sel_index) == head_tree_sha and write_tree(repo, sel_work) == head_tree_sha do
+      {:error, "No local changes to save"}
+    else
+      msg = save_stash(repo, head, sel_index, sel_work, message)
+      # those paths back to HEAD, in the working tree and the index; the rest as they were
+      old = for {p, v} <- Map.merge(index_tree(index), tree), in?.(p), into: %{}, do: {p, v}
+      new = for {p, v} <- tree, in?.(p), into: %{}, do: {p, v}
+      write_worktree(repo, old, new, true)
+      Index.write(repo, Map.merge(for({p, e} <- index, not in?.(p), into: %{}, do: {p, e}), Index.read(repo)))
+      {:ok, "Saved working directory and index state #{msg}"}
+    end
+  end
+
+  def stash(repo, message, nil) do
     if clean?(repo) do
       {:error, "No local changes to save"}
     else
       head = head_sha(repo) || raise "You do not have the initial commit yet"
       index = Index.read(repo)
-      index_tree = write_tree(repo, index)
-      who = identity(repo)
-      branch = current_branch(repo) || "(no branch)"
-      msg = if message, do: "On #{branch}: #{message}", else: "WIP on #{branch}: #{String.slice(head, 0, 7)} #{read_commit(repo, head).subject}"
-      i_commit = Object.write(repo, :commit, "tree #{index_tree}\nparent #{head}\nauthor #{who}\ncommitter #{who}\n\nindex on #{msg}\n")
-
-      # the working tree's version of each tracked file
-      wt =
-        Enum.reduce(index, index, fn {path, e}, acc ->
-          full = Path.join(repo.root, path)
-
-          cond do
-            gitlink?(e.mode) -> acc
-            present?(full) and not File.dir?(full) -> Map.put(acc, path, %{e | sha: Object.write(repo, :blob, read_file(full))})
-            true -> Map.delete(acc, path)
-          end
-        end)
-
-      w_tree = write_tree(repo, wt)
-      w_commit = Object.write(repo, :commit, "tree #{w_tree}\nparent #{head}\nparent #{i_commit}\nauthor #{who}\ncommitter #{who}\n\n#{msg}\n")
-      old = resolve_ref(repo, "refs/stash") || String.duplicate("0", 40)
-      update_ref(repo, "refs/stash", w_commit)
-      log = Path.join(repo.git_dir, "logs/refs/stash")
-      File.mkdir_p!(Path.dirname(log))
-      File.write!(log, "#{old} #{w_commit} #{who}\t#{msg}\n", [:append])
+      msg = save_stash(repo, head, index, worktree_index(repo, index, fn _ -> true end), message)
 
       # back to HEAD, files staged since included
       tree = head_tree(repo)
       write_worktree(repo, Map.merge(index_tree(index), tree), tree, true)
       {:ok, "Saved working directory and index state #{msg}"}
     end
+  end
+
+  # `index` with the working tree's version of each tracked file `in?` takes.
+  defp worktree_index(repo, index, in?) do
+    Enum.reduce(index, index, fn {path, e}, acc ->
+      full = Path.join(repo.root, path)
+
+      cond do
+        gitlink?(e.mode) or not in?.(path) -> acc
+        present?(full) and not File.dir?(full) -> Map.put(acc, path, %{e | sha: Object.write(repo, :blob, read_file(full))})
+        true -> Map.delete(acc, path)
+      end
+    end)
+  end
+
+  # The stash commits (the index's, then the working tree's, on top of
+  # HEAD) and refs/stash's log: the message.
+  defp save_stash(repo, head, index, work, message) do
+    index_tree = write_tree(repo, index)
+    who = identity(repo)
+    branch = current_branch(repo) || "(no branch)"
+    msg = if message, do: "On #{branch}: #{message}", else: "WIP on #{branch}: #{String.slice(head, 0, 7)} #{read_commit(repo, head).subject}"
+    i_commit = Object.write(repo, :commit, "tree #{index_tree}\nparent #{head}\nauthor #{who}\ncommitter #{who}\n\nindex on #{msg}\n")
+    w_tree = write_tree(repo, work)
+    w_commit = Object.write(repo, :commit, "tree #{w_tree}\nparent #{head}\nparent #{i_commit}\nauthor #{who}\ncommitter #{who}\n\n#{msg}\n")
+    old = resolve_ref(repo, "refs/stash") || String.duplicate("0", 40)
+    update_ref(repo, "refs/stash", w_commit)
+    log = Path.join(repo.git_dir, "logs/refs/stash")
+    File.mkdir_p!(Path.dirname(log))
+    File.write!(log, "#{old} #{w_commit} #{who}\t#{msg}\n", [:append])
+    msg
   end
 
   defp read_file(full) do

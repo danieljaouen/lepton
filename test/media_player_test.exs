@@ -97,6 +97,34 @@ defmodule Lepton.MediaPlayerTest do
     assert {:playing, %{titles: ["A", "C"]}} = CLI.remove(%{pl | titles: ~w(A B C)}, 1)
   end
 
+  test "playlists: .m3u/.m3u8 (comments, relative paths, file:// and addresses) and .pls read; HLS isn't one; saving" do
+    alias Lepton.Player.Playlist
+    dir = tmp_dir("playlists")
+    File.mkdir_p!(Path.join(dir, "Music"))
+    File.write!(Path.join(dir, "Music/list.m3u"), "﻿#EXTM3U\r\n#EXTINF:123,Artist - A\r\na.mp3\r\n\r\n../b.flac\nfile:///srv/c%20d.ogg\nhttps://example.com/s.mp3\n")
+    File.write!(Path.join(dir, "radio.pls"), "[playlist]\nFile2=two.mp3\nFile1=/one.mp3\nTitle1=One\nNumberOfEntries=2\n")
+    File.write!(Path.join(dir, "hls.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:10\nseg1.ts\n")
+
+    assert {:ok, [a, b, "/srv/c d.ogg", "https://example.com/s.mp3"]} = Playlist.read(Path.join(dir, "Music/list.m3u"))
+    assert a == Path.join(dir, "Music/a.mp3") and b == Path.join(dir, "b.flac")
+    assert Playlist.read(Path.join(dir, "radio.pls")) == {:ok, ["/one.mp3", Path.join(dir, "two.mp3")]}
+    assert Playlist.file?(Path.join(dir, "radio.pls")) and not Playlist.file?(Path.join(dir, "hls.m3u8"))
+    assert not Playlist.file?("https://example.com/list.m3u") and not Playlist.file?(Path.join(dir, "none.m3u"))
+    # expand: playlists here become what they list; anything else stays.
+    assert Playlist.expand(["/x.mp3", Path.join(dir, "radio.pls"), Path.join(dir, "hls.m3u8")]) == ["/x.mp3", "/one.mp3", Path.join(dir, "two.mp3"), Path.join(dir, "hls.m3u8")]
+
+    ctx = %Lepton.Ctx{cwd: dir, env: %{"HOME" => dir}}
+    assert {:ok, path} = Playlist.save(ctx, " Road trip ", ["/a.mp3", "https://example.com/s.mp3"])
+    assert path == Path.join(dir, "Playlists/Road trip.m3u8")
+    assert File.read!(path) == "#EXTM3U\n/a.mp3\nhttps://example.com/s.mp3\n"
+    assert Playlist.read(path) == {:ok, ["/a.mp3", "https://example.com/s.mp3"]}
+    assert {:ok, _} = Playlist.save(ctx, "old.m3u", ["/b.mp3"])
+    assert Playlist.saved(ctx) == ["old.m3u", "Road trip.m3u8"]
+    assert {:error, _} = Playlist.save(ctx, "", [])
+    assert {:error, _} = Playlist.save(ctx, "a/b", [])
+    assert {:error, _} = Playlist.save(ctx, ".hidden", [])
+  end
+
   test "the folder view lists folders, then media files (no hidden ones)" do
     dir = tmp_dir("media")
     for f <- ["b.mp4", "A.mp3", "notes.txt", ".hidden.mp3", "c.FLAC"], do: File.write!(Path.join(dir, f), "x")
@@ -449,11 +477,62 @@ defmodule Lepton.MediaPlayerTest do
       assert shown(tty) =~ "the playlist  2 files" and shown(tty) =~ "▶ 1. one.wav"
       type(tty, ["j", "\r"])
       assert Enum.any?(1..50, fn _ -> Process.sleep(100); shown(tty) =~ "[2/2] two" end)
+      # s saves it, by a name typed, in ~/Playlists.
+      type(tty, ["e", "s", "m", "i", "x", "\r"])
+      assert shown(tty) =~ "Saved as ~/Playlists/mix.m3u8" and shown(tty) =~ ~s(the playlist "mix")
+      saved = Path.join(dir, "Playlists/mix.m3u8")
+      assert File.read!(saved) == "#EXTM3U\n#{Path.join(dir, "one.wav")}\n#{Path.join(dir, "two.wav")}\n"
+      type(tty, ["q"])
       # d removes one.wav; then two.wav, the one playing: the list is done, back to the folder.
       type(tty, ["e", "k", "d"])
       assert shown(tty) =~ "1 file" and shown(tty) =~ "▶ 1. two.wav"
       refute shown(tty) =~ "one.wav"
       type(tty, ["d"])
+      assert Enum.any?(1..30, fn _ -> Process.sleep(100); shown(tty) =~ "Space: mark several" end)
+      # p: the saved playlists; Enter on one plays what it lists, by its name.
+      type(tty, ["p"])
+      assert shown(tty) =~ "mix.m3u8"
+      type(tty, ["j", "\r"])
+      assert Enum.any?(1..50, fn _ -> Process.sleep(100); shown(tty) =~ "▶ [1/2] one" end)
+      type(tty, ["e"])
+      assert shown(tty) =~ ~s(the playlist "mix")
+      # o: a saved one in place of this one (here, the same), from its first file.
+      type(tty, ["j", "\r"])
+      assert Enum.any?(1..50, fn _ -> Process.sleep(100); shown(tty) =~ "▶ [2/2] two" end)
+      type(tty, ["e", "o"])
+      assert shown(tty) =~ "open a playlist" and shown(tty) =~ "mix.m3u8"
+      type(tty, ["j", "\r"])
+      assert Enum.any?(1..50, fn _ -> Process.sleep(100); shown(tty) =~ "▶ [1/2] one" end)
+      type(tty, ["q"])
+      assert Enum.any?(1..30, fn _ -> Process.sleep(100); shown(tty) =~ "Space: mark several" end)
+      type(tty, ["q"])
+      assert Task.await(task, 5000) == 0
+    end
+  end
+
+  @tag timeout: 120_000
+  test "with FFmpeg: repeat goes on from file to file (r, then the other file removed: the one left plays again and again)" do
+    if FFmpeg.installed?() do
+      dir = tmp_dir("media")
+
+      for name <- ~w(one.wav two.wav) do
+        {_, 0} = System.cmd(FFmpeg.program("ffmpeg"), ~w(-hide_banner -loglevel error -f lavfi -i sine=duration=2 #{Path.join(dir, name)}), env: Enum.to_list(FFmpeg.env()))
+      end
+
+      # Each player starts in the mode it's given (`play --repeat`, and the next file after `r`).
+      {:ok, p} = CLI.open(%Lepton.Ctx{cwd: dir, env: %{"HOME" => dir}}, Path.join(dir, "one.wav"), nil, nil, repeat: :all, video: false)
+      assert Player.status(p).repeat == :all
+      Player.stop(p)
+
+      {task, tty} = on_screen(&CLI.choose(&1, dir), %{"HOME" => dir}, dir)
+      type(tty, ["j", "\r"])
+      assert Enum.any?(1..50, fn _ -> Process.sleep(100); shown(tty) =~ "▶ [1/2] one" end)
+      type(tty, ["r", "e", "j", "d", "q"])
+      # Three times its length: it's played again (twice), still repeating, not back at the folder.
+      Process.sleep(6000)
+      assert shown(tty) =~ "[repeat] one"
+      refute shown(tty) =~ "Space: mark several"
+      type(tty, ["q"])
       assert Enum.any?(1..30, fn _ -> Process.sleep(100); shown(tty) =~ "Space: mark several" end)
       type(tty, ["q"])
       assert Task.await(task, 5000) == 0

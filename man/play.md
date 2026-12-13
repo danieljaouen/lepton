@@ -27,8 +27,16 @@ same folder view opens (where the file playing is), and Enter adds the
 file selected, or the ones marked, at the end of the list. `e` shows
 the playlist, ▶ at the file playing: Enter (or a double click) plays the
 one selected, `d` (or Delete) removes it (the one playing: the next
-plays), `a` adds files; `q`, Esc or `e` goes back. What plays goes on
-meanwhile; the next file starts once you're back.
+plays), `a` adds files, `s` saves the playlist (by a name you type, in
+`~/Playlists`), `o` opens a saved one in its place; `q`, Esc or `e`
+goes back. What plays goes on meanwhile; the next file starts once
+you're back. In the folder view, `p` goes to `~/Playlists`: Enter on a
+playlist plays it.
+
+Playlists (`.m3u`, `.m3u8`, `.pls`: other players' too) play what they
+list, as `play FILE.m3u8` does; paths in them are relative to the
+playlist's folder. An HLS stream's `.m3u8`, or a playlist at an
+address, goes to FFmpeg as one stream.
 
 ## OPTIONS
 
@@ -49,7 +57,8 @@ In the terminal and in the window:
 - `9`, `0` (or `-`, `+`): the volume (the system's); `m`: mute.
 - `n`, `p`: the next or previous file (terminal).
 - `a`: add files at the end of the playlist (terminal).
-- `e`: the playlist, to play another file or remove files (terminal).
+- `e`: the playlist, to play another file, remove files, save it or
+  open a saved one (terminal).
 - `r`: repeat the list (`[repeat]`), then the file playing (`[repeat
   one]`), then off again.
 - `q`, Esc: stop (in the window: close it).
@@ -64,6 +73,7 @@ around it.)
 
     play movie.mp4
     play ~/Music/album
+    play ~/Playlists/road-trip.m3u8
     play --start 1:30 talk.webm
     play --no-video concert.mkv
     play --repeat ~/Music/album
@@ -77,6 +87,8 @@ mistake in the command, 130 if WAV files were stopped with Ctrl-C.
 
 ## FILES
 
+- `~/Playlists/NAME.m3u8`: saved playlists (`#EXTM3U`, then a file's
+  full path, or an address, a line).
 - `~/.cache/lepton/ffmpeg.log`: what FFmpeg said about files it couldn't
   play.
 

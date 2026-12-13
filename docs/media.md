@@ -75,6 +75,19 @@ plays); `a` adds files, as above; `q`, Esc or `e` goes back. What plays
 goes on while you're there (if it ends meanwhile, the next starts once
 you're back).
 
+**Saving and opening playlists.** In the playlist (`e`), `s` saves it:
+type a name (the one it was opened as is there already, to save it
+again) and Enter; it's kept as `~/Playlists/NAME.m3u8`. `o` opens a
+saved one in place of the list playing, from its first file. In the
+folder view, `p` goes to `~/Playlists`, where Enter on a playlist plays
+it; from the command line, `play ~/Playlists/NAME.m3u8`.
+
+The files are M3U playlists, the kind most players read and write: a
+file's full path a line. Other players' playlists (`.m3u`, `.m3u8`,
+`.pls`) open the same way, wherever they are, paths in them taken from
+the playlist's folder. (An HLS stream's `.m3u8`, and a playlist at an
+address, are streams: they play as one, through FFmpeg.)
+
 With a video in front, click the Media Player's window (the terminal)
 first to use `a` and `e`: the keys there are the playlist's.
 
@@ -90,7 +103,7 @@ The keys, in the terminal and in the window:
 | `9`, `0` | the volume down or up (`m` mutes) |
 | `n`, `p` | the next or previous file (terminal) |
 | `a` | add files at the end of the playlist (terminal) |
-| `e` | the playlist: play another, remove files (terminal) |
+| `e` | the playlist: play another, remove files, save it, open a saved one (terminal) |
 | `r` | repeat: the list, then this file, then off again |
 | `f`, double click | fill the screen (window; Esc returns) |
 | `q`, Esc | stop (in the window: close it) |

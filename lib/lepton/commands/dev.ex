@@ -585,10 +585,18 @@ defmodule Lepton.Commands.Dev do
         end
 
       args ->
-        {opts, _} = getopt(Enum.drop_while(args, &(&1 in ["push", "save"])), "m:")
+        {opts, rest} = getopt(Enum.reject(Enum.drop_while(args, &(&1 in ["push", "save"])), &(&1 in ["-q", "--quiet"])), "m:")
         message = opts["m"] || (match?(["save", _ | _], args) && Enum.join(tl(args), " ")) || nil
 
-        case Git.stash(repo, message) do
+        # push PATH... (or -- PATH...): just their changes, as git does
+        paths =
+          case {args, Enum.reject(rest, &(&1 == "--"))} do
+            {["save" | _], _} -> nil
+            {_, []} -> nil
+            {_, ps} -> Enum.map(ps, &(Path.expand(&1, ctx.cwd) |> Path.relative_to(repo.root) |> then(fn r -> if r == ".", do: "", else: r end)))
+          end
+
+        case Git.stash(repo, message, paths) do
           {:ok, msg} -> IO.puts(ctx, msg); 0
           {:error, e} -> IO.puts(ctx, e); 1
         end

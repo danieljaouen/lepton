@@ -30,6 +30,8 @@ defmodule Lepton.FileBrowser do
       calling `:open`; the terminal stays in the mode it was in;
     * `:screen` - `:shared`: already on the alternate screen (a pick from
       inside another browser), so it doesn't switch to it and back;
+    * `:jumps` - `%{key => {dir, message}}`: a key that goes to a folder
+      (the message when it doesn't exist);
     * `:foot`, `:empty` - the keys line, and what an empty folder says.
   """
   def run(ctx, dir, opts) do
@@ -80,8 +82,14 @@ defmodule Lepton.FileBrowser do
 
     st = %{st | message: nil}
     view = %{first: 2, height: height, top: st.top, n: n}
+    jumps = opts[:jumps] || %{}
 
     case TTY.read_key(tty) do
+      k when is_map_key(jumps, k) ->
+        {to, missing} = Map.fetch!(jumps, k)
+        st = if File.dir?(to), do: %{st | dir: to, sel: 0, top: 0, last: nil}, else: %{st | message: missing}
+        browse(ctx, tty, st, opts)
+
       "ESC" when st.marks != [] -> browse(ctx, tty, %{st | marks: []}, opts)
       k when k in ["q", "ESC", "C-c"] -> if opts[:pick], do: :cancel, else: 0
       k when k in ["<down>", "j", "C-n"] -> browse(ctx, tty, %{st | sel: sel + 1}, opts)

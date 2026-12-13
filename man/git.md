@@ -72,8 +72,10 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   -- PATH...`) discards changes to PATHs, as `restore` does: `git
   checkout .` returns the current directory to its committed state.
 - `merge REV`: fast-forward to REV (only: see BUGS).
-- `stash [push] [-m MESSAGE]`: put the changes to tracked files (staged
-  or not) aside, returning to HEAD. Stashes stack up: `stash list`
+- `stash [push] [-m MESSAGE] [[--] PATH...]`: put the changes to tracked
+  files (staged or not) aside, returning to HEAD; with PATHs (files or
+  folders, from where you are), just theirs, the other changes left as
+  they are. Stashes stack up: `stash list`
   shows them, newest first, as `stash@{0}`, `stash@{1}`, ...; `stash
   show [STASH]` lists a stash's files.
 - `stash pop [-q] [STASH]`: bring a stash's changes back (staged new files

@@ -31,7 +31,9 @@ defmodule Lepton.Commands.Media do
             Lepton.Commands.Desktop.play_wavs(ctx, items)
 
           true ->
-            if ensure_ffmpeg(ctx, "play plays these with FFmpeg"), do: CLI.run(ctx, items, video: o.video, start: o.start, repeat: o.repeat), else: 1
+            # (one playlist: its name, for e's s to save it again)
+            name = with [one] <- o.items, true <- Lepton.Player.Playlist.file?(Lepton.Ctx.path(ctx, one)), do: Path.rootname(Path.basename(one)), else: (_ -> nil)
+            if ensure_ffmpeg(ctx, "play plays these with FFmpeg"), do: CLI.run(ctx, items, video: o.video, start: o.start, repeat: o.repeat, playlist: name), else: 1
         end
     end
   end
@@ -66,13 +68,15 @@ defmodule Lepton.Commands.Media do
     end
   end
 
-  # A folder: the media in it; a playlist file stays (ffmpeg reads it).
+  # A folder: the media in it; a playlist here (.m3u, .m3u8, .pls): what
+  # it lists; an HLS stream's, or one at an address, stays (ffmpeg reads it).
   defp expand(ctx, item) do
     path = Lepton.Ctx.path(ctx, item)
 
     cond do
       item =~ ~r{^[a-z][a-z0-9+.-]*://}i -> [item]
       File.dir?(path) -> for {:file, f} <- CLI.entries(path), do: Path.join(path, f)
+      Lepton.Player.Playlist.file?(path) -> Lepton.Player.Playlist.expand([path])
       true -> [item]
     end
   end

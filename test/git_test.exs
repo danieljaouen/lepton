@@ -129,6 +129,29 @@ defmodule Lepton.GitTest do
     assert {_, 1} = sh("git rebase -i up", cwd: dir, env: env)
   end
 
+  test "stash push PATH...: just those changes put aside (staged ones too), the rest left as they are; pop brings them back" do
+    dir = tmp_dir("gitstashpath")
+    run = fn cmd, cwd -> sh(cmd <> " 2>&1", cwd: cwd) end
+    File.mkdir_p!(Path.join(dir, "sub"))
+    for f <- ~w(a b sub/c), do: File.write!(Path.join(dir, f), "#{f}\n")
+    run.("git init && git add a b sub && git commit -m one", dir)
+    for f <- ~w(a b sub/c), do: File.write!(Path.join(dir, f), "#{f} changed\n")
+    run.("git add b", dir)
+
+    # From a folder below: paths are from where you are.
+    assert {"Saved working directory" <> _, 0} = run.("git stash push -m only ../b c", Path.join(dir, "sub"))
+    assert File.read!(Path.join(dir, "a")) == "a changed\n"
+    assert File.read!(Path.join(dir, "b")) == "b\n" and File.read!(Path.join(dir, "sub/c")) == "sub/c\n"
+    assert {status, 0} = run.("git status --short", dir)
+    assert status =~ "a" and not (status =~ "b") and not (status =~ "c")
+    assert {"stash@{0}: On main: only\n", 0} = run.("git stash list", dir)
+    # nothing changed there: nothing to save
+    assert {"No local changes to save" <> _, 1} = run.("git stash push -- b", dir)
+
+    assert {_, 0} = run.("git stash pop", dir)
+    for f <- ~w(a b sub/c), do: assert(File.read!(Path.join(dir, f)) == "#{f} changed\n")
+  end
+
   test "reset --soft / --mixed / --hard HEAD~1, ORIG_HEAD; stash, catch up with the remote, stash pop merges" do
     dir = tmp_dir("gitreset")
     run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end

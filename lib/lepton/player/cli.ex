@@ -4,13 +4,15 @@ defmodule Lepton.Player.CLI do
   (keys as in the window: Space pauses, Left/Right seek 5 seconds,
   Up/Down a minute, `n`/`p` the next or previous file, `a` adds files to
   the end of the playlist, chosen in a folder view while it plays on,
-  `e` shows the playlist (Enter plays one, `d` removes one),
+  `e` shows the playlist (Enter plays one, `d` removes one, `s` saves
+  it, `o` opens a saved one: `Lepton.Player.Playlist`),
   `r` repeat (off, the list, this file), `9`/`0` the volume, `m` mutes,
   `q` stops), and with no files, a list of the media in a folder to
   choose from, one or several (the desktop's Media Player opens this).
   """
 
   alias Lepton.{FFmpeg, Player, Sound, TTY}
+  alias Lepton.Player.Playlist
 
   @media ~w(.mp4 .m4v .mkv .webm .mov .avi .mpg .mpeg .ts .wmv .flv .ogv .3gp .mp3 .m4a .aac .flac .ogg .oga .opus .wav .wma .aiff .aif .mka .m3u .m3u8 .pls)
 
@@ -21,7 +23,8 @@ defmodule Lepton.Player.CLI do
   Play `items` (paths or addresses) one after another. Options: `:video`
   (open windows for videos, on the desktop), `:start` (seconds into the
   first), `:icy` (radio streams), `:titles` (a title for each item),
-  `:repeat` (`:off`; `:all`, the list again and again; `:one`, each file).
+  `:repeat` (`:off`; `:all`, the list again and again; `:one`, each file),
+  `:playlist` (the name of the saved playlist they come from).
   Returns the exit status.
   """
   def run(ctx, items, opts \\ []) do
@@ -53,21 +56,24 @@ defmodule Lepton.Player.CLI do
 
     case open(ctx, url, title, start, opts) do
       {:ok, pid} ->
-        # The playlist as it plays: `a` adds to it, `l` shows it (to remove
-        # files, or play another); radio streams have none to change.
-        pl = %{i: i, items: items, titles: opts[:titles] || [], url: url, opts: opts, radio: opts[:icy] == true}
+        # The playlist as it plays: `a` adds to it, `e` shows it (to remove
+        # files, play another, save it or open a saved one; `:name`, the
+        # saved one's); radio streams have none to change.
+        pl = %{i: i, items: items, titles: opts[:titles] || [], url: url, opts: opts, radio: opts[:icy] == true, name: opts[:playlist]}
         {result, pl} = watch(ctx, tty, pid, pl)
         {items, i} = {pl.items, pl.i}
         n = length(items)
         repeat = if Process.alive?(pid), do: (Player.status(pid)[:repeat] || opts[:repeat]), else: opts[:repeat]
         Player.stop(pid)
-        opts = Keyword.merge(opts, repeat: repeat, fails: 0, titles: pl.titles)
+        opts = Keyword.merge(opts, repeat: repeat, fails: 0, titles: pl.titles, playlist: pl.name)
 
         case result do
           :next -> play_list(ctx, tty, items, after_(i, n, repeat), opts, status)
           :previous -> play_list(ctx, tty, items, before(i, n, repeat), opts, status)
           :ended -> play_list(ctx, tty, items, after_(i, n, repeat), opts, status)
           {:jump, j} -> play_list(ctx, tty, items, j, opts, status)
+          # (a saved playlist opened: it, from its first file)
+          {:replace, new} -> play_list(ctx, tty, new, 0, Keyword.put(opts, :titles, []), status)
           # (the one playing removed: the next took its place)
           :removed -> play_list(ctx, tty, items, if(i >= n and repeat == :all, do: 0, else: i), opts, status)
           {:error, why} -> say(ctx, tty, "play: #{url}: #{why}"); failed(ctx, tty, items, i, opts)
@@ -133,7 +139,9 @@ defmodule Lepton.Player.CLI do
           env = ctx.env
           window = opts[:video] != false and info.video != nil and (env["WAYLAND_DISPLAY"] || "") != ""
           live = live? or (info.duration == nil and url =~ ~r{^[a-z]+://}i)
-          Player.start(url, info: info, title: title, live: live, icy: opts[:icy] || false, start: start, window: window, env: env, user: ctx.user)
+          # (the repeat mode goes on with each file: `r` changes it while one
+          # plays, and the next player starts in the same mode)
+          Player.start(url, info: info, title: title, live: live, icy: opts[:icy] || false, start: start, window: window, env: env, user: ctx.user, repeat: opts[:repeat] || :off)
         end
     end
   end
@@ -214,7 +222,8 @@ defmodule Lepton.Player.CLI do
     pl
   end
 
-  # The folder view, at the folder of the file playing: `{pl, paths added}`.
+  # The folder view, at the folder of the file playing: `{pl, paths
+  # added}` (a playlist chosen: what it lists).
   defp pick(ctx, pl, shared) do
     dir =
       if pl.url =~ ~r{^[a-z][a-z0-9+.-]*://}i,
@@ -230,12 +239,56 @@ defmodule Lepton.Player.CLI do
         pick: true,
         verb: "adds",
         screen: if(shared, do: :shared),
-        foot: "Enter: add it   Space: mark several   /: find   Backspace: up   q: back"
+        jumps: jumps(ctx),
+        foot: "Enter: add it   Space: mark several   /: find   p: playlists   Backspace: up   q: back"
       )
 
     case result do
-      {:ok, paths} -> {%{pl | items: pl.items ++ paths}, paths}
-      _ -> {pl, []}
+      {:ok, paths} ->
+        paths = Playlist.expand(paths)
+        {%{pl | items: pl.items ++ paths}, paths}
+
+      _ ->
+        {pl, []}
+    end
+  end
+
+  # `p` in the folder view: your saved playlists.
+  defp jumps(ctx), do: %{"p" => {Playlist.dir(ctx), "No playlists yet: while one plays, e, then s, saves it"}}
+
+  # `o` in the playlist view: a saved playlist (`{:ok, path}`), chosen in `~/Playlists`.
+  defp open_saved(ctx) do
+    dir = Playlist.dir(ctx)
+
+    if Playlist.saved(ctx) == [] do
+      {:error, "No playlists yet: s saves this one"}
+    else
+      Lepton.FileBrowser.run(ctx, dir,
+        title: "Media Player: open a playlist",
+        entries: fn d -> for {:file, f} = e <- entries(d), Playlist.file?(Path.join(d, f)), do: e end,
+        only: &Playlist.file?/1,
+        pick: true,
+        screen: :shared,
+        foot: "Enter: play it (in place of this playlist)   Backspace: up   q: back"
+      )
+    end
+  end
+
+  # A line typed at the bottom of the screen (`{:ok, text}`, or `:cancel`: Esc).
+  defp ask(tty, prompt, text) do
+    {rows, cols} = TTY.size(tty)
+    TTY.write(tty, ["\e[#{rows};1H\e[2K", Lepton.Width.cut(prompt <> text, cols - 1, ""), "\e[?25h"])
+
+    case TTY.read_key(tty) do
+      "RET" -> TTY.write(tty, "\e[?25l"); {:ok, text}
+      k when k in ["ESC", "C-c", "C-g"] -> TTY.write(tty, "\e[?25l"); :cancel
+      k when k in ["DEL", "C-h"] -> ask(tty, prompt, String.slice(text, 0..-2//1))
+      "C-u" -> ask(tty, prompt, "")
+      k ->
+        case Lepton.Keys.text(k) do
+          t when is_binary(t) and t != "\t" -> ask(tty, prompt, text <> t)
+          _ -> ask(tty, prompt, text)
+        end
     end
   end
 
@@ -245,15 +298,16 @@ defmodule Lepton.Player.CLI do
 
   # `e`: the playlist, the file playing marked, while it plays on. Enter
   # plays the one selected (`{{:jump, i}, pl}`), d or Delete removes it
-  # (the one playing: `{:removed, pl}`, the next plays), a adds files;
-  # q, Esc or e goes back (`{:back, pl}`).
+  # (the one playing: `{:removed, pl}`, the next plays), a adds files, s
+  # saves it in ~/Playlists, o opens a saved one in its place
+  # (`{{:replace, items}, pl}`); q, Esc or e goes back (`{:back, pl}`).
   defp playlist(ctx, tty, pl) do
     shared = pl.opts[:screen] == :shared
     if !shared, do: TTY.write(tty, "\e[?1049h")
     TTY.write(tty, "\e[?25l" <> Lepton.ListMouse.on())
 
     try do
-      playlist_view(ctx, tty, pl, %{sel: pl.i, top: 0, last: nil})
+      playlist_view(ctx, tty, pl, %{sel: pl.i, top: 0, last: nil, message: nil})
     after
       if shared,
         do: header(tty, pl.opts[:dir]),
@@ -275,8 +329,10 @@ defmodule Lepton.Player.CLI do
         if k == sel, do: "\e[7m #{Lepton.Width.pad(label, cols - 2)}\e[0m", else: " #{label}"
       end
 
-    head = "\e[1m Media Player: the playlist\e[0m  #{n} #{if n == 1, do: "file", else: "files"}"
-    foot = "Enter: play it   d: remove it   a: add files   q: back"
+    name = if pl.name, do: " \"#{pl.name}\"", else: ""
+    head = "\e[1m Media Player: the playlist#{name}\e[0m  #{n} #{if n == 1, do: "file", else: "files"}"
+    foot = v.message || "Enter: play it   d: remove it   a: add files   s: save   o: open a saved one   q: back"
+    v = %{v | message: nil}
     screen = [head, "" | body] ++ List.duplicate("", max(height - length(body), 0)) ++ ["\e[2m" <> String.slice(foot, 0, cols) <> "\e[0m"]
     TTY.write(tty, ["\e[H\e[2J", Enum.join(screen, "\r\n")])
     view = %{first: 2, height: height, top: v.top, n: n}
@@ -300,6 +356,31 @@ defmodule Lepton.Player.CLI do
       "a" ->
         {pl, _} = pick(ctx, pl, true)
         again.(pl, v)
+
+      "s" ->
+        case ask(tty, "Save the playlist as (in ~/Playlists; Esc: don't): ", pl.name || "") do
+          {:ok, name} ->
+            case Playlist.save(ctx, name, pl.items) do
+              {:ok, path} -> again.(%{pl | name: Path.rootname(Path.basename(path))}, %{v | message: "Saved as #{Lepton.Ctx.tildify(ctx, path)}"})
+              {:error, why} -> again.(pl, %{v | message: "Not saved: #{why}"})
+            end
+
+          :cancel ->
+            again.(pl, v)
+        end
+
+      "o" ->
+        case open_saved(ctx) do
+          {:ok, [path]} ->
+            case Playlist.read(path) do
+              {:ok, []} -> again.(pl, %{v | message: "#{Path.basename(path)} is empty"})
+              {:ok, items} -> {{:replace, items}, %{pl | name: Path.rootname(Path.basename(path))}}
+              {:error, why} -> again.(pl, %{v | message: why})
+            end
+
+          {:error, why} -> again.(pl, %{v | message: why})
+          _ -> again.(pl, v)
+        end
 
       {:mouse, _, _, _, _, _} = m ->
         case ListMouse.action(m, view, v.last) do
@@ -433,11 +514,23 @@ defmodule Lepton.Player.CLI do
         only: &media?/1,
         multi: true,
         verb: "plays",
-        foot: "Enter: play or open   Space: mark several   /: find   Backspace: up   q: quit",
+        jumps: jumps(ctx),
+        foot: "Enter: play or open   Space: mark several   /: find   p: playlists   Backspace: up   q: quit",
         open: fn dir, files ->
-          header(tty, dir)
-          status = play_list(ctx, tty, files, 0, Keyword.merge(opts, screen: :shared, dir: dir), 0)
-          if status != 0, do: "Something couldn't be played (see the message above, or ~/.cache/lepton/ffmpeg.log)"
+          # (a playlist chosen: what it lists, alone; among marked files: in their place)
+          {files, name} =
+            case files do
+              [first | _] -> if Playlist.file?(first), do: {Playlist.expand([first]), Path.rootname(Path.basename(first))}, else: {Playlist.expand(files), nil}
+              [] -> {[], nil}
+            end
+
+          if files == [] do
+            "Nothing to play (an empty playlist)"
+          else
+            header(tty, dir)
+            status = play_list(ctx, tty, files, 0, Keyword.merge(opts, screen: :shared, dir: dir, playlist: name), 0)
+            if status != 0, do: "Something couldn't be played (see the message above, or ~/.cache/lepton/ffmpeg.log)"
+          end
         end
       )
     end
