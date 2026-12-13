@@ -53,6 +53,31 @@ finds media in every folder below by typing parts of a name, as
 [fzf](fzf.html) does; Tab there marks several to play. That's what the
 Start menu's Media Player opens.
 
+**Choosing several.** To play just the files you choose, mark them
+first: Space (or Insert, or a right click) marks the file selected and
+moves to the next; `a` marks all of a folder's files (again: unmarks
+them); Esc unmarks them all. A ✓ shows each, and the bottom line how
+many. Marks stay as you go into other folders (Enter on a folder still
+opens it), so a playlist can come from several. Enter on a file then
+plays the marked ones, in the order you marked them.
+
+**Adding while it plays.** `a`, while something plays, opens the same
+folder view, at the folder of the file playing, and the music (or
+video) plays on. Enter adds the file selected at the end of the
+playlist (mark several first to add those); `q` goes back without
+adding. The status line shows the longer list (`[1/5]`), and `n` goes
+on to what you added.
+
+**The playlist.** `e` shows the whole list, ▶ at the file playing.
+Enter (or a double click) plays the one selected; `d` (or Delete)
+removes it from the list (the one playing: it stops, and the next
+plays); `a` adds files, as above; `q`, Esc or `e` goes back. What plays
+goes on while you're there (if it ends meanwhile, the next starts once
+you're back).
+
+With a video in front, click the Media Player's window (the terminal)
+first to use `a` and `e`: the keys there are the playlist's.
+
 <!-- commands: play -->
 
 The keys, in the terminal and in the window:
@@ -64,6 +89,8 @@ The keys, in the terminal and in the window:
 | Up, Down | a minute on or back |
 | `9`, `0` | the volume down or up (`m` mutes) |
 | `n`, `p` | the next or previous file (terminal) |
+| `a` | add files at the end of the playlist (terminal) |
+| `e` | the playlist: play another, remove files (terminal) |
 | `r` | repeat: the list, then this file, then off again |
 | `f`, double click | fill the screen (window; Esc returns) |
 | `q`, Esc | stop (in the window: close it) |

@@ -89,6 +89,14 @@ defmodule Lepton.MediaPlayerTest do
   end
 
 
+  test "the playlist without a file: the one playing (the next takes its place), one before it, one after" do
+    pl = %{i: 1, items: ~w(a b c), titles: [], url: "b", opts: [], radio: false}
+    assert {:playing, %{i: 1, items: ~w(a c)}} = CLI.remove(pl, 1)
+    assert {:other, %{i: 0, items: ~w(b c)}} = CLI.remove(pl, 0)
+    assert {:other, %{i: 1, items: ~w(a b)}} = CLI.remove(pl, 2)
+    assert {:playing, %{titles: ["A", "C"]}} = CLI.remove(%{pl | titles: ~w(A B C)}, 1)
+  end
+
   test "the folder view lists folders, then media files (no hidden ones)" do
     dir = tmp_dir("media")
     for f <- ["b.mp4", "A.mp3", "notes.txt", ".hidden.mp3", "c.FLAC"], do: File.write!(Path.join(dir, f), "x")
@@ -410,6 +418,45 @@ defmodule Lepton.MediaPlayerTest do
       fun.() -> true
       tries == 0 -> false
       true -> Process.sleep(100); eventually(fun, tries - 1)
+    end
+  end
+
+  @tag timeout: 120_000
+  test "with FFmpeg: the folder view plays the marked file; a adds another to the playlist as it plays" do
+    if FFmpeg.installed?() do
+      dir = tmp_dir("media")
+
+      for {name, secs} <- [{"one.wav", 30}, {"two.wav", 30}] do
+        file = Path.join(dir, name)
+        {_, 0} = System.cmd(FFmpeg.program("ffmpeg"), ~w(-hide_banner -loglevel error -f lavfi -i sine=duration=#{secs} #{file}), env: Enum.to_list(FFmpeg.env()))
+      end
+
+      {task, tty} = on_screen(&CLI.choose(&1, dir), %{"HOME" => dir}, dir)
+      # Mark one.wav (Space), then Enter on two.wav: just one.wav plays.
+      type(tty, ["j", " "])
+      assert shown(tty) =~ "1 marked: Enter plays them"
+      type(tty, ["\r"])
+      assert Enum.any?(1..50, fn _ -> Process.sleep(100); shown(tty) =~ "▶ one" end)
+      refute shown(tty) =~ "[1/"
+      # a: the folder view, to add two.wav; one.wav plays on, now 1 of 2.
+      type(tty, ["a"])
+      assert shown(tty) =~ "add to the playlist"
+      type(tty, ["j", "j", "\r"])
+      assert Enum.any?(1..30, fn _ -> Process.sleep(100); shown(tty) =~ "▶ [1/2] one" end)
+      assert shown(tty) =~ "Added to the playlist: two.wav"
+      # e: the playlist, the one playing marked; Enter on two.wav plays it.
+      type(tty, ["e"])
+      assert shown(tty) =~ "the playlist  2 files" and shown(tty) =~ "▶ 1. one.wav"
+      type(tty, ["j", "\r"])
+      assert Enum.any?(1..50, fn _ -> Process.sleep(100); shown(tty) =~ "[2/2] two" end)
+      # d removes one.wav; then two.wav, the one playing: the list is done, back to the folder.
+      type(tty, ["e", "k", "d"])
+      assert shown(tty) =~ "1 file" and shown(tty) =~ "▶ 1. two.wav"
+      refute shown(tty) =~ "one.wav"
+      type(tty, ["d"])
+      assert Enum.any?(1..30, fn _ -> Process.sleep(100); shown(tty) =~ "Space: mark several" end)
+      type(tty, ["q"])
+      assert Task.await(task, 5000) == 0
     end
   end
 

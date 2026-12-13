@@ -14,9 +14,21 @@ format plays: MP4, MKV, WebM, MOV, AVI; MP3, AAC, FLAC, Ogg, Opus, WAV.
 With no files and a terminal, `play` lists the folders and media in the
 current folder (or `~/Videos`, or `~/Music`) to choose from: Enter (or a
 double click) plays a file and those after it, or opens a folder;
-Backspace goes up; a click selects and the wheel scrolls. `/` finds media
-in every folder below by typing parts of the name (fzf(1)); Tab there
-marks several to play just those. This is the desktop's Media Player.
+Backspace goes up; a click selects and the wheel scrolls. To play
+several of your choosing, mark them: Space (or Insert, or a right click)
+marks the file selected, here and in other folders, `a` all of this
+folder's, Esc unmarks them all; Enter on a file then plays just the
+marked ones, in the order you marked them. `/` finds media in every
+folder below by typing parts of the name (fzf(1)); Tab there marks
+several to play just those. This is the desktop's Media Player.
+
+While a file plays in a terminal, `a` adds more to the playlist: the
+same folder view opens (where the file playing is), and Enter adds the
+file selected, or the ones marked, at the end of the list. `e` shows
+the playlist, ▶ at the file playing: Enter (or a double click) plays the
+one selected, `d` (or Delete) removes it (the one playing: the next
+plays), `a` adds files; `q`, Esc or `e` goes back. What plays goes on
+meanwhile; the next file starts once you're back.
 
 ## OPTIONS
 
@@ -36,6 +48,8 @@ In the terminal and in the window:
 - Left, Right: 5 seconds back or on; Up, Down: a minute.
 - `9`, `0` (or `-`, `+`): the volume (the system's); `m`: mute.
 - `n`, `p`: the next or previous file (terminal).
+- `a`: add files at the end of the playlist (terminal).
+- `e`: the playlist, to play another file or remove files (terminal).
 - `r`: repeat the list (`[repeat]`), then the file playing (`[repeat
   one]`), then off again.
 - `q`, Esc: stop (in the window: close it).

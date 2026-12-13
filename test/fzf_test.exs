@@ -172,6 +172,59 @@ defmodule Lepton.FzfTest do
     assert Task.await(task) == 0
   end
 
+  test "the folder view marks several, here and in other folders (Space, a right click, a); Enter opens those; picking returns them" do
+    dir = tmp_dir("fmarks")
+    File.mkdir_p!(Path.join(dir, "Sub"))
+    for f <- ~w(a.mp3 b.mp3 c.mp3 Sub/d.mp3 Sub/e.mp3), do: File.write!(Path.join(dir, f), "")
+    {ctx, tty} = terminal(dir)
+    me = self()
+
+    opts = [
+      title: "Media Player",
+      entries: &Lepton.Player.CLI.entries/1,
+      only: &Lepton.Player.CLI.media?/1,
+      multi: true,
+      verb: "plays",
+      open: fn d, files -> send(me, {:opened, d, files}); "opened" end
+    ]
+
+    task = Task.async(fn -> Lepton.FileBrowser.run(ctx, dir, opts) end)
+    Process.sleep(150)
+    # Rows: 2 "../", 3 "Sub/", 4 a, 5 b, 6 c. c, then a (Space marks and moves down).
+    type(tty, ["G", " ", "k", "k", " "])
+    assert screen(tty) =~ "✓ a.mp3" and screen(tty) =~ "2 marked: Enter plays them"
+    # Enter on a folder still opens it; a right click marks e there.
+    type(tty, ["g", "j", "\r", "\e[<2;5;5M"])
+    assert screen(tty) =~ "✓ e.mp3"
+    # Enter on a file: just the marked ones, in the order marked.
+    type(tty, ["\r"])
+    assert_receive {:opened, _, files}
+    assert Enum.map(files, &Path.relative_to(&1, dir)) == ["c.mp3", "a.mp3", "Sub/e.mp3"]
+    # The marks are gone; a marks all here, a again none, Esc unmarks.
+    type(tty, ["a"])
+    assert screen(tty) =~ "2 marked"
+    type(tty, ["a"])
+    refute screen(tty) =~ "marked:"
+    type(tty, [" ", "\e"])
+    Process.sleep(100)
+    refute screen(tty) =~ "marked:"
+    type(tty, ["q"])
+    assert Task.await(task) == 0
+
+    # Picking (as the Media Player's `a` does while it plays): Enter takes the one selected, alone.
+    # (the player has the terminal in raw mode already: picking leaves the mode as it is)
+    Lepton.TTY.set_mode(tty, :raw)
+    pick = Keyword.merge(opts, pick: true, screen: :shared)
+    task = Task.async(fn -> Lepton.FileBrowser.run(ctx, dir, pick) end)
+    Process.sleep(150)
+    type(tty, ["j", "j", "j", "\r"])
+    assert Task.await(task) == {:ok, [Path.join(dir, "b.mp3")]}
+    task = Task.async(fn -> Lepton.FileBrowser.run(ctx, dir, pick) end)
+    Process.sleep(150)
+    type(tty, ["q"])
+    assert Task.await(task) == :cancel
+  end
+
   test "lsh: C-r chooses from history, the line replaced (not run); M-c and C-t put in folders and files" do
     dir = tmp_dir("fzfsh")
     File.mkdir_p!(Path.join(dir, "my folder"))
