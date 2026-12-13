@@ -24,8 +24,9 @@ stopping, enabling, creating and editing them take `sudo`.
   until Ctrl-C.
 - `cat NAME`: print the unit file.
 - `new NAME COMMAND...`: create a unit that runs COMMAND.
-- `edit NAME`: edit a unit in `le` (editing a shipped unit makes your
-  own copy).
+- `edit NAME`: edit a unit in `le`, in its systemd mode (completion,
+  `SPC m h o` for what a directive does, a check on each save; see
+  le(1)). Editing a shipped unit makes your own copy.
 - `is-active NAME`, `is-enabled NAME`: for scripts: exit status 0 means
   yes.
 

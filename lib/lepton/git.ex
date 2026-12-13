@@ -258,6 +258,38 @@ defmodule Lepton.Git do
     end)
   end
 
+  @doc "The object at `path` (\"lib/x.ex\", a file or a folder) in tree `sha`: its sha, or nil."
+  def tree_entry(_repo, sha, ""), do: sha
+
+  def tree_entry(repo, sha, path) do
+    [name | rest] = String.split(path, "/", parts: 2)
+
+    with {:tree, content} <- Object.read!(repo, sha),
+         {_, _, s} <- Enum.find(Object.parse_tree(content), fn {_, n, _} -> n == name end) do
+      case rest do
+        [] -> s
+        [more] -> tree_entry(repo, s, more)
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Does commit `c` change any of `paths` (repository-relative; "" is all)?
+  As git log PATH shows them: what's at the path differs from what each
+  parent has (a merge that kept one parent's is left out), or a first
+  commit has it.
+  """
+  def touches?(repo, c, paths) do
+    parents = Enum.map(c.parents, &read_commit(repo, &1).tree)
+
+    Enum.any?(paths, fn p ->
+      mine = tree_entry(repo, c.tree, p)
+      if parents == [], do: mine != nil, else: Enum.all?(parents, &(tree_entry(repo, &1, p) != mine))
+    end)
+  end
+
   def head_tree(repo) do
     case head_sha(repo) do
       nil -> %{}

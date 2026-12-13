@@ -21,7 +21,7 @@ defmodule Lepton.Commands.Dev do
     typst? = "--typst" in args
     files = if typst? and files == [], do: [Lepton.Editor.untitled_typst(ctx)], else: files
     # (the Typst Editor compiles with Typst: offered it, if it isn't there)
-    if typst? and ctx.tty and not Lepton.Typst.installed?(), do: Lepton.Apps.offer_install(ctx, "typst", "The Typst Editor makes PDFs of your documents with Typst")
+    if typst? && ctx.tty && !Lepton.Typst.installed?(), do: Lepton.Apps.offer_install(ctx, "typst", "The Typst Editor makes PDFs of your documents with Typst")
 
     if ctx.tty do
       Lepton.Editor.run(files, ctx, typst_starter: typst?)
@@ -385,9 +385,22 @@ defmodule Lepton.Commands.Dev do
 
   defp git_cmd("log", rest, ctx) do
     repo = repo!(ctx)
+    # git log [REV] [--] [PATH...]: the commits that change those paths
+    {rest, paths} = case Enum.split_while(rest, &(&1 != "--")) do
+      {before, ["--" | after_]} -> {before, after_}
+      {all, []} -> {all, []}
+    end
     {opts, revs} = getopt(log_args(rest), "n:pS:G:i")
+    # (without --, what isn't a revision but is there is a path, as in git)
+    {revs, more} = Enum.split_with(revs, &(Git.rev_parse(repo, &1) != nil or not File.exists?(Path.expand(&1, ctx.cwd))))
+    paths = for p <- paths ++ more, do: Git.normalize_path(repo, Path.expand(p, ctx.cwd)) |> String.trim("/") |> then(&if(&1 == ".", do: "", else: &1))
     n = Lepton.Args.int(opts, "n", Lepton.Args.int(opts, "#", 1_000_000))
     filter = log_filter(repo, opts)
+    filter = case {filter, paths} do
+      {f, []} -> f
+      {nil, ps} -> &Git.touches?(repo, &1, ps)
+      {f, ps} -> &(Git.touches?(repo, &1, ps) and f.(&1))
+    end
     # (with a filter, -n counts the commits that pass it)
     want = n
     n = if filter, do: 1_000_000, else: n

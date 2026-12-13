@@ -48,11 +48,12 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   message. Several `-m`s are paragraphs: a subject, then a body. `-q`:
   quietly.
 - `log [-n N] [-p] [--stat] [--oneline] [--graph] [--all] [--pretty=FORMAT]
-  [--grep=PATTERN] [--author=PATTERN] [-i] [-S STRING] [-G REGEX] [REV]`:
+  [--grep=PATTERN] [--author=PATTERN] [-i] [-S STRING] [-G REGEX] [REV] [--] [PATH...]`:
   show the history. `--grep`: only commits whose message matches;
   `--author`: whose author (name or email) does; `-i`: either, ignoring
   case; `-S`: commits that add or remove STRING; `-G`: commits with a
-  changed line matching REGEX. `-n` counts the commits picked.
+  changed line matching REGEX; PATHs (files or folders): commits that
+  change one of them. `-n` counts the commits picked.
   `--pretty=format:...` takes `%H` and `%h`
   (the commit), `%s` (subject), `%b` (body), `%B` (the whole message),
   `%an`, `%ae`, `%ar`, `%ad`, `%at` (author, and `%c...` the same), `%T`
@@ -140,6 +141,7 @@ commits back on top by hand: `reset --soft HEAD~N`, `stash`, `pull`,
     git clone git@github.com:you/app.git
     git add -A && git commit -m "Fix the thing" && git push
     git log --oneline -n 10
+    git log --oneline -- docs
 
 ## SEE ALSO
 

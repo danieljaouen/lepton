@@ -291,6 +291,25 @@ defmodule Lepton.GitTest do
     assert {"two\n", 0} = sh("git log -1 --pretty=format:%B", cwd: dir)
   end
 
+  test "git log PATH: the commits that change it (after --, or a path that's there); a folder; from a subfolder" do
+    dir = tmp_dir("gitlogpath")
+    assert {_, 0} = sh("git init -q && echo a > f && mkdir d && echo x > d/x && git add f d && git commit -qm one", cwd: dir)
+    assert {_, 0} = sh("echo b >> f && git commit -qam two", cwd: dir)
+    assert {_, 0} = sh("echo y >> d/x && git commit -qam three", cwd: dir)
+    assert {_, 0} = sh("echo z > g && git add g && git commit -qm four", cwd: dir)
+    log = fn args, cwd -> sh("git log --pretty=format:%s " <> args, cwd: cwd) end
+
+    assert {"two\none\n", 0} = log.("-- f", dir)
+    assert {"two\none\n", 0} = log.("f", dir)
+    assert {"three\none\n", 0} = log.("-- d", dir)
+    assert {"four\nthree\none\n", 0} = log.("-- d g", dir)
+    assert {"two\n", 0} = log.("-n 1 -- f", dir)
+    assert {"two\none\n", 0} = log.("HEAD~2 -- f d/x", dir)
+    assert {"three\none\n", 0} = log.("-- x", Path.join(dir, "d"))
+    assert {"", 0} = log.("-- nowhere", dir)
+    assert {"four\nthree\ntwo\none\n", 0} = log.("-- .", dir)
+  end
+
   test "git log picks commits: --grep, --author, -i, -S, -G; -n counts the ones it picks" do
     dir = tmp_dir("gitlogfilter")
     assert {_, 0} = sh("git init -q && echo apple > f && git add f && git commit -qm 'Add the apple'", cwd: dir)

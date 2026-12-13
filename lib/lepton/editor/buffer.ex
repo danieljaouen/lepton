@@ -213,6 +213,8 @@ defmodule Lepton.Editor.Buffer do
       base in [".zshrc", ".bashrc", ".lshrc", "lshrc"] -> "Shell-script"
       base in [".tmux.conf", ".gitconfig"] -> "Conf"
       base in [".spacemacs"] -> "Emacs-Lisp"
+      # unit files (svc edit NAME): Lepton.Editor.Systemd
+      Lepton.Editor.Systemd.file?(base) -> "Systemd"
       true -> Map.get(@modes, Path.extname(base), "Text")
     end
   end

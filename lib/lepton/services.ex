@@ -673,6 +673,32 @@ defmodule Lepton.Services.Unit do
     {"Install", "WantedBy"} => :wanted_by
   }
 
+  @directives [
+    {"Unit", "Description", "a line saying what the service is (svc shows it)"},
+    {"Unit", "After", "services to wait for, when they start too (at boot, the enabled ones): this one starts once they're up; network-online.target: once there's a network address (space separated)"},
+    {"Unit", "Requires", "services started before this one; if one doesn't start, neither does this one, and stopping one stops this one too (space separated)"},
+    {"Unit", "Wants", "services started before this one; this one starts even if they don't (space separated)"},
+    {"Service", "ExecStart", "the command the service runs: a shell command line (required)"},
+    {"Service", "Restart", "no, on-failure or always: start it again when it exits (on-failure: with a status other than 0)"},
+    {"Service", "RestartSec", "seconds to wait before starting it again (1 by default)"},
+    {"Service", "WorkingDirectory", "the folder it runs in"},
+    {"Service", "User", "the account it runs as (root by default), such as www-data"},
+    {"Service", "Environment", "variables for it: KEY=VALUE pairs, several on a line (quoted, with spaces in them); repeatable"},
+    {"Service", "TimeoutStopSec", "seconds svc stop gives it to stop before ending it (5 by default)"},
+    {"Install", "WantedBy", "in a shipped unit (/etc/lepton/services): enabled by default; svc enable is how yours start at boot"}
+  ]
+
+  @doc """
+  The directives Lepton reads, in the order of their sections:
+  `[{section, key, what it does}]`. Anything else in a unit file is
+  systemd's, and ignored.
+  """
+  def directives, do: @directives
+
+  @doc "The values a directive takes, when they're few (Restart=): a list, or nil."
+  def values("Restart"), do: ["no", "on-failure", "always"]
+  def values(_), do: nil
+
   def valid_name?(name), do: is_binary(name) and String.match?(name, ~r/^[A-Za-z0-9][A-Za-z0-9_.@-]*$/)
 
   def load(name) do

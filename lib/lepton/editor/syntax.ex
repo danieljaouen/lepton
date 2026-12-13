@@ -71,6 +71,21 @@ defmodule Lepton.Editor.Syntax do
           {~r/^\s*[-+] |^\s*\/ /u, @atom}
         ]
 
+      # Unit files: Lepton's directives as keywords, systemd's others
+      # (which Lepton ignores) as functions; in values, specifiers (%n),
+      # $VARIABLES, booleans and numbers.
+      "Systemd" ->
+        [
+          {~r/^\s*[#;].*$/u, @comment},
+          {~r/^\s*\[[^\]]+\]/u, @heading},
+          {Regex.compile!("^\\s*(?:" <> Enum.join(Lepton.Editor.Systemd.known(), "|") <> ")(?=\\s*=)", "u"), @keyword},
+          {~r/^\s*[A-Za-z][A-Za-z0-9]*(?=\s*=)/u, @function},
+          {~r/"(?:[^"\\\\]|\\\\.)*"?|'[^']*'?/u, @string},
+          {~r/%[a-zA-Z%]|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/u, @atom},
+          {~r/(?<==)\s*(?:yes|no|true|false|on|off|always|on-failure)\s*$/u, @number},
+          {~r/\b\d+(?:\.\d+)?(?:ms|s|min|h)?\b/u, @number}
+        ]
+
       m when m in ["Diff", "Git-Commit"] ->
         [{~r/^\+.*/u, @added}, {~r/^-.*/u, @removed}, {~r/^@@.*/u, @atom}, {~r/^#.*/u, @comment}]
 

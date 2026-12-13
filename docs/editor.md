@@ -246,6 +246,26 @@ beside it. `SPC m c` compiles (an error: the cursor goes to it),
 off and on. `le --typst` (the desktop's Typst Editor) starts a new
 document in `~/Documents`.
 
+## Unit files: systemd mode
+
+Unit files (`.service`, `.timer`, `.socket`, `.target`, ...) open in
+systemd mode, after Spacemacs' `systemd` layer. `svc edit NAME` opens
+one. In this mode:
+
+- **Highlighting:** `[Section]` headings, comments (`#` and `;`),
+  `%` specifiers and `$VARIABLES` are coloured. The directives Lepton
+  reads are coloured apart from systemd's others, which Lepton ignores.
+- **Completion:** typing at a line's start offers the directives of the
+  section the cursor is in, with `=` after them. After `[`, it offers
+  the sections. After `Restart=`, it offers its values, and after
+  `After=`, `Requires=` and `Wants=`, the names of services.
+- **Help:** `SPC m h o` says what the directive under the cursor does;
+  `SPC m h d` lists all the directives Lepton reads in a buffer.
+- **Checking on save:** each save checks the file as `svc` will read
+  it. The echo area says `OK`, or which line is wrong (`Restart=` must
+  be `no`, `on-failure` or `always`, say), and which lines Lepton
+  ignores.
+
 ## Org mode: folding
 
 In `.org` files, headings (`* `, `** `, ...) fold as in Spacemacs:

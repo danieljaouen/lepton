@@ -1468,6 +1468,16 @@ defmodule Lepton.Editor do
     prompt(%{st | mode: :normal}, {:align, region}, "Align regexp: ", "")
   end
 
+  # -- systemd (unit files: SPC m h o, SPC m h d) ---------------------------------------------
+
+  def do_action(st, :systemd_doc_open, _) do
+    if buf(st).mode == "Systemd",
+      do: msg(st, Lepton.Editor.Systemd.describe(buf(st), elem(cursor(st), 0))),
+      else: msg(st, "Not a unit file (.service, as svc edit NAME opens)", true)
+  end
+
+  def do_action(st, :systemd_doc_directives, _), do: special_buffer(st, "*systemd directives*", :help, Lepton.Editor.Systemd.directives_text())
+
   # -- Typst (SPC m c, SPC m p, SPC m w) ------------------------------------------------------
 
   def do_action(st, :typst_compile, _), do: if(typst?(st), do: st |> save_first() |> typst_compile(:compile), else: not_typst(st))
@@ -1979,7 +1989,16 @@ defmodule Lepton.Editor do
         # (A commit message's save says what was committed instead.)
         st = if result == :ok and b.kind != :commit, do: msg(st, "Wrote #{Lepton.Ctx.tildify(st.ctx, b.path)}"), else: st
         # A Typst file: its PDF too (as typst watch would), if Typst is there.
-        if result == :ok and b.mode == "Typst" and st.vars["typst-compile-on-save"] and Lepton.Typst.installed?(), do: typst_compile(st, :save), else: st
+        st = if result == :ok and b.mode == "Typst" and st.vars["typst-compile-on-save"] and Lepton.Typst.installed?(), do: typst_compile(st, :save), else: st
+        # A unit file: checked, as flycheck would (Lepton's reading of it).
+        if result == :ok and b.mode == "Systemd", do: systemd_checked(st, buf(st)), else: st
+    end
+  end
+
+  defp systemd_checked(st, b) do
+    case Lepton.Editor.Systemd.check(b) do
+      {:ok, text} -> msg(st, "Wrote #{Lepton.Ctx.tildify(st.ctx, b.path)}; #{text}")
+      {:error, text} -> msg(st, "Wrote #{Lepton.Ctx.tildify(st.ctx, b.path)}, but #{text}", true)
     end
   end
 
@@ -2685,6 +2704,19 @@ defmodule Lepton.Editor do
   # company-mode-lite: words from the buffer completing the word before point.
   defp update_completion(st, action) when action in [:self_insert, :backspace, :delete_backward_word] do
     {l, c} = cursor(st)
+
+    # (a unit file: directives, sections and values first: Lepton.Editor.Systemd)
+    case buf(st).mode == "Systemd" && Lepton.Editor.Systemd.completions(buf(st), l, c) do
+      {prefix, items} -> %{st | completion: %{prefix: prefix, items: items, selected: -1}}
+      _ -> update_word_completion(st, l, c)
+    end
+  end
+
+  defp update_completion(st, action) when action in [:completion_next, :completion_previous], do: st
+
+  defp update_completion(st, _), do: %{st | completion: nil}
+
+  defp update_word_completion(st, l, c) do
     prefix = Regex.run(~r/[\p{L}\p{N}_]+$/u, String.slice(Buffer.line(buf(st), l), 0, c)) |> then(&(&1 && hd(&1)))
 
     if prefix && String.length(prefix) >= 2 do
@@ -2703,10 +2735,6 @@ defmodule Lepton.Editor do
       %{st | completion: nil}
     end
   end
-
-  defp update_completion(st, action) when action in [:completion_next, :completion_previous], do: st
-
-  defp update_completion(st, _), do: %{st | completion: nil}
 
   # The text completion looks in: the whole buffer, or in a big one, the
   # lines around the cursor (about 2 MB of them), as dabbrev looks nearest

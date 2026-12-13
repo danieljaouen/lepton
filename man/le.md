@@ -105,6 +105,22 @@ installed (`sudo app install typst`):
   says what it is, and typst's whole report is in the `*typst*` buffer;
 - `SPC m p` compiles and opens the PDF (in Firefox, on the desktop).
 
+## SYSTEMD
+
+Unit files (`.service`, `.timer`, `.socket`, `.target` and the other
+systemd unit types; `svc edit NAME` opens one) are in systemd mode:
+
+- sections, comments, `%` specifiers and `$VARIABLES` are highlighted,
+  and the directives Lepton reads apart from systemd's others, which it
+  ignores;
+- completion offers the directives of the current section at a line's
+  start, the sections after `[`, `Restart=`'s values, and the names of
+  services after `After=`, `Requires=` and `Wants=`;
+- `SPC m h o` says what the directive under the cursor does, and
+  `SPC m h d` lists the directives Lepton reads;
+- saving checks the file as svc(1) reads it: the echo area says `OK`,
+  or which line is wrong, and which lines Lepton ignores.
+
 ## FILES
 
 - `~/.spacemacs`, `~/.spacemacs.d/*.el`: configuration.

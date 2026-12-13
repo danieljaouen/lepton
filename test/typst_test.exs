@@ -108,4 +108,25 @@ defmodule Lepton.TypstTest do
       assert out =~ "expected expression" and out =~ "bad.typ:1"
     end
   end
+
+  # The desktop's Typst Editor: le --typst on a terminal (it crashed there,
+  # on `typst? and ctx.tty and ...`: a terminal is a PID, not a boolean).
+  test "le --typst on a terminal: offers Typst if it isn't there, then the starter document" do
+    home = tmp_dir("typsteditor")
+    {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+    env = %{"TERM" => "xterm-256color", "NO_COLOR" => "1", "HOME" => home, "XDG_STATE_HOME" => Path.join(home, "state")}
+    ctx = %Lepton.Ctx{cwd: home, env: env, tty: tty, stdin: tty, stdout: tty, stderr: tty}
+    {:ok, le} = Lepton.Commands.lookup("le")
+    task = Task.async(fn -> Lepton.Commands.invoke(le, ["--typst"], ctx) end)
+    output = fn -> Process.sleep(400); {_, agent} = :sys.get_state(tty).backend; Lepton.TTY.Capture.output(agent) end
+
+    unless Lepton.Typst.installed?() do
+      assert output.() =~ "Install it now? (y/n)"
+      Lepton.TTY.input(tty, "n")
+    end
+
+    assert output.() =~ "= A Title"
+    for k <- [":", "q", "!", "\r"], do: (Lepton.TTY.input(tty, k); Process.sleep(100))
+    assert Task.await(task, 5000) == 0
+  end
 end

@@ -36,7 +36,7 @@ sudo svc enable --now clock      # start now and at every boot
 | `svc logs NAME [-n N] [-f]` | the log; `-f` follows it until `C-c` |
 | `svc cat NAME` | show the unit file |
 | `svc new NAME COMMAND…` | create `~/.config/lepton/services/NAME.service` (root's: `/root/.config/…`) |
-| `svc edit NAME` | edit a unit in `le`; editing a shipped unit makes your own copy |
+| `svc edit NAME` | edit a unit in `le` (in [systemd mode](editor.html#unit-files-systemd-mode): completion, help, a check on save); editing a shipped unit makes your own copy |
 | `svc is-active / is-enabled NAME` | for scripts: exit status 0 means yes |
 | `journalctl -u NAME [-n N] [-f]` | the same log, systemd-style |
 
