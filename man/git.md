@@ -103,8 +103,10 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   remotes.
 - `config [--global] KEY [VALUE]`, `config -l`: read or set
   configuration.
-- `ls-remote URL`, `ls-files [-o]`, `rev-parse REV`, `cat-file -t|-s|-p
-  OBJECT`, `hash-object [-w] FILE`: plumbing.
+- `ls-remote URL`, `ls-files [-o]`, `rev-parse [--short[=N]]
+  [--verify] [-q] REV` (`--short`: 7 characters, as `log`'s `%h`; `-q`:
+  exit 1, silently, for a revision that doesn't exist), `cat-file
+  -t|-s|-p OBJECT`, `hash-object [-w] FILE`: plumbing.
 - `version`: print the version.
 
 ## AUTHENTICATION

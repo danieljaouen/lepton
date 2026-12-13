@@ -27,6 +27,12 @@ defmodule Lepton.GitTest do
     assert {_, 0} = sh("git commit -a -m second", cwd: dir, env: env)
     assert {out, 0} = sh("git log --oneline", cwd: dir, env: env)
     assert out =~ "second" and out =~ "first commit"
+    {full, 0} = sh("git rev-parse HEAD", cwd: dir, env: env)
+    assert {short, 0} = sh("git rev-parse --short HEAD", cwd: dir, env: env)
+    assert short == String.slice(full, 0, 7) <> "\n"
+    assert {short10, 0} = sh("git rev-parse --verify --short=10 HEAD", cwd: dir, env: env)
+    assert short10 == String.slice(full, 0, 10) <> "\n"
+    assert {"", 1} = sh("git rev-parse -q --verify nosuchrev", cwd: dir, env: env)
     # (colour on, but output to a pipe: none, as git does; nor in log -p, show, diff, status)
     for cmd <- ["git log --oneline", "git log -p -1", "git log '--pretty=format:%C(red)%h%Creset'", "git show", "git status", "git branch"] do
       assert {out, 0} = sh(cmd, cwd: dir, env: env, color: true)

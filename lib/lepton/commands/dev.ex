@@ -652,13 +652,11 @@ defmodule Lepton.Commands.Dev do
     repo = repo!(ctx)
 
     case rest do
-      ["--show-toplevel"] -> IO.puts(ctx, repo.root)
-      ["--abbrev-ref", "HEAD"] -> IO.puts(ctx, Git.current_branch(repo) || "HEAD")
-      ["--git-dir"] -> IO.puts(ctx, repo.git_dir)
-      revs -> for r <- revs, do: IO.puts(ctx, Git.rev_parse(repo, r) || raise("ambiguous argument '#{r}'"))
+      ["--show-toplevel"] -> IO.puts(ctx, repo.root) && 0
+      ["--abbrev-ref", "HEAD"] -> IO.puts(ctx, Git.current_branch(repo) || "HEAD") && 0
+      ["--git-dir"] -> IO.puts(ctx, repo.git_dir) && 0
+      args -> rev_parse_revs(repo, args, ctx)
     end
-
-    0
   end
 
   defp git_cmd("cat-file", [flag, rev], ctx) do
@@ -897,6 +895,28 @@ defmodule Lepton.Commands.Dev do
   defp git_cmd(cmd, _rest, ctx) do
     IO.err(ctx, "git: '#{cmd}' is not a git command. See 'git help'.")
     1
+  end
+
+  # REV... with --short[=N] (7 by default, as log's %h), --verify, -q.
+  defp rev_parse_revs(repo, args, ctx) do
+    {flags, revs} = Enum.split_with(args, &String.starts_with?(&1, "-"))
+    quiet = Enum.any?(flags, &(&1 in ["-q", "--quiet"]))
+
+    len =
+      Enum.reduce(flags, nil, fn
+        "--short", _ -> 7
+        "--short=" <> n, _ -> max(String.to_integer(n), 4)
+        f, acc when f in ["--verify", "-q", "--quiet"] -> acc
+        f, _ -> raise "unknown option '#{f}'"
+      end)
+
+    Enum.reduce(revs, 0, fn r, status ->
+      case Git.rev_parse(repo, r) do
+        nil when quiet -> 1
+        nil -> raise "ambiguous argument '#{r}'"
+        sha -> IO.puts(ctx, if(len, do: String.slice(sha, 0, len), else: sha)); status
+      end
+    end)
   end
 
   defp git_usage(ctx) do
