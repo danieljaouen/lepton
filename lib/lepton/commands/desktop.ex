@@ -526,8 +526,9 @@ defmodule Lepton.Commands.Desktop do
       ext == ".torrent" -> {:torrent, path}
       # SNES games (.sfc, .smc): the SNES emulator.
       Lepton.SNES.rom?(path) -> {:snes, path}
-      # Videos and music: the media player.
-      Lepton.Player.CLI.media?(path) and ext not in [".m3u", ".m3u8", ".pls"] -> {:player, path}
+      # Videos, music and playlists (.m3u, .m3u8, .pls: what they list, or
+      # an HLS stream): the media player. (`le` edits a playlist as text.)
+      Lepton.Player.CLI.media?(path) -> {:player, path}
       image?(head) or ext in @images -> {:browser, file_url(path)}
       ext in @text or text?(head) -> {:editor, path}
       true -> {:error, "#{arg}: don't know what opens this kind of file"}

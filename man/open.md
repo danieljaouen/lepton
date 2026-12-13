@@ -9,9 +9,11 @@ Open files, folders and web addresses in the app for them:
   (To change an image, crop or resize it: magick(1).)
 - a folder: Firefox, which lists its files.
 - a web address (`http:`, `https:`, `file:`, `ftp:`): Firefox.
-- videos and music (MP4, MKV, WebM, MPEG, MP3, FLAC, ...): the Media
-  Player, in a window of its own on the desktop (`play`, the video in its
-  window); without the desktop, `play` in this terminal.
+- videos and music (MP4, MKV, WebM, MPEG, MP3, FLAC, ...), and playlists
+  (`.m3u`, `.m3u8`, `.pls`: what they list plays): the Media Player, in a
+  window of its own on the desktop (`play`, the video in its window);
+  without the desktop, `play` in this terminal. (To edit a playlist as
+  text: le(1).)
 - `.torrent` files and `magnet:` links: Torrents (`torrent open`: added,
   and the Torrents window opened on the desktop).
 - SNES games (`.sfc`, `.smc`): the SNES emulator (`snes`), from a

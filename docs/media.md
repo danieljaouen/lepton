@@ -80,7 +80,9 @@ type a name (the one it was opened as is there already, to save it
 again) and Enter; it's kept as `~/Playlists/NAME.m3u8`. `o` opens a
 saved one in place of the list playing, from its first file. In the
 folder view, `p` goes to `~/Playlists`, where Enter on a playlist plays
-it; from the command line, `play ~/Playlists/NAME.m3u8`.
+it; from the command line, `play ~/Playlists/NAME.m3u8`, or `open
+~/Playlists/NAME.m3u8` (on the desktop: in a Media Player window of its
+own).
 
 The files are M3U playlists, the kind most players read and write: a
 file's full path a line. Other players' playlists (`.m3u`, `.m3u8`,

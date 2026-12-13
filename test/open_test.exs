@@ -36,6 +36,12 @@ defmodule Lepton.OpenTest do
     for f <- ~w(clip.mpg movie.MP4 song.flac), do: write.(f, <<0, 0, 1, 0xBA>>)
     assert {:ok, %{player: media, browser: [], editor: []}} = Desktop.open_plan(~w(clip.mpg movie.MP4 song.flac), ctx)
     assert media == Enum.map(~w(clip.mpg movie.MP4 song.flac), &Path.join(dir, &1))
+    # Playlists too (text, but the Media Player plays what they list).
+    write.("mix.m3u8", "#EXTM3U\nsong.flac\n")
+    write.("old.M3U", "song.flac\n")
+    write.("radio.pls", "[playlist]\nFile1=song.flac\n")
+    assert {:ok, %{player: lists, editor: []}} = Desktop.open_plan(~w(mix.m3u8 old.M3U radio.pls), ctx)
+    assert lists == Enum.map(~w(mix.m3u8 old.M3U radio.pls), &Path.join(dir, &1))
     # Torrents: .torrent files and magnet links go to Torrents (torrent open).
     write.("film.torrent", "d4:infoe")
     magnet = "magnet:?xt=urn:btih:" <> String.duplicate("ab", 20)
