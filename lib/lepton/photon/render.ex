@@ -19,23 +19,78 @@ defmodule Lepton.Photon.Render do
     px(r, g, b)
   end
 
-  @doc "Compose `rect` = `{x, y, w, h}`: `[{x, y, pixels}]` rows for the output."
+  @doc """
+  Compose `rect` = `{x, y, w, h}`: `[{x, y, pixels}]` rows for the output.
+
+  Layers are opaque, so each part of a row is the topmost layer's there:
+  they're taken top down, each giving only what's left uncovered, and
+  what none covers is the background's. What's hidden isn't read, and a
+  row is put together once (a row all from one layer, not at all: a
+  video full screen). Painting bottom up, with each layer spliced into
+  the row, copied every row once for each window under the top one too.
+  """
   def compose({x0, y0, w, h}, background, layers, cursor) do
+    top_down = Enum.reverse(layers)
+
     for y <- y0..(y0 + h - 1)//1 do
-      row = binary_part(background.(y), x0 * 4, w * 4)
+      {gaps, parts} = cover(top_down, y, [{x0, x0 + w}], [])
+      parts = Enum.reduce(gaps, parts, fn {a, b}, acc -> [{a, binary_part(background.(y), a * 4, (b - a) * 4)} | acc] end)
 
       row =
-        Enum.reduce(layers, row, fn l, row ->
-          if y >= l.y and y < l.y + l.h do
-            a = max(x0, l.x)
-            b = min(x0 + w, l.x + l.w)
-            if a < b, do: splice(row, (a - x0) * 4, binary_part(l.row.(y - l.y), (a - l.x) * 4, (b - a) * 4)), else: row
-          else
-            row
-          end
-        end)
+        case Enum.sort_by(parts, &elem(&1, 0)) do
+          [{_, data}] when is_binary(data) -> data
+          sorted -> IO.iodata_to_binary(Enum.map(sorted, &elem(&1, 1)))
+        end
 
       {x0, y, overlay_cursor(row, x0, w, y, cursor)}
+    end
+  end
+
+  # What each layer (top first) shows of the spans still uncovered in row
+  # `y`: `{spans left, [{x, pixels}]}`.
+  defp cover(_layers, _y, [], parts), do: {[], parts}
+  defp cover([], _y, gaps, parts), do: {gaps, parts}
+
+  defp cover([l | rest], y, gaps, parts) when y >= l.y and y < l.y + l.h do
+    {gaps, parts} =
+      Enum.reduce(gaps, {[], parts}, fn {a, b}, {left, parts} ->
+        la = max(a, l.x)
+        lb = min(b, l.x + l.w)
+
+        if la < lb do
+          left = if lb < b, do: [{lb, b} | left], else: left
+          left = if a < la, do: [{a, la} | left], else: left
+          {left, [{la, part(l, y - l.y, la - l.x, lb - la)} | parts]}
+        else
+          {[{a, b} | left], parts}
+        end
+      end)
+
+    cover(rest, y, gaps, parts)
+  end
+
+  defp cover([_ | rest], y, gaps, parts), do: cover(rest, y, gaps, parts)
+
+  # `n` pixels of row `r` of a layer from `x`: from its `part` (iodata,
+  # without making the whole row), else from its row.
+  defp part(%{part: part}, r, x, n), do: part.(r, x, n)
+  defp part(l, r, x, n), do: binary_part(l.row.(r), x * 4, n * 4)
+
+  @doc """
+  `len` bytes from `off` of the binaries `pieces` one after another, as
+  iodata (references, not copies): a part of a row made of pieces (a
+  frame's edges and the window's content).
+  """
+  def slice(_pieces, _off, 0), do: []
+  def slice([], _off, _len), do: []
+
+  def slice([p | rest], off, len) do
+    size = byte_size(p)
+
+    cond do
+      off >= size -> slice(rest, off - size, len)
+      off + len <= size -> [binary_part(p, off, len)]
+      true -> [binary_part(p, off, size - off) | slice(rest, 0, len - (size - off))]
     end
   end
 
@@ -172,7 +227,13 @@ defmodule Lepton.Photon.Render do
       r -> <<edge::binary, content_row.(r - top)::binary, edge::binary>>
     end
 
-    %{x: x, y: y, w: fw, h: fh, row: row}
+    # (a part of a content row without making the row: compose/4)
+    part = fn
+      r, px, n when r >= top and r < fh - @border -> slice([edge, content_row.(r - top), edge], px * 4, n * 4)
+      r, px, n -> binary_part(row.(r), px * 4, n * 4)
+    end
+
+    %{x: x, y: y, w: fw, h: fh, row: row, part: part}
   end
 
   # -- background ---------------------------------------------------------------------------

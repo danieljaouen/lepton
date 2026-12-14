@@ -159,7 +159,11 @@ photon stop                 # quit
 ## How the screen is drawn
 
 Photon composes the screen itself, with the CPU, and redraws only what
-changed, at most 60 times a second. It hands each display the changed
+changed, at most 60 times a second: as soon as something changes, unless
+the last frame began less than 16 ms before. Windows are opaque, so
+for each part of the screen it takes only the window on top there:
+windows hidden under others, or under a video filling the screen, cost
+nothing. It hands each display the changed
 rectangles of a frame through DRM/KMS (the kernel's display interface)
 in one go: a frame never shows half drawn, and in a virtual machine
 (UTM, QEMU's virtio-gpu) the host gets exactly what changed rather than

@@ -87,7 +87,18 @@ defmodule Lepton.SelfTest do
 
     case compiled do
       :ok ->
-        result = ExUnit.run()
+        # (no app updates from the tests, which start players: they would
+        # download packages; the system's setting back afterwards)
+        updates = Application.get_env(:lepton, :app_updates)
+        Application.put_env(:lepton, :app_updates, false)
+
+        result =
+          try do
+            ExUnit.run()
+          after
+            if updates == nil, do: Application.delete_env(:lepton, :app_updates), else: Application.put_env(:lepton, :app_updates, updates)
+          end
+
         if result.failures == 0, do: 0, else: 1
 
       :error ->

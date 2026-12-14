@@ -91,7 +91,7 @@ the playlist's folder. (An HLS stream's `.m3u8`, and a playlist at an
 address, are streams: they play as one, through FFmpeg.)
 
 With a video in front, click the Media Player's window (the terminal)
-first to use `a` and `e`: the keys there are the playlist's.
+first to use `a`, `e` and `t`: the keys there are the playlist's.
 
 <!-- commands: play -->
 
@@ -107,6 +107,8 @@ The keys, in the terminal and in the window:
 | `a` | add files at the end of the playlist (terminal) |
 | `e` | the playlist: play another, remove files, save it, open a saved one (terminal) |
 | `r` | repeat: the list, then this file, then off again |
+| `t` | subtitles for the video playing, chosen in the folder view (terminal) |
+| `v` | hide the subtitles, or show them again (window) |
 | `f`, double click | fill the screen (window; Esc returns) |
 | `q`, Esc | stop (in the window: close it) |
 
@@ -128,6 +130,24 @@ its window to be closed). `r` again repeats the one file playing
 (`[repeat one]`): from its start each time it ends, a video in the same
 window. `r` once more turns it off. To start that way: `play --repeat
 FILES...` or `play --repeat-one FILE`. Internet radio isn't repeated.
+
+**Subtitles.** A video's subtitles are shown in its window, drawn into
+the picture (by FFmpeg, with libass):
+
+- **Found beside it:** `movie.srt` for `movie.mp4`, else one such as
+  `movie.en.srt`. `.ass`, `.ssa` and `.vtt` files work too.
+- **Named:** `play --subtitles FILE VIDEO` uses FILE instead.
+- **Chosen while it plays:** `t` in the Media Player's window (the
+  terminal) opens the folder view at the video's folder; Enter shows
+  the file chosen, from where the video is.
+
+`v` in the video's window hides them and shows them again; its bar says
+`CC` while they're shown. A file not in UTF-8 is read as Windows-1252,
+the encoding of most older `.srt` files.
+
+**Smooth pictures.** FFmpeg gives a video's pictures in bursts, some
+close together and some far apart. The window shows each one at its
+time in the video, at the video's frame rate, so it moves evenly.
 
 ## Internet radio: radio
 

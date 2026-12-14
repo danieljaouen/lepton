@@ -6,7 +6,7 @@ a window of its own; in a terminal, a line shows what plays and where it
 is. Several files play one after another (a folder: the media in it).
 
 FFmpeg decodes (it's an app: `sudo app install ffmpeg` installs it, about
-47 MB). WAV files need no FFmpeg: when every file is one, Lepton plays
+48 MB). WAV files need no FFmpeg: when every file is one, Lepton plays
 them itself, one after another, at the current volume (Ctrl-C stops). Lepton plays the sound itself, on the sound card `volume` sets
 (the system volume applies), and draws the pictures itself. Nearly any
 format plays: MP4, MKV, WebM, MOV, AVI; MP3, AAC, FLAC, Ogg, Opus, WAV.
@@ -38,6 +38,13 @@ list, as `play FILE.m3u8` does; paths in them are relative to the
 playlist's folder. An HLS stream's `.m3u8`, or a playlist at an
 address, goes to FFmpeg as one stream.
 
+A video's subtitles show in its window: those beside it (`movie.srt` for
+`movie.mp4`, else one such as `movie.en.srt`; `.ass`, `.ssa` and `.vtt`
+files too), those `--subtitles` names, or those `t` chooses while it
+plays. `v` in the window hides them and shows them again (`CC` in its
+bar when shown). A file not in UTF-8 is read as Windows-1252, as most
+older `.srt` files are.
+
 ## OPTIONS
 
 - `--no-video` (`-n`): the sound only, no window.
@@ -47,6 +54,8 @@ address, goes to FFmpeg as one stream.
   again (a single file: again and again), until `q`.
 - `--repeat-one`: repeat each file: it plays from its start again when
   it ends, until `n`, `p` or `q`.
+- `--subtitles FILE` (`--sub`): subtitles for the first file (in place
+  of those beside it).
 
 ## KEYS
 
@@ -59,13 +68,17 @@ In the terminal and in the window:
 - `a`: add files at the end of the playlist (terminal).
 - `e`: the playlist, to play another file, remove files, save it or
   open a saved one (terminal).
+- `t`: subtitles for the video playing, chosen in the folder view
+  (terminal).
 - `r`: repeat the list (`[repeat]`), then the file playing (`[repeat
   one]`), then off again.
 - `q`, Esc: stop (in the window: close it).
 
 In the window, also: `f` or a double click fills the screen (Esc
-returns); a click on the picture pauses; a click on the bar's progress
-line goes there. (In a virtual machine whose desktop doesn't draw
+returns); `v` hides the subtitles, or shows them again; a click on the
+picture pauses; a click on the bar's progress line goes there. Each
+picture is shown at its time in the video, at its frame rate, however
+unevenly FFmpeg gives them. (In a virtual machine whose desktop doesn't draw
 through KMS, `PHOTON_KMS=0`, the picture is at most 768x672, black
 around it.)
 
@@ -75,6 +88,7 @@ around it.)
     play ~/Music/album
     play ~/Playlists/road-trip.m3u8
     play --start 1:30 talk.webm
+    play --subtitles movie.en.srt movie.mkv
     play --no-video concert.mkv
     play --repeat ~/Music/album
     play --repeat-one lullaby.mp3

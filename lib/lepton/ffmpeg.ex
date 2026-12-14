@@ -25,6 +25,54 @@ defmodule Lepton.FFmpeg do
   def program(name), do: Path.join([prefix(), "usr/bin", name])
 
   @doc """
+  Updates, as for Firefox, when the media player or the radio starts: one
+  downloaded earlier goes in now (not while ffmpeg runs), and a new
+  definition (the fonts for subtitles, added later) is fetched for next
+  time. Not for a copy elsewhere, nor in tests (`config :lepton,
+  app_updates: false`).
+  """
+  def maintain do
+    if !Application.get_env(:lepton, :ffmpeg_prefix) and Application.get_env(:lepton, :app_updates, true) and installed?(), do: Apps.maintain(@app)
+    :ok
+  end
+
+  @doc """
+  The fonts subtitles are drawn with (libass, through fontconfig): the
+  app's (DejaVu), then those other apps have (an app installed before
+  it had them gets them with its update).
+  """
+  def font_dirs do
+    others = Path.wildcard(Path.join([Apps.root(), "*", "usr/share/fonts"])) |> Enum.sort()
+    Enum.uniq([Path.join(prefix(), "usr/share/fonts") | others]) |> Enum.filter(&File.dir?/1)
+  end
+
+  @doc """
+  A fontconfig file naming `font_dirs/0`, written in `dir`, for
+  `FONTCONFIG_FILE` (the app's own looks in /usr/share/fonts, Lepton's,
+  which has none): its path, or nil without fonts. The cache is the
+  user's (`~/.cache/fontconfig`).
+  """
+  def fonts_conf(dir) do
+    case font_dirs() do
+      [] ->
+        nil
+
+      dirs ->
+        path = Path.join(dir, "lepton-fonts.conf")
+        entries = Enum.map_join(dirs, "\n", &"  <dir>#{xml(&1)}</dir>")
+        text = ~s(<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n#{entries}\n  <cachedir prefix="xdg">fontconfig</cachedir>\n</fontconfig>\n)
+        File.mkdir_p(dir)
+
+        case File.write(path, text) do
+          :ok -> File.chmod(path, 0o644); path
+          _ -> nil
+        end
+    end
+  end
+
+  defp xml(s), do: s |> String.replace("&", "&amp;") |> String.replace("<", "&lt;") |> String.replace(">", "&gt;")
+
+  @doc """
   The environment its programs run with: their libraries (PulseAudio's
   own library, which libpulse links, lives in a folder of its own).
   """
@@ -143,14 +191,32 @@ defmodule Lepton.FFmpeg do
 
   @doc "ffmpeg's arguments for the pictures, `bgr0` frames of `w`x`h` (the picture fitted, black around it)."
   def video_args(url, w, h, opts \\ []) do
-    fit = "scale=#{w}:#{h}:force_original_aspect_ratio=decrease,pad=#{w}:#{h}:(ow-iw)/2:(oh-ih)/2,format=bgr0"
-    input(url, opts) ++ ["-an", "-sn", "-vf", fit, "-f", "rawvideo", "pipe:1"]
+    fit = "scale=#{w}:#{h}:force_original_aspect_ratio=decrease,pad=#{w}:#{h}:(ow-iw)/2:(oh-ih)/2" <> subtitles(opts) <> ",format=bgr0"
+    # (fps: a constant rate, frame k at k/fps, for the window to show each on time)
+    rate = if is_number(opts[:fps]) and opts[:fps] > 0, do: ["-fps_mode", "cfr", "-r", :erlang.float_to_binary(opts[:fps] * 1.0, decimals: 3)], else: []
+    input(url, Keyword.put(opts, :burst, false)) ++ ["-an", "-sn", "-vf", fit] ++ rate ++ ["-f", "rawvideo", "pipe:1"]
+  end
+
+  # Subtitles (a file with a plain name: Lepton.Player.Subtitles.prepare/3),
+  # drawn on the picture fitted to the window. From a later start (-ss),
+  # the pictures' times begin at 0 again: the filter is given the video's
+  # own (the start added), then they're as they were.
+  defp subtitles(opts) do
+    case opts[:subtitles] do
+      nil ->
+        ""
+
+      path ->
+        start = :erlang.float_to_binary((opts[:start] || 0) * 1.0, decimals: 3)
+        draw = "subtitles=filename=#{path}"
+        if (opts[:start] || 0) > 0, do: ",setpts=PTS+#{start}/TB,#{draw},setpts=PTS-STARTPTS", else: "," <> draw
+    end
   end
 
   defp input(url, opts) do
     start = opts[:start] || 0
     seek = if start > 0, do: ["-ss", :erlang.float_to_binary(start * 1.0, decimals: 3)], else: []
-    pace = if opts[:live], do: [], else: ["-re"]
+    pace = if opts[:live], do: [], else: ["-re"] ++ if(opts[:burst] == false, do: ["-readrate_initial_burst", "0"], else: [])
     stdin = if url == "pipe:0", do: [], else: ["-nostdin"]
     # (a stream on its input says what it is: ffmpeg needn't guess)
     format = if opts[:format], do: ["-f", opts[:format]], else: []

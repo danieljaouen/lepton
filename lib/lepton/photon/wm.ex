@@ -37,7 +37,8 @@ defmodule Lepton.Photon.WM do
   `%{key, title, focused, minimized}`.
   """
 
-  @type layer :: %{x: integer, y: integer, w: integer, h: integer, row: (integer -> binary)}
+  # (`part`, optional: `n` pixels of row `r` from `x`, as iodata, without making the whole row)
+  @type layer :: %{required(:x) => integer, required(:y) => integer, required(:w) => integer, required(:h) => integer, required(:row) => (integer -> binary), optional(:part) => (integer, integer, integer -> iodata)}
 
   @callback init(width :: integer, height :: integer, primary :: {integer, integer}) :: term
   @callback frame_size(integer, integer) :: {integer, integer}

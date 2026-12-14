@@ -151,7 +151,13 @@ defmodule Lepton.Photon.WM.Classic do
       r -> <<left::binary, content_row.(r - @top)::binary, right::binary>>
     end
 
-    %{x: x, y: y, w: fw, h: fh, row: row}
+    # (a part of a content row without making the row: Render.compose/4)
+    part = fn
+      r, px, n when r >= @top and r < fh - @border -> Render.slice([left, content_row.(r - @top), right], px * 4, n * 4)
+      r, px, n -> binary_part(row.(r), px * 4, n * 4)
+    end
+
+    %{x: x, y: y, w: fw, h: fh, row: row, part: part}
   end
 
   # -- the desktop -------------------------------------------------------------------------------

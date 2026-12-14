@@ -413,6 +413,43 @@ defmodule Lepton.MediaPlayerTest do
   end
 
   @tag timeout: 120_000
+  test "the window shows frames at the video's rate, however unevenly they come (ffmpeg gives them in bursts)" do
+    run = "/tmp/lmp-#{System.unique_integer([:positive])}"
+    File.mkdir_p!(run)
+    on_exit(fn -> File.rm_rf(run) end)
+    out = Lepton.Photon.Output.file(Path.join(run, "fb"), 640, 480)
+    {:ok, ph} = Lepton.Photon.start(output: out, socket: Path.join(run, "wayland-0"))
+    on_exit(fn -> if Process.alive?(ph), do: Lepton.Photon.stop(ph) end)
+    env = %{"XDG_RUNTIME_DIR" => run, "WAYLAND_DISPLAY" => "wayland-0", "HOME" => run}
+    {:ok, win} = Window.start(env: env, title: "paced", video: %{w: 320, h: 180, fps: 30.0})
+    assert eventually(fn -> match?([%{title: "paced"}], Lepton.Photon.info(ph).windows) end)
+    Process.sleep(300)
+
+    # A stand-in for ffmpeg: frames of the window's picture size, three at once, then a pause.
+    port = Port.open({:spawn, "cat"}, [:binary])
+    on_exit(fn -> try do Port.close(port) rescue _ -> :ok end end)
+    :sys.replace_state(win, &%{&1 | port: port})
+    {_, _, w, h} = :sys.get_state(win) |> then(&Window.box(&1.w, &1.h - 30, nil))
+    frame = fn i -> :binary.copy(<<i, i, i, 255>>, w * h) end
+    :erlang.trace(win, true, [:call, :monotonic_timestamp])
+    :erlang.trace_pattern({Window, :paint, 1}, true, [:local])
+
+    for burst <- 0..3 do
+      for i <- 0..2, do: send(win, {port, {:data, frame.(burst * 3 + i)}})
+      Process.sleep(100)
+    end
+
+    Process.sleep(200)
+    :erlang.trace(win, false, [:call])
+    paints = Stream.repeatedly(fn -> receive do {:trace_ts, _, :call, _, ts} -> ts after 0 -> nil end end) |> Enum.take_while(& &1) |> Enum.map(&System.convert_time_unit(&1, :native, :millisecond))
+    gaps = paints |> Enum.chunk_every(2, 1, :discard) |> Enum.map(fn [a, b] -> b - a end)
+    # 12 frames, a paint each (the first may come with the bar's), never two at once.
+    assert length(paints) >= 12
+    assert Enum.all?(Enum.take(gaps, -10), &(&1 >= 20)), "frames shown in bursts: #{inspect(gaps)}"
+    GenServer.stop(win)
+  end
+
+  @tag timeout: 120_000
   test "with FFmpeg: a video in the window, full screen, the picture capped in the middle and only it redrawn" do
     if FFmpeg.installed?() do
       dir = tmp_dir("media-win")

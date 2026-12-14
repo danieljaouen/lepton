@@ -6,8 +6,8 @@ defmodule Lepton.Commands.Media do
   alias Lepton.Player.CLI
 
   defcmd "play", "the media player: videos (in a window, on the desktop) and music, files or addresses (needs the ffmpeg app)",
-    usage: "play [--no-video] [--start TIME] [--repeat | --repeat-one] [FILE|URL...]" do
-    case play_opts(args, %{video: true, start: nil, repeat: :off, items: []}) do
+    usage: "play [--no-video] [--start TIME] [--repeat | --repeat-one] [--subtitles FILE] [FILE|URL...]" do
+    case play_opts(args, %{video: true, start: nil, repeat: :off, subtitles: nil, items: []}) do
       {:error, msg} ->
         IO.err(ctx, "play: " <> msg)
         2
@@ -33,7 +33,9 @@ defmodule Lepton.Commands.Media do
           true ->
             # (one playlist: its name, for e's s to save it again)
             name = with [one] <- o.items, true <- Lepton.Player.Playlist.file?(Lepton.Ctx.path(ctx, one)), do: Path.rootname(Path.basename(one)), else: (_ -> nil)
-            if ensure_ffmpeg(ctx, "play plays these with FFmpeg"), do: CLI.run(ctx, items, video: o.video, start: o.start, repeat: o.repeat, playlist: name), else: 1
+            # (--subtitles: for the first file)
+            subs = if o.subtitles, do: %{Lepton.Ctx.path(ctx, hd(items)) => Lepton.Ctx.path(ctx, o.subtitles)}, else: %{}
+            if ensure_ffmpeg(ctx, "play plays these with FFmpeg"), do: CLI.run(ctx, items, video: o.video, start: o.start, repeat: o.repeat, playlist: name, subtitles: subs), else: 1
         end
     end
   end
@@ -48,6 +50,8 @@ defmodule Lepton.Commands.Media do
     end
   end
 
+  defp play_opts([s, file | rest], o) when s in ["--subtitles", "--sub"], do: play_opts(rest, %{o | subtitles: file})
+  defp play_opts([s], _o) when s in ["--subtitles", "--sub"], do: {:error, "--subtitles takes a file (.srt, .ass, .vtt)"}
   defp play_opts([r | rest], o) when r in ["--repeat", "-r"], do: play_opts(rest, %{o | repeat: :all})
   defp play_opts(["--repeat-one" | rest], o), do: play_opts(rest, %{o | repeat: :one})
   defp play_opts(["--" | rest], o), do: %{o | items: o.items ++ rest}
@@ -396,6 +400,7 @@ defmodule Lepton.Commands.Media do
 
   # FFmpeg there (true), or offered (in a terminal) and installed now.
   defp ensure_ffmpeg(ctx, what) do
+    Lepton.FFmpeg.maintain()
     Lepton.FFmpeg.installed?() or Lepton.Apps.offer_install(ctx, "ffmpeg", what) == :installed
   end
 

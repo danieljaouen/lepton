@@ -89,7 +89,10 @@ util-linux: about 14 MB), which `sudo claude-code install` installs
 along with Claude Code itself; `qemu`, QEMU for
 [virtual machines](virtual-machines.html) (about 31 MB); and `ffmpeg`,
 FFmpeg, which decodes what the [media player and the radio](media.html)
-play (110 packages, about 47 MB to download, 110 MB installed).
+play, with the DejaVu fonts for videos' subtitles (about 48 MB to
+download, 112 MB installed). An ffmpeg app installed before it had them
+gets them with its next update, which comes at once (`sudo app update
+ffmpeg`); until then, subtitles use another app's fonts (Firefox's).
 `typst` is [Typst](typst.html), the typesetting system, which you run
 with `typst` (about 18 MB). `snes` is the [SNES emulator](snes.html)'s:
 bsnes, as a libretro core, and the Tiny C Compiler, which builds the

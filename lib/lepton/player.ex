@@ -59,6 +59,9 @@ defmodule Lepton.Player do
   def set_repeat(pid, mode) when mode in [:off, :all, :one], do: GenServer.cast(pid, {:repeat, mode})
   @doc "Repeat off, then all, then one, then off again."
   def cycle_repeat(pid), do: GenServer.cast(pid, :cycle_repeat)
+
+  @doc "Subtitles for the video (a file: `Lepton.Player.Subtitles`), shown from where it is."
+  def subtitles(pid, path), do: GenServer.cast(pid, {:subtitles, path})
   @doc "The mode after `mode`: off, all, one, off."
   def next_repeat(:off), do: :all
   def next_repeat(:all), do: :one
@@ -95,6 +98,8 @@ defmodule Lepton.Player do
       station: nil,
       state: :paused,
       repeat: opts[:repeat] || :off,
+      # (a video's subtitles: a file, drawn in its window)
+      subtitles: opts[:subtitles],
       base: opts[:start] || 0.0,
       played: 0.0,
       audio: nil,
@@ -139,6 +144,11 @@ defmodule Lepton.Player do
   def handle_cast(:resume, st), do: {:noreply, st |> restart_if_ended() |> play()}
   def handle_cast({:repeat, mode}, st), do: {:noreply, notify(%{st | repeat: mode})}
   def handle_cast(:cycle_repeat, st), do: {:noreply, notify(%{st | repeat: next_repeat(st.repeat)})}
+
+  def handle_cast({:subtitles, path}, st) do
+    if st.window, do: send(st.window, {:subtitles, path})
+    {:noreply, notify(%{st | subtitles: path})}
+  end
   def handle_cast({:seek, _}, %{live: true} = st), do: {:noreply, st}
 
   def handle_cast({:seek, delta}, st) do
@@ -265,7 +275,7 @@ defmodule Lepton.Player do
   end
 
   defp open_window(st, env) do
-    case Lepton.Player.Window.start(player: self(), env: env, title: st.title, video: st.info.video, user: st.user) do
+    case Lepton.Player.Window.start(player: self(), env: env, title: st.title, video: st.info.video, user: st.user, subtitles: st.subtitles) do
       {:ok, pid} -> Process.link(pid); %{st | window: pid}
       {:error, why} -> %{st | error: "no window: #{inspect(why)}"}
     end
@@ -408,7 +418,8 @@ defmodule Lepton.Player do
       closed: st.closed,
       error: st.error || st.sound_error,
       url: st.url,
-      repeat: st.repeat
+      repeat: st.repeat,
+      subtitles: st.subtitles
     }
   end
 

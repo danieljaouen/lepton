@@ -10,8 +10,10 @@ defmodule Lepton.Photon do
 
   * **Output**: the display through DRM/KMS, else its framebuffer
     device (`Lepton.Photon.Output`; `kms: false` keeps to the latter);
-    only damaged rectangles are recomposed and written, at most once a
-    frame (60 Hz). The last ten seconds of frames are timed (`stats/1`).
+    only damaged rectangles are recomposed (each part from the window on
+    top there: `Lepton.Photon.Render.compose/4`) and written, as soon as
+    damage comes but at most once a frame (16 ms from the last one's
+    start). The last ten seconds of frames are timed (`stats/1`).
     With more than one display (a second virtual display, a USB display
     adapter), the desktop extends across them or is mirrored on them
     (`Lepton.Photon.Screen`); displays that come and go are picked up
@@ -128,6 +130,8 @@ defmodule Lepton.Photon do
     bound_keys: MapSet.new(),
     damage: [],
     repaint: nil,
+    # (when the last repaint began, ms: schedule/1)
+    last_repaint: nil,
     frame_callbacks: [],
     slow_logged: nil,
     frames: [],
@@ -2145,7 +2149,16 @@ defmodule Lepton.Photon do
   defp geometry_origin(%Surface{geometry: {gx, gy, _, _}}), do: {gx, gy}
   defp geometry_origin(_), do: {0, 0}
 
-  defp schedule(%{repaint: nil} = st), do: %{st | repaint: Process.send_after(self(), :repaint, @frame_ms)}
+  # A repaint as soon as something changed, but at most one a frame (16
+  # ms from the last one began): what's already waiting (other commits)
+  # is taken first. (A repaint always 16 ms after the first damage made a
+  # video's frames wait on that as well as on composing: a full-screen
+  # one got 20 of its 30 frames a second, unevenly spaced.)
+  defp schedule(%{repaint: nil} = st) do
+    since = if st.last_repaint, do: System.monotonic_time(:millisecond) - st.last_repaint, else: @frame_ms
+    %{st | repaint: Process.send_after(self(), :repaint, max(@frame_ms - since, 0))}
+  end
+
   defp schedule(st), do: st
 
   defp repaint(st) do
@@ -2158,6 +2171,7 @@ defmodule Lepton.Photon do
     cursor = if st.hide_cursor, do: nil, else: cursor(st)
 
     t0 = System.monotonic_time(:microsecond)
+    st = %{st | last_repaint: div(t0, 1000)}
     rows = Enum.flat_map(merge(st.damage), &Render.compose(&1, st.background, layers, cursor))
     t1 = System.monotonic_time(:microsecond)
     if rows != [], do: Screen.write(st.output, rows)

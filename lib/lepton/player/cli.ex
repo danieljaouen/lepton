@@ -12,7 +12,7 @@ defmodule Lepton.Player.CLI do
   """
 
   alias Lepton.{FFmpeg, Player, Sound, TTY}
-  alias Lepton.Player.Playlist
+  alias Lepton.Player.{Playlist, Subtitles}
 
   @media ~w(.mp4 .m4v .mkv .webm .mov .avi .mpg .mpeg .ts .wmv .flv .ogv .3gp .mp3 .m4a .aac .flac .ogg .oga .opus .wav .wma .aiff .aif .mka .m3u .m3u8 .pls)
 
@@ -141,7 +141,9 @@ defmodule Lepton.Player.CLI do
           live = live? or (info.duration == nil and url =~ ~r{^[a-z]+://}i)
           # (the repeat mode goes on with each file: `r` changes it while one
           # plays, and the next player starts in the same mode)
-          Player.start(url, info: info, title: title, live: live, icy: opts[:icy] || false, start: start, window: window, env: env, user: ctx.user, repeat: opts[:repeat] || :off)
+          # (a video's subtitles: those named for it, else those beside it)
+          subs = if info.video, do: Map.get(opts[:subtitles] || %{}, url) || Subtitles.find(url)
+          Player.start(url, info: info, title: title, live: live, icy: opts[:icy] || false, start: start, window: window, env: env, user: ctx.user, repeat: opts[:repeat] || :off, subtitles: subs)
         end
     end
   end
@@ -196,13 +198,14 @@ defmodule Lepton.Player.CLI do
     case result do
       :continue -> loop(ctx, tty, pid, ref, status, pl)
       :add when editable -> loop(ctx, tty, pid, ref, status, add(ctx, tty, pl))
+      :subtitles when tty != nil -> subtitles(ctx, tty, pid, pl); loop(ctx, tty, pid, ref, status, pl)
       :edit when editable ->
         case playlist(ctx, tty, pl) do
           {:back, pl} -> loop(ctx, tty, pid, ref, status, pl)
           {result, pl} -> {result, pl}
         end
 
-      r when r in [:add, :edit] -> loop(ctx, tty, pid, ref, status, pl)
+      r when r in [:add, :edit, :subtitles] -> loop(ctx, tty, pid, ref, status, pl)
       result -> {result, pl}
     end
   end
@@ -250,6 +253,55 @@ defmodule Lepton.Player.CLI do
 
       _ ->
         {pl, []}
+    end
+  end
+
+  # `t`: subtitles for the video playing, chosen in the folder view (its
+  # folder), shown in its window from where it is.
+  defp subtitles(ctx, tty, pid, pl) do
+    status = Player.status(pid)
+
+    cond do
+      !status.window ->
+        TTY.write(tty, ["\r\e[2K", "Subtitles are for a video, in its window", "\r\n"])
+
+      true ->
+        shared = pl.opts[:screen] == :shared
+        dir = if pl.url =~ ~r{^[a-z][a-z0-9+.-]*://}i, do: ctx.cwd, else: Path.dirname(Lepton.Ctx.path(ctx, pl.url))
+
+        result =
+          Lepton.FileBrowser.run(ctx, dir,
+            title: "Media Player: subtitles for #{item_name(pl, pl.i)}",
+            entries: &subtitle_entries/1,
+            only: &Subtitles.file?/1,
+            pick: true,
+            screen: if(shared, do: :shared),
+            foot: "Enter: show them   /: find   Backspace: up   q: back"
+          )
+
+        if shared, do: header(tty, pl.opts[:dir])
+
+        case result do
+          {:ok, [path | _]} ->
+            Player.subtitles(pid, path)
+            TTY.write(tty, ["\r\e[2K", Lepton.Width.cut("Subtitles: #{Path.basename(path)} (v in the window hides them)", elem(TTY.size(tty), 1) - 1, "…"), "\r\n"])
+
+          _ ->
+            :ok
+        end
+    end
+  end
+
+  defp subtitle_entries(dir) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        names = Enum.reject(names, &String.starts_with?(&1, "."))
+        dirs = names |> Enum.filter(&File.dir?(Path.join(dir, &1))) |> Enum.sort_by(&String.downcase/1) |> Enum.map(&{:dir, &1})
+        files = names |> Enum.filter(&(Subtitles.file?(&1) and File.regular?(Path.join(dir, &1)))) |> Enum.sort_by(&String.downcase/1) |> Enum.map(&{:file, &1})
+        dirs ++ files
+
+      _ ->
+        []
     end
   end
 
@@ -454,6 +506,7 @@ defmodule Lepton.Player.CLI do
       "r" -> Player.cycle_repeat(pid); :continue
       "a" -> :add
       "e" -> :edit
+      "t" -> :subtitles
       k when k in ["n", ">", "RET"] -> :next
       k when k in ["p", "<"] -> :previous
       k when k in ["q", "ESC", "C-c", "C-d"] -> :quit

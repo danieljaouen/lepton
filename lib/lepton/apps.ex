@@ -128,7 +128,8 @@ defmodule Lepton.Apps do
     "ffmpeg" => %{
       title: "FFmpeg",
       summary: "FFmpeg, for the media player and the radio",
-      packages: ["ffmpeg"],
+      # (font-dejavu: subtitles, drawn by libass: Lepton.Player.Subtitles)
+      packages: ["ffmpeg", "font-dejavu"],
       exclude: ~r/^(mesa-dri.*|mesa-vulkan.*|llvm.*|busybox.*|wireplumber.*|bluez.*)$/,
       main: "ffmpeg",
       exe: nil,

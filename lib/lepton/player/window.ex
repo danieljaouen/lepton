@@ -6,10 +6,11 @@ defmodule Lepton.Player.Window do
 
   The pictures come from an ffmpeg of its own (`Lepton.FFmpeg.video_args/4`),
   scaled to the window as `bgr0` frames: the bytes `wl_shm`'s XRGB8888
-  wants, written into the buffer as they come. A frame that arrives while
-  the compositor still holds the last one replaces any waiting: the
-  newest is drawn, so a slow machine drops frames rather than falls
-  behind. The `Lepton.Player` that opened it says when to start and stop
+  wants. Each is shown at its time in the video (its frame rate: see
+  "pacing" below), not as it comes; one due while the compositor still
+  holds the last replaces any waiting, so a slow machine drops frames
+  rather than falls behind. Subtitles (`Lepton.Player.Subtitles`) are
+  drawn into them by that ffmpeg. The `Lepton.Player` that opened it says when to start and stop
   (`{:start_video, url, seconds, live}`, `:stop_video`) and sends its
   status for the bar; keys and clicks go back to it.
 
@@ -23,8 +24,9 @@ defmodule Lepton.Player.Window do
 
   Keys: Space (or a click on the picture) pauses, Left/Right seek 5
   seconds, Up/Down a minute, `9`/`0` (or `-`/`+`) the volume, `m` mutes,
-  `r` repeats (off, the list, this video: shown in the bar), `f` (or a
-  double click) fills the screen, `q` or Esc closes.
+  `r` repeats (off, the list, this video: shown in the bar), `v` hides
+  the subtitles or shows them again (`CC` in the bar), `f` (or a double
+  click) fills the screen, `q` or Esc closes.
   """
 
   use GenServer, restart: :temporary
@@ -97,6 +99,19 @@ defmodule Lepton.Player.Window do
       dirty: true,
       frame: nil,
       buf: <<>>,
+      # Frames waiting for their time (pace/1): the video's rate, when
+      # frame 0 is shown (ms, monotonic), the number of the next, its timer.
+      queue: :queue.new(),
+      fps: (case opts[:video] do
+        %{fps: fps} when is_number(fps) and fps > 0 -> fps * 1.0
+        _ -> nil
+      end),
+      clock: nil,
+      next: 0,
+      pacer: nil,
+      # Subtitles: the file (Lepton.Player.Subtitles), shown or not (v).
+      subtitles: opts[:subtitles],
+      subtitles_on: true,
       port: nil,
       video: nil,
       status: %{state: :paused, position: 0.0, duration: nil, title: opts[:title] || "", now_playing: nil, error: nil, live: false},
@@ -134,7 +149,7 @@ defmodule Lepton.Player.Window do
   def handle_info({:start_video, url, start, live}, st), do: {:noreply, st |> stop_video() |> start_video(url, start, live)}
   def handle_info(:stop_video, st), do: {:noreply, stop_video(st)}
 
-  # Frames: whole ones are taken; only the newest is kept for drawing.
+  # Frames: whole ones are queued, each shown at its time (pace/1).
   def handle_info({port, {:data, data}}, %{port: port} = st) do
     size = frame_size(st)
     buf = st.buf <> data
@@ -143,11 +158,17 @@ defmodule Lepton.Player.Window do
     if n == 0 do
       {:noreply, %{st | buf: buf}}
     else
-      frame = binary_part(buf, (n - 1) * size, size)
+      frames = for i <- 0..(n - 1), do: binary_part(buf, i * size, size)
       rest = binary_part(buf, n * size, byte_size(buf) - n * size)
-      {:noreply, draw(%{st | buf: rest, frame: frame, dirty: true})}
+      queue = Enum.reduce(frames, st.queue, &:queue.in/2)
+      {:noreply, pace(%{st | buf: rest, queue: queue})}
     end
   end
+
+  def handle_info(:present, st), do: {:noreply, pace(%{st | pacer: nil})}
+
+  # New subtitles (t in the player): shown from where the video is.
+  def handle_info({:subtitles, path}, st), do: {:noreply, restart(%{st | subtitles: path, subtitles_on: true, dirty: true})}
 
   def handle_info({port, {:exit_status, _}}, %{port: port} = st), do: {:noreply, %{st | port: nil}}
 
@@ -197,8 +218,110 @@ defmodule Lepton.Player.Window do
   defp start_video(st, url, start, live) do
     {_, _, w, h} = box(st)
     Lepton.Users.own_new_in_home(Path.dirname(st.log), fn -> File.mkdir_p(Path.dirname(st.log)) end)
-    port = FFmpeg.open("ffmpeg", FFmpeg.video_args(url, w, h, start: start, live: live), log: st.log, user: st.user)
-    %{st | port: port, buf: <<>>, video: {url, live}}
+    {subs, env} = subtitles_for(st)
+    port = FFmpeg.open("ffmpeg", FFmpeg.video_args(url, w, h, start: start, live: live, fps: st.fps, subtitles: subs), log: st.log, user: st.user, env: env)
+    %{unpaced(st) | port: port, buf: <<>>, video: {url, live}}
+  end
+
+  # The subtitles' copy for ffmpeg and the fonts it draws them with:
+  # `{path | nil, env}`. One it can't read is left out (said in the log).
+  defp subtitles_for(%{subtitles: path, subtitles_on: true} = st) when is_binary(path) do
+    with {:ok, copy} <- Lepton.Player.Subtitles.prepare(path, st.dir, st.user),
+         conf when is_binary(conf) <- FFmpeg.fonts_conf(st.dir) || {:error, "no fonts for subtitles (sudo app update ffmpeg)"} do
+      {copy, %{"FONTCONFIG_FILE" => conf}}
+    else
+      {:error, why} ->
+        File.write(st.log, "subtitles: #{why}\n", [:append])
+        {nil, %{}}
+    end
+  end
+
+  defp subtitles_for(_st), do: {nil, %{}}
+
+  # The pictures again, from where the video is (new subtitles, or none).
+  defp restart(st) do
+    case {st.port, st.video} do
+      {nil, _} -> st
+      {_, {url, live}} -> st |> stop_video() |> start_video(url, st.status.position || 0.0, live)
+    end
+  end
+
+  # -- pacing ----------------------------------------------------------------------------------
+  #
+  # ffmpeg's frames come out unevenly (decoding gives them in bursts:
+  # 19 to 48 ms apart for a 30 fps video), and shown as they came, a video
+  # moved in jerks. Each is shown at its own time instead: frame k at
+  # `clock + k / fps`, the clock set when the first comes, a little
+  # later (@lead ms, what a frame can be late by and still be on time).
+  # One later than that (by @slack) is shown as it comes, the clock moved
+  # to it: how late they come has a limit (35 ms at 2560x1600), and the
+  # clock soon sits past it, every frame then on time. More than @most
+  # waiting (a live stream's come as fast as they're read): shown
+  # sooner, the clock moved back to the oldest. Without a rate (not
+  # probed): as they come. (The video's ffmpeg doesn't read the first
+  # half second at once, as -re does by default: those frames came all
+  # together, too many to keep.)
+
+  @lead 20
+  @most 4
+  @slack 4
+
+  @doc false
+  def due(clock, k, fps), do: clock + k * 1000 / fps
+
+  defp pace(%{fps: nil} = st) do
+    case last_of(st.queue) do
+      nil -> st
+      frame -> draw(%{st | queue: :queue.new(), frame: frame, dirty: true})
+    end
+  end
+
+  defp pace(st) do
+    now = System.monotonic_time(:millisecond)
+    st = if st.clock == nil and not :queue.is_empty(st.queue), do: %{st | clock: now + @lead, next: 0}, else: st
+    st = early(st)
+
+    case :queue.out(st.queue) do
+      {:empty, _} ->
+        st
+
+      {{:value, frame}, rest} ->
+        due = due(st.clock, st.next, st.fps)
+
+        cond do
+          now >= due ->
+            # (late: the clock goes on from this one, so the next are on
+            # time; it settles past the latest, a few tens of ms at most)
+            clock = if now - due > @slack, do: now - st.next * 1000 / st.fps, else: st.clock
+            st = draw(%{st | queue: rest, frame: frame, dirty: true, next: st.next + 1, clock: clock})
+            pace(st)
+
+          true ->
+            if st.pacer, do: Process.cancel_timer(st.pacer)
+            %{st | pacer: Process.send_after(self(), :present, max(ceil(due - now), 1))}
+        end
+    end
+  end
+
+  # More than @most waiting: they came early (a live stream read as fast
+  # as it comes), the clock is behind them: the oldest is due now.
+  defp early(st) do
+    if :queue.len(st.queue) > @most,
+      do: %{st | clock: System.monotonic_time(:millisecond) - st.next * 1000 / st.fps},
+      else: st
+  end
+
+  defp last_of(queue) do
+    case :queue.peek_r(queue) do
+      {:value, f} -> f
+      :empty -> nil
+    end
+  end
+
+  # (a new start, a stop, a new size: nothing waits, the clock starts again)
+  defp unpaced(st) do
+    if st.pacer, do: Process.cancel_timer(st.pacer)
+    %{st | queue: :queue.new(), clock: nil, next: 0, pacer: nil}
   end
 
   defp stop_video(%{port: nil} = st), do: st
@@ -207,9 +330,9 @@ defmodule Lepton.Player.Window do
     port = st.port
     Port.close(port)
     flush(port)
-    %{st | port: nil, buf: <<>>}
+    %{unpaced(st) | port: nil, buf: <<>>}
   catch
-    _, _ -> %{st | port: nil, buf: <<>>}
+    _, _ -> %{unpaced(st) | port: nil, buf: <<>>}
   end
 
   defp flush(port) do
@@ -222,12 +345,7 @@ defmodule Lepton.Player.Window do
 
   # A new size: the pictures again, at the new size, from where it is.
   defp resized(st) do
-    st = %{st | frame: nil, buffer: free_buffer(st), busy: false, dirty: true, cleared: false, shown: nil}
-
-    case {st.port, st.video} do
-      {nil, _} -> st
-      {_, {url, live}} -> st |> stop_video() |> start_video(url, st.status.position || 0.0, live)
-    end
+    restart(%{unpaced(st) | frame: nil, buffer: free_buffer(st), busy: false, dirty: true, cleared: false, shown: nil})
   end
 
   # -- input ---------------------------------------------------------------------------------
@@ -292,6 +410,7 @@ defmodule Lepton.Player.Window do
       "m" -> :mute
       "r" -> {:player, :cycle_repeat, []}
       "f" -> :fullscreen
+      "v" -> :subtitles
       k when k in ["q", "ESC"] -> :close
       _ -> nil
     end
@@ -303,6 +422,8 @@ defmodule Lepton.Player.Window do
       {:volume, d} -> Sound.change(d); %{st | dirty: true}
       :mute -> Sound.mute(:toggle); %{st | dirty: true}
       :fullscreen -> fullscreen(st, !st.fullscreen)
+      :subtitles when st.subtitles != nil -> restart(%{st | subtitles_on: !st.subtitles_on, dirty: true})
+      :subtitles -> st
       :close when name == "ESC" and st.fullscreen -> fullscreen(st, false)
       :close -> send(self(), {:wl_closed, st.c.sock}); st
       nil -> st
@@ -372,6 +493,8 @@ defmodule Lepton.Player.Window do
     vol = Sound.status()
     vol_text = if vol.muted, do: "muted", else: "#{vol.volume}%"
     vol_text = (%{all: "repeat  ", one: "repeat one  "}[s[:repeat]] || "") <> vol_text
+    # (subtitles shown: CC)
+    vol_text = if(st[:subtitles] && st[:subtitles_on], do: "CC  ", else: "") <> vol_text
 
     c =
       if s.live || s.duration == nil do
