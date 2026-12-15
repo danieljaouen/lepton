@@ -82,8 +82,8 @@ Firefox lives, gets updates only until the next stable release (about
 every six months), so move `@branch` when one comes out. Check what the
 app definition pins and excludes (gdk-pixbuf is pinned to v3.23: newer
 builds decode images through glycin's sandboxed helpers), update
-docs/apps.md, and test Firefox in a VM before publishing. A scheduled
-routine opens a pull request for v3.25 on 2026-12-15.
+docs/apps.md, and test Firefox in a VM before publishing. The next,
+v3.26, is due around May 2027 (Alpine releases each May and November).
 
 ## Version updates (on request)
 

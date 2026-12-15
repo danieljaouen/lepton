@@ -53,7 +53,7 @@ defmodule Lepton.Media do
   }
 
   @modules %{
-    "vfat" => ~w(nls_cp437 nls_utf8 vfat),
+    "vfat" => ~w(nls_cp437 nls_utf8 nls_ascii vfat),
     "exfat" => ~w(nls_utf8 exfat),
     "ntfs3" => ~w(nls_utf8 ntfs3),
     "ext4" => ~w(ext4),

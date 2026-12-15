@@ -158,6 +158,22 @@ defmodule Lepton.BluetoothTest do
     assert Bluetooth.pcm_outputs([], [phones]) == []
   end
 
+  test "bluez-alsa 5's programs (bluealsad, bluealsactl), else 4's in an app installed before; Volume as each takes it" do
+    dir = tmp_dir("btprogs")
+    bin = Path.join(dir, "usr/bin")
+    File.mkdir_p!(bin)
+    # (neither yet: 5's names, what a new install has)
+    assert Bluetooth.bluealsa(dir) == Path.join(bin, "bluealsad")
+    for p <- ~w(bluealsa bluealsa-cli), do: File.write!(Path.join(bin, p), "")
+    assert {Bluetooth.bluealsa(dir), Bluetooth.bluealsa_cli(dir)} == {Path.join(bin, "bluealsa"), Path.join(bin, "bluealsa-cli")}
+    for p <- ~w(bluealsad bluealsactl), do: File.write!(Path.join(bin, p), "")
+    assert {Bluetooth.bluealsa(dir), Bluetooth.bluealsa_cli(dir)} == {Path.join(bin, "bluealsad"), Path.join(bin, "bluealsactl")}
+
+    # 5: a byte per channel, as many as the PCM has.
+    assert Bluetooth.volume_bytes([100, 100], 0x85) == [0x85, 0x85]
+    assert Bluetooth.volume_bytes(<<64>>, 10) == [10]
+  end
+
   test "bluealsa's profiles: the headset ones too (for microphones), but not on a Mac's own Bluetooth" do
     assert Bluetooth.profiles(false) == ~w(-p a2dp-source -p hfp-ag -p hsp-ag)
     assert Bluetooth.profiles(true) == ~w(-p a2dp-source)

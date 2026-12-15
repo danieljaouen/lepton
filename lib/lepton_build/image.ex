@@ -70,7 +70,7 @@ defmodule LeptonBuild.Image do
   # VirtFS: 9p over virtio).
   @storage_modules ~w(
     mmc_block sdhci-pci sdhci-pltfm sdhci-iproc bcm2835 rtsx_usb_sdmmc ums-realtek
-    vfat exfat ntfs3 udf nls_cp437 nls_utf8 nls_iso8859-1 loop
+    vfat exfat ntfs3 udf nls_cp437 nls_utf8 nls_iso8859-1 nls_ascii loop
     dm-crypt aes-ce-blk aes-neon-blk
     9p 9pnet_virtio
     fuse
@@ -95,7 +95,7 @@ defmodule LeptonBuild.Image do
   # loaded when matching hardware appears (Lepton.Kmod.load_for_hardware/0).
   @wifi_modules ~w(
     cfg80211 mac80211 mac80211_hwsim
-    ccm gcm ctr cmac michael_mic aes-ce-ccm aes-ce-blk ghash-ce
+    ccm gcm ctr cmac aes-ce-ccm aes-ce-blk ghash-ce
     mt7601u mt76x0u mt76x2u mt7921u rt2800usb rt73usb rt2500usb
     rtl8xxxu rtl8192cu rtw88_8723du rtw88_8812au rtw88_8814au rtw88_8821au
     rtw88_8821cu rtw88_8822bu rtw88_8822cu rtw89_8851bu rtw89_8852bu
@@ -108,7 +108,7 @@ defmodule LeptonBuild.Image do
   # its iptables (nftables underneath) sets up for them. (overlay is
   # above; the Asahi image ships every module.)
   @container_modules ~w(
-    bridge br_netfilter veth nfnetlink nf_tables nft_compat nft_chain_nat nft_ct nft_masq nft_nat
+    bridge br_netfilter veth nf_tables nft_compat nft_chain_nat nft_ct nft_masq nft_nat
     nft_reject_inet nft_fib_inet nf_nat nf_conntrack
     xt_MASQUERADE xt_addrtype xt_conntrack xt_nat xt_comment xt_mark xt_tcpudp ipt_REJECT ip6t_REJECT
     macvlan ipvlan vxlan

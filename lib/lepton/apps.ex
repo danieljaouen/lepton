@@ -17,7 +17,7 @@ defmodule Lepton.Apps do
   FFmpeg's decoders (libavcodec) are in: Firefox plays WebM and AV1 with
   its own, but H.264 and AAC (MP4 video: TikTok, LinkedIn, Instagram)
   only through FFmpeg. One package comes from Alpine 3.23: gdk-pixbuf,
-  whose 3.24 build decodes images in sandboxed helper programs.
+  whose newer builds (3.24 on) decode images in sandboxed helper programs.
   """
 
   alias Lepton.Alpine
@@ -53,7 +53,7 @@ defmodule Lepton.Apps do
         ["firefox", "font-dejavu", "icu-data-en", "dbus", "gcompat", "xz", "libudev-zero"] ++
           ["pipewire", "pipewire-tools", "gstreamer-tools", "gst-plugins-base", "gst-plugin-pipewire"] ++
           ["pulseaudio", "pulseaudio-alsa", "pulseaudio-utils"] ++ @asian_fonts,
-      # 3.24's gdk-pixbuf decodes images through glycin, whose loaders run
+      # 3.24's and 3.25's gdk-pixbuf decode images through glycin, whose loaders run
       # in a bubblewrap sandbox at fixed paths; 3.23's (2.44 too) has its own.
       pins: %{"gdk-pixbuf" => "v3.23"},
       # (FFmpeg's libavcodec is linked with its encoders' libraries too: they stay in.)
@@ -396,7 +396,7 @@ defmodule Lepton.Apps do
       cond do
         changes == [] and !opts[:force] ->
           # (a definition that changes nothing: recorded, so it isn't checked again)
-          if redefined?(name), do: write_record(dir(name), Map.put(info(name), :definition, definition(app)))
+          if redefined?(name), do: write_record(dir(name), Map.merge(info(name), %{definition: definition(app), branch: Alpine.branch()}))
           {:ok, :current}
 
         staged?(name) and changes(staged_info(name).packages, versions) == [] and !opts[:force] ->
@@ -604,12 +604,13 @@ defmodule Lepton.Apps do
 
   @doc """
   Was app `name` installed from a different definition (packages, pins,
-  exclusions) than Lepton's now? Then it is updated without waiting for
-  the 10 days: a package Lepton added comes with the next start.
+  exclusions) than Lepton's now, or from another Alpine release? Then it
+  is updated without waiting for the 10 days: a package Lepton added, or
+  the new release's builds, come with the next start.
   """
   def redefined?(name) do
     case {info(name), get(name)} do
-      {%{} = record, %{} = app} -> record[:definition] != definition(app)
+      {%{} = record, %{} = app} -> record[:definition] != definition(app) or (record[:branch] || Alpine.branch()) != Alpine.branch()
       _ -> false
     end
   end

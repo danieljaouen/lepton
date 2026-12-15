@@ -209,7 +209,7 @@ defmodule Lepton.AppsTest do
 
   defp record(dir, versions) do
     File.mkdir_p!(dir)
-    File.write!(Path.join(dir, ".lepton-app"), Base.encode64(:erlang.term_to_binary(%{packages: versions, size: 1, branch: "v3.24"})))
+    File.write!(Path.join(dir, ".lepton-app"), Base.encode64(:erlang.term_to_binary(%{packages: versions, size: 1, branch: Lepton.Alpine.branch()})))
   end
 
   test "fonts: the app's own, with Droid's CJK fallbacks left to Noto CJK" do
@@ -285,6 +285,12 @@ defmodule Lepton.AppsTest do
     now = System.os_time(:second)
     assert {:ok, :current} = Apps.stage("firefox", fn _ -> :ok end, index: app_index("160.0-r0"))
     refute Apps.redefined?("firefox")
+    # Installed from an earlier Alpine release (Lepton has moved on since): checked now too.
+    rec_file = Path.join(Apps.dir("firefox"), ".lepton-app")
+    current = File.read!(rec_file)
+    File.write!(rec_file, Base.encode64(:erlang.term_to_binary(Map.put(Apps.info("firefox"), :branch, "v3.0"))))
+    assert Apps.redefined?("firefox")
+    File.write!(rec_file, current)
     refute Apps.check_due?("firefox", now + 9 * 86_400)
     assert Apps.check_due?("firefox", now + 10 * 86_400 + 60)
 
@@ -520,7 +526,7 @@ defmodule Lepton.AppsTest do
         # as `app install hello` leaves it (without downloading): its definition, folder and programs
         app = Path.join(state, "apps/hello")
         File.mkdir_p!(Path.join(app, "usr/bin"))
-        File.write!(Path.join(app, ".lepton-app"), Base.encode64(:erlang.term_to_binary(%{packages: [{"hello", "2.12-r0"}], size: 1, branch: "v3.24"})))
+        File.write!(Path.join(app, ".lepton-app"), Base.encode64(:erlang.term_to_binary(%{packages: [{"hello", "2.12-r0"}], size: 1, branch: Lepton.Alpine.branch()})))
         File.write!(Path.join(app, "usr/bin/hello"), "#!/bin/sh\necho \"hello, ${1:-world}\"\n")
         File.write!(Path.join(app, "usr/bin/ls"), "#!/bin/sh\necho not-the-real-ls\n")
         for f <- ["hello", "ls"], do: File.chmod!(Path.join(app, "usr/bin/" <> f), 0o755)

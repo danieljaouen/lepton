@@ -135,7 +135,7 @@ defmodule Lepton.Sound do
   # mixer (dmix) Firefox and the SNES play through, so everything plays
   # at once (a card opened directly plays one stream: the Radio and
   # Firefox's videos took turns); `:card`, the card itself, without
-  # aplay; `:bluetooth`, bluealsa-cli, which hands the samples (S16_LE at
+  # aplay; `:bluetooth`, bluealsactl, which hands the samples (S16_LE at
   # the headphones' rate and channels) to bluealsa, whose volume it is.
   defp open_sink(%{type: :bluetooth} = out, _rate, _channels) do
     env = Enum.map(Lepton.Bluetooth.env(), fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)
@@ -169,7 +169,7 @@ defmodule Lepton.Sound do
   # (`config :lepton, sound_programs: %{aplay: PATH, bluealsa_cli: PATH}`: others, for the tests)
   defp program(name) do
     Map.get(Application.get_env(:lepton, :sound_programs, %{}), name) ||
-      if(name == :aplay, do: @aplay, else: Lepton.Bluetooth.program("usr/bin/bluealsa-cli"))
+      if(name == :aplay, do: @aplay, else: Lepton.Bluetooth.bluealsa_cli())
   end
 
   defp start_program(exe, args, env) do
@@ -649,7 +649,7 @@ defmodule Lepton.Sound do
   end
 
   # Headphones are where sound goes: their mixer runs (Lepton.Sound.Bridge),
-  # started again if it stopped (bluealsa-cli found them busy: Firefox had
+  # started again if it stopped (bluealsactl found them busy: Firefox had
   # them open before its configuration moved to the mixer). Elsewhere: it
   # stops. Only inside Lepton (it loads a module).
   defp bridge(st) do
@@ -669,7 +669,7 @@ defmodule Lepton.Sound do
   defp start_bridge(card) do
     with n when is_integer(n) <- Lepton.Sound.Bridge.setup(),
          {:ok, pid} <-
-           Lepton.Sound.Bridge.start(card: n, pcm: card.pcm, rate: card.rate, channels: card.channels, program: Lepton.Bluetooth.program("usr/bin/bluealsa-cli"), env: Lepton.Bluetooth.env()) do
+           Lepton.Sound.Bridge.start(card: n, pcm: card.pcm, rate: card.rate, channels: card.channels, program: Lepton.Bluetooth.bluealsa_cli(), env: Lepton.Bluetooth.env()) do
       %{pid: pid, pcm: card.pcm, loop: n}
     else
       _ -> nil

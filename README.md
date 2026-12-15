@@ -27,8 +27,8 @@ pre-built, unmodified substrate that is downloaded at build time
 
 | Layer | Source | Why it is not Elixir |
 |---|---|---|
-| Linux kernel + modules + Wi-Fi firmware | Alpine `linux-lts` (v3.24), only the modules Lepton uses | the BEAM needs a kernel |
-| The Asahi kernel + modules (Macs with Apple silicon, bare metal) | postmarketOS `linux-postmarketos-asahi` (v26.06, on Alpine 3.24), a second kernel and RAM disk in the ISO | Apple silicon's drivers, 16K pages |
+| Linux kernel + modules + Wi-Fi firmware | Alpine `linux-lts` (v3.25), only the modules Lepton uses | the BEAM needs a kernel |
+| The Asahi kernel + modules (Macs with Apple silicon, bare metal) | postmarketOS `linux-postmarketos-asahi` (v26.12, on Alpine 3.25), a second kernel and RAM disk in the ISO | Apple silicon's drivers, 16K pages |
 | `wpa_supplicant` (+ `hostapd` for the self-tests) | Alpine (musl, in `/usr/lib/musl`) | WPA authentication for Wi-Fi |
 | Firefox and its libraries (GTK, fonts) | Alpine, downloaded when first used (`Lepton.Apps`, `Lepton.Alpine`) | a complete web browser |
 | ERTS / OTP 29.2 | Hex.pm prebuilt for arm64 | "Erlang, and so on down the line" |
@@ -247,9 +247,9 @@ about as long as on the Mac; see docs/virtual-machines.md.
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
-Current results: 933 tests, 0 failures inside the VM (run from the live
+Current results: 934 tests, 0 failures inside the VM (run from the live
 ISO; the 32 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 907 tests plus 58 excluded (native/network) on the host.
+host-only), and 908 tests plus 58 excluded (native/network) on the host.
 
 ## Version updates
 

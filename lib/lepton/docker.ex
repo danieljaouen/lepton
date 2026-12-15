@@ -38,7 +38,7 @@ defmodule Lepton.Docker do
   # The kernel's parts Docker uses, loaded before it starts (the kernel
   # would ask for some itself, through modprobe; not all of them).
   # (Alpine's iptables is iptables-nft: nftables underneath, through nft_compat.)
-  @modules ~w(overlay bridge br_netfilter veth nfnetlink nf_conntrack nf_nat nf_tables nft_compat nft_chain_nat nft_ct nft_masq nft_nat
+  @modules ~w(overlay bridge br_netfilter veth nf_conntrack nf_nat nf_tables nft_compat nft_chain_nat nft_ct nft_masq nft_nat
               xt_MASQUERADE xt_addrtype xt_conntrack xt_nat xt_comment xt_mark xt_tcpudp ipt_REJECT ip6t_REJECT)
 
   def app, do: @app

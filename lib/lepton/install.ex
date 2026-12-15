@@ -1154,7 +1154,7 @@ defmodule Lepton.Installer do
 
   defp fs_empty?(disk, part, fs) do
     with dev when dev != nil <- partition_device(disk, part.index),
-         _ <- Enum.each(Map.get(%{"vfat" => ~w(nls_cp437 nls_iso8859-1 vfat), "exfat" => ~w(exfat), "ntfs3" => ~w(ntfs3), "ext4" => ~w(ext4)}, fs, []), &Lepton.Kmod.modprobe/1),
+         _ <- Enum.each(Map.get(%{"vfat" => ~w(nls_cp437 nls_iso8859-1 nls_ascii vfat), "exfat" => ~w(exfat), "ntfs3" => ~w(ntfs3), "ext4" => ~w(ext4)}, fs, []), &Lepton.Kmod.modprobe/1),
          dir = "/run/install/check",
          :ok <- Lepton.Sys.mount(fs, dev, dir, "ro") do
       try do
@@ -1311,7 +1311,7 @@ defmodule Lepton.Installer do
   defp installed_build(disk, %{os: os}) do
     with dev when dev != nil <- partition_device(disk, os.index),
          # (vfat's default character sets too)
-         _ <- Enum.each(~w(nls_cp437 nls_iso8859-1 vfat), &Lepton.Kmod.modprobe/1),
+         _ <- Enum.each(~w(nls_cp437 nls_iso8859-1 nls_ascii vfat), &Lepton.Kmod.modprobe/1),
          dir = "/run/install/os",
          :ok <- Lepton.Sys.mount("vfat", dev, dir, "ro") do
       try do

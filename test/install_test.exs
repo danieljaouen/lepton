@@ -357,7 +357,7 @@ defmodule Lepton.InstallTest do
     :ok = FAT16.format(fd, 0, 512 * 256, 0, [{"EFI/BOOT/BOOTAA64.EFI", {:data, "MZgrub"}}, {"BOOT/INFO", {:data, "Lepton 4K\n"}}], 4096)
     :file.close(fd)
     dir = tmp_dir("fat4k")
-    Enum.each(~w(loop vfat nls_cp437 nls_iso8859-1), &Lepton.Kmod.modprobe/1)
+    Enum.each(~w(loop vfat nls_cp437 nls_iso8859-1 nls_ascii), &Lepton.Kmod.modprobe/1)
     assert :ok = Lepton.Sys.mount("vfat", path, dir, "ro,loop")
 
     try do

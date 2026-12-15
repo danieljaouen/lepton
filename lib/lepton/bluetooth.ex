@@ -6,7 +6,7 @@ defmodule Lepton.Bluetooth do
   input drivers (`hidp` for classic Bluetooth keyboards and mice, `uhid`
   for Bluetooth Low Energy ones). Pairing, connecting and the profiles
   are BlueZ's `bluetoothd`, which is driven over D-Bus; headphones play
-  through bluez-alsa's `bluealsa`. They come as an app (`Lepton.Apps`,
+  through bluez-alsa's `bluealsad`. They come as an app (`Lepton.Apps`,
   "bluetooth", installed the first time it's needed), and this
   GenServer runs them once it is installed:
 
@@ -14,7 +14,8 @@ defmodule Lepton.Bluetooth do
       everyone may use (Lepton has one user at the desk);
     * `bluetoothd`, keeping pairings in `/var/lib/bluetooth` (kept with
       the rest of Lepton's state, so paired devices stay paired);
-    * `bluealsa`, playing A2DP audio to headphones and speakers, and
+    * `bluealsad` (`bluealsa` before bluez-alsa 5), playing A2DP audio
+      to headphones and speakers, and
       the headset profiles (HFP and HSP, as the audio gateway, as a
       phone or a computer is): their microphones (`mics` in
       `summary/0`), recorded over a voice (SCO) link at 8 or 16 kHz.
@@ -180,8 +181,20 @@ defmodule Lepton.Bluetooth do
     byte = if muted, do: 0x80 ||| level, else: level
 
     with {:ok, c, _} <- conn_any() do
-      result(DBus.set(c, @bluealsa, pcm, "org.bluealsa.PCM1", "Volume", "q", byte <<< 8 ||| byte))
+      # bluez-alsa 5 takes a byte per channel ("ay"); 4, two in one "q".
+      case DBus.get(c, @bluealsa, pcm, "org.bluealsa.PCM1", "Volume") do
+        {:ok, v} when is_integer(v) -> result(DBus.set(c, @bluealsa, pcm, "org.bluealsa.PCM1", "Volume", "q", byte <<< 8 ||| byte))
+        {:ok, v} when is_list(v) or is_binary(v) -> result(DBus.set(c, @bluealsa, pcm, "org.bluealsa.PCM1", "Volume", "ay", volume_bytes(v, byte)))
+        other -> result(other)
+      end
     end
+  end
+
+  @doc false
+  # The Volume to set, a byte per channel as the PCM has them now.
+  def volume_bytes(current, byte) do
+    n = if is_binary(current), do: byte_size(current), else: length(current)
+    List.duplicate(byte, max(n, 1))
   end
 
   defp conn_any do
@@ -197,8 +210,21 @@ defmodule Lepton.Bluetooth do
     %{"LD_LIBRARY_PATH" => Enum.map_join(["usr/lib", "lib"], ":", &Path.join(prefix, &1))}
   end
 
-  @doc "A program of the Bluetooth app (`usr/bin/bluealsa-cli`, ...)."
+  @doc "A file of the Bluetooth app (`usr/lib/alsa-lib`, ...)."
   def program(rel), do: Path.join(Apps.dir(@app), rel)
+
+  @doc """
+  bluez-alsa's daemon and its command-line tool: `bluealsad` and
+  `bluealsactl` (bluez-alsa 5, Alpine 3.25 on), else, in an app installed
+  before, `bluealsa` and `bluealsa-cli` (4).
+  """
+  def bluealsa(prefix \\ Apps.dir(@app)), do: first(prefix, ~w(usr/bin/bluealsad usr/bin/bluealsa))
+  def bluealsa_cli(prefix \\ Apps.dir(@app)), do: first(prefix, ~w(usr/bin/bluealsactl usr/bin/bluealsa-cli))
+
+  defp first(prefix, rels) do
+    paths = Enum.map(rels, &Path.join(prefix, &1))
+    Enum.find(paths, &File.exists?/1) || hd(paths)
+  end
 
   defp refresh do
     if GenServer.whereis(__MODULE__), do: GenServer.call(__MODULE__, :refresh, 10_000)
@@ -374,7 +400,7 @@ defmodule Lepton.Bluetooth do
       {Path.join(prefix, "usr/bin/dbus-daemon"), ["--config-file=" <> bus_config(), "--nofork", "--nopidfile", "--nosyslog"]}
     end, fn -> File.exists?(DBus.system_bus()) end)
     |> start("bluetoothd", fn -> {Path.join(prefix, "usr/lib/bluetooth/bluetoothd"), ["-n"]} end, nil)
-    |> start("bluealsa", fn -> {Path.join(prefix, "usr/bin/bluealsa"), profiles(Lepton.Asahi.mac?())} end, nil)
+    |> start("bluealsa", fn -> {bluealsa(prefix), profiles(Lepton.Asahi.mac?())} end, nil)
   end
 
   # Start a daemon unless it runs; `ready` (if given) is waited for (3 s at most).
@@ -384,12 +410,20 @@ defmodule Lepton.Bluetooth do
     else
       {exe, args} = how.()
 
-      port =
-        Port.open({:spawn_executable, exe}, [:binary, :exit_status, :stderr_to_stdout, {:line, 1024}, args: args, env: Enum.map(env(), fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)])
+      # (a program the app hasn't got, as one renamed in a newer build: said,
+      # not a crash, which restarting every second would take Lepton down with)
+      if File.exists?(exe) do
+        port =
+          Port.open({:spawn_executable, exe}, [:binary, :exit_status, :stderr_to_stdout, {:line, 1024}, args: args, env: Enum.map(env(), fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)])
 
-      if ready, do: Enum.find(1..30, fn _ -> ready.() || (Process.sleep(100) && false) end)
-      Logger.info("bluetooth: started #{name}")
-      %{st | daemons: Map.put(st.daemons, name, port)}
+        if ready, do: Enum.find(1..30, fn _ -> ready.() || (Process.sleep(100) && false) end)
+        Logger.info("bluetooth: started #{name}")
+        %{st | daemons: Map.put(st.daemons, name, port)}
+      else
+        # (said once, not at every tick)
+        unless Process.put({:missing, exe}, true), do: Logger.warning("bluetooth: #{name} not started: no #{exe} (sudo app reinstall bluetooth)")
+        st
+      end
     end
   end
 

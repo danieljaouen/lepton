@@ -47,11 +47,11 @@ root's own profile in `/root`.
 ## What gets installed
 
 `app install firefox` reads the package index of
-[Alpine Linux](https://alpinelinux.org/) 3.24, follows Firefox's
+[Alpine Linux](https://alpinelinux.org/) 3.25, follows Firefox's
 dependencies (GTK, fonts, FFmpeg's video decoders, PipeWire for sharing
-the screen, and so on: about 147 packages), downloads them over HTTPS
-(about 262 MB) and unpacks them into
-`/var/lib/lepton/apps/firefox` (about 572 MB). Then it does the setup the
+the screen, and so on: about 160 packages), downloads them over HTTPS
+(about 277 MB) and unpacks them into
+`/var/lib/lepton/apps/firefox` (about 609 MB). Then it does the setup the
 packages' install scripts would: GSettings schemas, the MIME database and
 image loaders. Nothing outside that directory changes, and
 `sudo app remove firefox` removes it all.
@@ -129,7 +129,9 @@ a new stable release (about twice a year), a new Lepton release moves to
 it.
 
 When a Lepton release adds packages to Firefox (as when FFmpeg was added
-for H.264 video, or the fonts for Asian languages), Firefox doesn't wait for the 10 days: its next start
+for H.264 video, or the fonts for Asian languages), or moves to a new
+Alpine release (Lepton 1.130 moved from 3.24 to 3.25), Firefox and the
+other apps don't wait for the 10 days: the next start
 downloads them in the background, and the start after that uses them.
 `sudo app update firefox`, with Firefox closed, does it at once.
 

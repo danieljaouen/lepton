@@ -20,7 +20,7 @@ defmodule Lepton.Alpine do
   import Bitwise
 
   @mirror "https://dl-cdn.alpinelinux.org/alpine"
-  @branch "v3.24"
+  @branch "v3.25"
   @repos ~w(main community)
   @arch "aarch64"
 

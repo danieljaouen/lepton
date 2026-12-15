@@ -11,7 +11,8 @@ defmodule Lepton.Sound.Bridge do
   loopback card (`snd-aloop`, one substream), which everything plays to,
   Firefox too (`Lepton.Sound.alsa_config/1`). This process reads what
   the loopback card plays (its capture side, through `aplay -C`) and
-  hands it to bluez-alsa (`bluealsa-cli open`), at the headphones' rate
+  hands it to bluez-alsa (`bluealsactl open`; `bluealsa-cli` before
+  bluez-alsa 5), at the headphones' rate
   and channels: it alone has them open.
 
   `Lepton.Sound` starts one while headphones are where sound goes, and
@@ -59,7 +60,7 @@ defmodule Lepton.Sound.Bridge do
 
   @doc """
   Start bridging loopback card `card` to headphones PCM `pcm` (`rate`,
-  `channels`); `program` is bluealsa-cli. Not linked: it stops itself if
+  `channels`); `program` is bluealsactl. Not linked: it stops itself if
   either side does.
   """
   def start(opts), do: GenServer.start(__MODULE__, opts)
@@ -116,7 +117,7 @@ defmodule Lepton.Sound.Bridge do
     {:noreply, st}
   end
 
-  # (what bluealsa-cli says: why it stopped, "Resource busy")
+  # (what bluealsactl says: why it stopped, "Resource busy")
   def handle_info({port, {:data, d}}, %{sink: port} = st), do: {:noreply, %{st | said: st.said <> d}}
 
   def handle_info({port, {:exit_status, s}}, %{capture: port} = st) do
@@ -127,7 +128,7 @@ defmodule Lepton.Sound.Bridge do
   # Busy (Firefox still had them open, from before its sound came here) or
   # gone: tried again in a second; what comes meanwhile is let go.
   def handle_info({port, {:exit_status, s}}, %{sink: port} = st) do
-    unless st.warned, do: Logger.warning("sound: the headphones don't take sound yet (bluealsa-cli: #{s}#{if st.said != "", do: ", " <> String.trim(st.said)}); trying again")
+    unless st.warned, do: Logger.warning("sound: the headphones don't take sound yet (bluealsactl: #{s}#{if st.said != "", do: ", " <> String.trim(st.said)}); trying again")
     Process.send_after(self(), :reopen, 1_000)
     {:noreply, %{st | sink: nil, said: "", warned: true}}
   end
@@ -138,7 +139,7 @@ defmodule Lepton.Sound.Bridge do
 
   @impl true
   def terminate(_reason, st) do
-    # aplay records until stopped; bluealsa-cli ends when its input does.
+    # aplay records until stopped; bluealsactl ends when its input does.
     for port <- [st.capture], port != nil, {:os_pid, pid} <- [Port.info(port, :os_pid)] do
       Lepton.Sys.shim("kill", [to_string(pid)])
     end

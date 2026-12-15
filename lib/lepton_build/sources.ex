@@ -15,7 +15,7 @@ defmodule LeptonBuild.Sources do
   @otp_url "https://builds.hex.pm/builds/otp/arm64/ubuntu-26.04"
 
   @alpine_mirror "https://dl-cdn.alpinelinux.org/alpine"
-  @alpine_branch "v3.24"
+  @alpine_branch "v3.25"
   # linux-lts rather than linux-virt: the same kernel, built with the
   # 802.11 stack and Wi-Fi drivers. The image keeps only the modules Lepton
   # uses (LeptonBuild.Image).
@@ -76,12 +76,12 @@ defmodule LeptonBuild.Sources do
                    |> Enum.map(&{"main", "linux-firmware-" <> &1})
 
   # Macs with Apple silicon (bare metal): the Asahi kernel, as postmarketOS
-  # builds it on the Alpine release Lepton uses (postmarketOS v26.06 is
-  # Alpine 3.24). 16K pages, Apple's drivers (NVMe, keyboard and trackpad,
+  # builds it on the Alpine release Lepton uses (postmarketOS v26.12 is
+  # Alpine 3.25). 16K pages, Apple's drivers (NVMe, keyboard and trackpad,
   # display, Wi-Fi, ...) and none of a VM's (virtio-gpu, virtio-scsi,
   # ISO 9660): the ISO carries it beside linux-lts, which VMs keep.
   @pmos_mirror "https://mirror.postmarketos.org/postmarketos"
-  @pmos_branch "v26.06"
+  @pmos_branch "v26.12"
   @asahi_kernel "linux-postmarketos-asahi"
   def asahi_kernel, do: @asahi_kernel
 
