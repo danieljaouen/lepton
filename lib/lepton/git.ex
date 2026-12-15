@@ -1528,7 +1528,8 @@ defmodule Lepton.Git.Config do
         _ -> %{}
       end
 
-    deep_merge(global(), local)
+    # (the session's ~/.gitconfig: Lepton's processes all have root's $HOME)
+    deep_merge(global(repo.home), local)
   end
 
   def get(cfg, section, key), do: cfg |> Map.get(section, %{}) |> Map.get(String.downcase(key))

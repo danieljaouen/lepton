@@ -1,9 +1,12 @@
 defmodule Lepton.Git.Repo do
-  @moduledoc "A repository on disk: worktree root and `.git` directory."
-  defstruct [:root, :git_dir]
+  @moduledoc """
+  A repository on disk: worktree root and `.git` directory, and the home
+  whose `~/.gitconfig` applies (the session's: nil, the process's `$HOME`).
+  """
+  defstruct [:root, :git_dir, :home]
 
   # (a submodule's, or a worktree's, .git is a file: "gitdir: PATH")
-  def open(root) do
+  def open(root, home \\ nil) do
     dot = Path.join(root, ".git")
 
     git_dir =
@@ -14,7 +17,7 @@ defmodule Lepton.Git.Repo do
         _ -> dot
       end
 
-    %__MODULE__{root: root, git_dir: git_dir}
+    %__MODULE__{root: root, git_dir: git_dir, home: home}
   end
 
   def init(root, branch \\ "main") do

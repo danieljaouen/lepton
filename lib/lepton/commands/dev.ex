@@ -192,7 +192,7 @@ defmodule Lepton.Commands.Dev do
   defp repo!(ctx) do
     case Git.root(ctx.cwd) do
       nil -> raise "not a git repository (or any of the parent directories): .git"
-      root -> Repo.open(root)
+      root -> Repo.open(root, Ctx.home(ctx))
     end
   end
 

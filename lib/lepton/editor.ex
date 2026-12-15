@@ -67,6 +67,8 @@ defmodule Lepton.Editor do
             macros: %{},
             # where they're kept across sessions (Lepton.Editor.Macros)
             macros_file: nil,
+            # where undo history is kept across sessions (Lepton.Editor.UndoFile), or nil
+            undo_dir: nil,
             macro_rec: nil,
             macro_pending: nil,
             last_macro: nil,
@@ -99,6 +101,8 @@ defmodule Lepton.Editor do
     "truncate-lines" => true,
     "show-whitespace" => false,
     "delete-trailing-whitespace-on-save" => true,
+    # undo history kept across sessions (Lepton.Editor.UndoFile), as undo-tree's
+    "undo-tree-auto-save-history" => true,
     "theme" => "monokai"
   }
 
@@ -132,6 +136,8 @@ defmodule Lepton.Editor do
     # The macros recorded in earlier sessions.
     file = Lepton.Editor.Macros.path(ctx)
     st = %{st | macros_file: file, macros: Lepton.Editor.Macros.load(file)}
+    # The undo history of files saved in earlier sessions.
+    st = %{st | undo_dir: if(vars["undo-tree-auto-save-history"] not in [nil, false], do: Lepton.Editor.UndoFile.dir(ctx))}
 
     files = if files == [], do: [nil], else: files
 
@@ -371,7 +377,8 @@ defmodule Lepton.Editor do
             Dired.buffer(path)
           else
             try do
-              Buffer.from_file(path)
+              b = Buffer.from_file(path)
+              if st.undo_dir, do: Lepton.Editor.UndoFile.load(st.undo_dir, b), else: b
             rescue
               e -> Buffer.new(Path.basename(path), "", path: path, meta: %{error: Exception.message(e)})
             end
@@ -2011,6 +2018,8 @@ defmodule Lepton.Editor do
 
     case result do
       {:ok, b} ->
+        # (its undo history, for the next time it's opened; a failure isn't the save's)
+        if st.undo_dir && b.kind == :file, do: Lepton.Editor.UndoFile.save(st.undo_dir, b)
         st = put_buf(st, b)
         st = if b.kind == :commit, do: Magit.commit_saved(st, b), else: st
         {:ok, if(b.id == win(st).buf, do: set_cursor(st, cursor(st)), else: st)}

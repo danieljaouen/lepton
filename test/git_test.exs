@@ -49,16 +49,25 @@ defmodule Lepton.GitTest do
   end
 
   @tag :dotfiles
-  test "aliases and identity from the user's gitconfig" do
+  test "aliases from the user's gitconfig; identity from the file it includes (~/.gitconfig.local)" do
     dir = tmp_dir("gitalias")
-    env = %{"HOME" => dotfiles_home()}
+    # The dotfiles' gitconfig, which includes .gitconfig.local (kept out
+    # of the dotfiles: the name and email are each machine's own).
+    home = tmp_dir("gitaliashome")
+    File.cp!(Path.join(dotfiles_home(), ".gitconfig"), Path.join(home, ".gitconfig"))
+    File.write!(Path.join(home, ".gitconfig.local"), "[user]\n\tname = Test Person\n\temail = test@example.com\n")
+    gitconfig = File.read!(Path.join(home, ".gitconfig"))
+    # (a dotfiles' own [user], after the include, would win over it)
+    File.write!(Path.join(home, ".gitconfig"), Regex.replace(~r/^\[user\][^\[]*/m, gitconfig, ""))
+    env = %{"HOME" => home}
+
     sh("git init && touch a && git add a && git ci -m aliased", cwd: dir, env: env)
     assert {out, 0} = sh("git st", cwd: dir, env: env)
     assert out =~ "On branch"
     assert {out, 0} = sh("git gl", cwd: dir, env: env)
     assert out =~ "aliased"
     c = Git.read_commit(Repo.open(dir), Git.head_sha(Repo.open(dir)))
-    assert c.author_email == "dcj24@cornell.edu"
+    assert {c.author_name, c.author_email} == {"Test Person", "test@example.com"}
   end
 
   test "branches, checkout and stash" do

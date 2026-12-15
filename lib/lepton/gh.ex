@@ -331,7 +331,7 @@ defmodule Lepton.GH do
 
   # PR N, or the open one for the current branch.
   defp find_pr(ctx, nwo, nil) do
-    repo = Lepton.Git.Repo.open(Lepton.Git.root(ctx.cwd))
+    repo = Lepton.Git.Repo.open(Lepton.Git.root(ctx.cwd), Lepton.Ctx.home(ctx))
     branch = Lepton.Git.current_branch(repo)
     [owner | _] = String.split(nwo, "/")
 

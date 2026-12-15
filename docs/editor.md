@@ -170,6 +170,21 @@ jumped from. Marks work as motions too: from the last line, `d'a`
 deletes up to banana's line. `mA` (a capital) marks a place in this
 file that `'A` finds from any other file; `:marks` lists them.
 
+### Undo, even after closing the file
+
+`u` undoes and `C-r` redoes up to 200 steps, and they outlast the
+session: saving a file keeps its history in
+`~/.local/state/le/undo/` (`$XDG_STATE_HOME/le/undo/`), as Vim's
+`undofile` and Spacemacs' undo-tree do, so the next time you open it,
+in a new `le` or after a reboot, `u` goes back through what you did
+before. That holds only while the file is as `le` last saved it: if
+another program (or `git checkout`) changed it since, it opens with
+no history, since the old steps no longer fit.
+
+The history holds text you deleted, so its files are readable by you
+alone. To keep none, put `(setq undo-tree-auto-save-history nil)` in
+your Spacemacs settings (`dotspacemacs/user-config`).
+
 ### Find and replace
 
 - In this file: `:%s/a/A/g` replaces every `a`.

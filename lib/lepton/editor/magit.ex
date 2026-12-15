@@ -36,7 +36,7 @@ defmodule Lepton.Editor.Magit do
   end
 
   defp render_status(st, root, expanded) do
-    repo = Git.Repo.open(root)
+    repo = Git.Repo.open(root, Lepton.Ctx.home(st.ctx))
     s = Git.status(repo)
     head = Git.head_summary(repo)
 
@@ -69,7 +69,7 @@ defmodule Lepton.Editor.Magit do
     case Git.root(Editor.api(st, :dir, nil)) do
       nil -> Editor.api(st, :error, "Not inside a Git repository")
       root ->
-        repo = Git.Repo.open(root)
+        repo = Git.Repo.open(root, Lepton.Ctx.home(st.ctx))
         lines = for c <- Git.log(repo, 200), do: "#{String.slice(c.sha, 0, 7)} #{String.pad_trailing(c.author_name, 16)} #{c.subject}"
         Editor.special_buffer(st, "magit-log: #{Path.basename(root)}", :log, Enum.join(lines, "\n"), %{root: root})
     end
@@ -79,7 +79,7 @@ defmodule Lepton.Editor.Magit do
     case Git.root(Editor.api(st, :dir, nil)) do
       nil -> Editor.api(st, :error, "Not inside a Git repository")
       root ->
-        text = Git.diff_text(Git.Repo.open(root), :unstaged)
+        text = Git.diff_text(Git.Repo.open(root, Lepton.Ctx.home(st.ctx)), :unstaged)
         Editor.special_buffer(st, "magit-diff: #{Path.basename(root)}", :log, if(text == "", do: "(no unstaged changes)", else: text), %{root: root})
     end
   end
@@ -120,7 +120,7 @@ defmodule Lepton.Editor.Magit do
   def action(st, action) do
     b = Editor.buf(st)
     root = b.meta[:root]
-    repo = root && Git.Repo.open(root)
+    repo = root && Git.Repo.open(root, Lepton.Ctx.home(st.ctx))
     {section, path} = at_point(st)
 
     result =
@@ -232,7 +232,7 @@ defmodule Lepton.Editor.Magit do
     if message == "" do
       Editor.api(st, :error, "Aborting commit due to empty commit message")
     else
-      repo = Git.Repo.open(b.meta.repo_root)
+      repo = Git.Repo.open(b.meta.repo_root, Lepton.Ctx.home(st.ctx))
 
       case Git.commit(repo, message, amend: b.meta[:amend] || false) do
         {:ok, sha} -> Editor.api(st, :msg, "[#{Git.current_branch(repo)} #{String.slice(sha, 0, 7)}] #{message |> String.split("\n") |> hd()}")
@@ -261,7 +261,7 @@ defmodule Lepton.Editor.Magit do
   defp remote_opts(st), do: [home: Lepton.Ctx.home(st.ctx), env: st.ctx.env]
 
   defp checkout(st, branch) do
-    repo = Git.Repo.open(Editor.buf(st).meta.root)
+    repo = Git.Repo.open(Editor.buf(st).meta.root, Lepton.Ctx.home(st.ctx))
 
     case Git.checkout(repo, branch) do
       :ok -> refresh(st) |> Editor.api(:msg, "Switched to branch '#{branch}'")
@@ -270,7 +270,7 @@ defmodule Lepton.Editor.Magit do
   end
 
   defp create_branch(st, branch) do
-    repo = Git.Repo.open(Editor.buf(st).meta.root)
+    repo = Git.Repo.open(Editor.buf(st).meta.root, Lepton.Ctx.home(st.ctx))
 
     with :ok <- Git.create_branch(repo, branch), :ok <- Git.checkout(repo, branch) do
       refresh(st) |> Editor.api(:msg, "Switched to a new branch '#{branch}'")

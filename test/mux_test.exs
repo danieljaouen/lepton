@@ -630,7 +630,8 @@ defmodule Lepton.MuxTest do
 
       try do
         ctx = %Lepton.Ctx{cwd: tmp_dir("muxstatus"), env: %{"HOME" => tmp_dir("statushome2"), "NO_COLOR" => "1"}, user: "root"}
-        {:ok, pid} = DynamicSupervisor.start_child(Lepton.SessionSupervisor, {Lepton.Mux.Server, name: "st#{System.unique_integer([:positive])}", ctx: ctx, size: {24, 80}, command: "read"})
+        # (a short name: "<st123> " fits status-left-length's 10 columns, which cut a longer one)
+        {:ok, pid} = DynamicSupervisor.start_child(Lepton.SessionSupervisor, {Lepton.Mux.Server, name: "st#{rem(System.unique_integer([:positive]), 1000)}", ctx: ctx, size: {24, 80}, command: "read"})
 
         # The themepack look (nothing set): the battery's charge on the right.
         {:ok, tty} = Lepton.TTY.start(backend: {TestTerm, {self(), {24, 80}}}, name: "mux status test")

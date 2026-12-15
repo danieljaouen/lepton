@@ -130,6 +130,11 @@ systemd unit types; `svc edit NAME` opens one) are in systemd mode:
   and its keys (`a ["I", "-", " ", "ESC", "j"]`; a newline in a key is written `\n`,
   so each macro stays on its line). Edit it to change or
   remove one.
+- `~/.local/state/le/undo/` (`$XDG_STATE_HOME/le/undo/`): each saved
+  file's undo history (200 steps), so `u` works after the file was
+  closed and opened again, while the file is unchanged since; private
+  to you (mode 600). `(setq undo-tree-auto-save-history nil)` keeps
+  none.
 
 ## SEE ALSO
 
