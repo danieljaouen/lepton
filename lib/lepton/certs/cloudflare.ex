@@ -84,7 +84,7 @@ defmodule Lepton.Certs.Cloudflare do
       :ssl.start()
       url = base <> path
       headers = [{~c"authorization", String.to_charlist("Bearer " <> token)}]
-      ssl = if url =~ ~r{^https://(127\.0\.0\.1|localhost)}, do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
+      ssl = if url =~ ~r{^https://(127\.0\.0\.1|localhost)}, do: Lepton.Git.Remote.ssl_opts(insecure: true), else: Lepton.Git.Remote.ssl_opts([])
 
       req =
         if body,

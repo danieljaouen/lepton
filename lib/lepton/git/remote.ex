@@ -132,13 +132,21 @@ defmodule Lepton.Git.Remote do
     end
   end
 
+  @doc """
+  TLS client options for every connection Lepton makes: the certificate
+  checked (unless `opts[:insecure]`), and post-quantum key exchange
+  (`Lepton.PostQuantum`) either way.
+  """
   def ssl_opts(opts) do
-    if opts[:insecure] do
-      [verify: :verify_none]
-    else
-      # (and Lepton's local CA, for development certificates: Lepton.Certs)
-      [verify: :verify_peer, cacerts: cacerts() ++ Lepton.Certs.extra_cacerts(), depth: 10, customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]]
-    end
+    check =
+      if opts[:insecure] do
+        [verify: :verify_none]
+      else
+        # (and Lepton's local CA, for development certificates: Lepton.Certs)
+        [verify: :verify_peer, cacerts: cacerts() ++ Lepton.Certs.extra_cacerts(), depth: 10, customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]]
+      end
+
+    check ++ Lepton.PostQuantum.tls_opts()
   end
 
   defp cacerts do

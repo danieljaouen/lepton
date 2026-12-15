@@ -7,6 +7,11 @@ gets `http://`. HTTPS certificates are verified against the system's
 certificate authorities, and Lepton's own (the one `cert local` and
 `httpd` sign with).
 
+Over TLS 1.3 the key exchange is post-quantum, `X25519MLKEM768`
+(ML-KEM-768 with X25519, as current browsers offer it), with a server
+that supports it, and X25519 with one that doesn't; `-k` changes only
+the certificate check.
+
 A download is written to its file as it arrives, so a large one (an
 ISO) needn't fit in memory, and it may take as long as it needs.
 Binary output (a NUL byte, or bytes that aren't UTF-8) is not printed

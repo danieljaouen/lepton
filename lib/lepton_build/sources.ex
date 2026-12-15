@@ -388,7 +388,7 @@ defmodule LeptonBuild.Sources do
   end
 
   def http_get!(url) do
-    ssl = [verify: :verify_peer, cacerts: :public_key.cacerts_get(), customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]]
+    ssl = [verify: :verify_peer, cacerts: :public_key.cacerts_get(), customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]] ++ Lepton.PostQuantum.tls_opts()
 
     case :httpc.request(:get, {String.to_charlist(url), []}, [ssl: ssl, timeout: 600_000], body_format: :binary) do
       {:ok, {{_, 200, _}, _headers, body}} -> body

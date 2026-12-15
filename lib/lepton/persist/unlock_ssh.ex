@@ -59,7 +59,7 @@ defmodule Lepton.Persist.UnlockSSH do
     :ssh.start()
 
     with {:ok, key} <- host_key(h) do
-      :ssh.daemon(opts[:port] || port(h),
+      :ssh.daemon(opts[:port] || port(h), [
         key_cb: {__MODULE__.Keys, header: h, host_key: key},
         auth_methods: ~c"publickey",
         ssh_cli: {__MODULE__.Channel, [header: h, parent: parent]},
@@ -70,7 +70,7 @@ defmodule Lepton.Persist.UnlockSSH do
         max_sessions: 4,
         connectfun: fn user, {ip, _}, _ -> Logger.info("unlock: #{user} from #{:inet.ntoa(ip)}") end,
         failfun: fn user, {ip, _}, _ -> Logger.info("unlock: refused #{user} from #{:inet.ntoa(ip)}") end
-      )
+      ] ++ Lepton.PostQuantum.ssh_opts())
     else
       :error -> {:error, "the unlock server's host key can't be read"}
     end

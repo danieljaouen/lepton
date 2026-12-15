@@ -507,7 +507,7 @@ defmodule Lepton.Certs do
   defp request(s, method, url, body \\ nil) do
     :inets.start()
     :ssl.start()
-    ssl = if url =~ ~r{^https://(127\.0\.0\.1|localhost)}, do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
+    ssl = if url =~ ~r{^https://(127\.0\.0\.1|localhost)}, do: Lepton.Git.Remote.ssl_opts(insecure: true), else: Lepton.Git.Remote.ssl_opts([])
     req = if body, do: {String.to_charlist(url), [], ~c"application/jose+json", body}, else: {String.to_charlist(url), []}
 
     case :httpc.request(method, req, [ssl: ssl, timeout: 30_000] ++ s.http, [body_format: :binary], Lepton.Proxy.httpc_profile(url)) do

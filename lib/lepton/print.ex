@@ -117,7 +117,7 @@ defmodule Lepton.Print do
     :ssl.start()
 
     # Printers' certificates are their own (self-signed).
-    case :httpc.request(:post, {String.to_charlist(url), [], ~c"application/ipp", IPP.encode(req)}, [ssl: [verify: :verify_none], timeout: timeout, connect_timeout: 10_000], body_format: :binary) do
+    case :httpc.request(:post, {String.to_charlist(url), [], ~c"application/ipp", IPP.encode(req)}, [ssl: Lepton.Git.Remote.ssl_opts(insecure: true), timeout: timeout, connect_timeout: 10_000], body_format: :binary) do
       {:ok, {{_, 200, _}, _, body}} -> IPP.decode(body)
       {:ok, {{_, code, reason}, _, _}} -> {:error, "HTTP #{code} #{reason}"}
       {:error, reason} -> {:error, reason}

@@ -71,7 +71,7 @@ defmodule Lepton.SSHD do
       log = opts[:log]
       say = fn line -> Logger.info("sshd: " <> line); if log, do: send(log, {:sshd_log, line}) end
 
-      :ssh.daemon(port,
+      :ssh.daemon(port, [
         key_cb: {Lepton.SSHD.Keys, host_key: key, home: opts[:home], say: say},
         # Public keys only: no password, no keyboard-interactive.
         auth_methods: ~c"publickey",
@@ -89,7 +89,7 @@ defmodule Lepton.SSHD do
         connectfun: fn user, {ip, _port}, method -> say.("accepted #{method} for #{user} from #{:inet.ntoa(ip)}") end,
         failfun: fn user, {ip, _port}, _reason -> say.("refused #{user} from #{:inet.ntoa(ip)}") end,
         disconnectfun: fn _reason -> :ok end
-      )
+      ] ++ Lepton.PostQuantum.ssh_opts())
     end
   end
 

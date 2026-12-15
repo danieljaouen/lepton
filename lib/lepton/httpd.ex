@@ -246,7 +246,7 @@ defmodule Lepton.HTTPD do
         end
 
     :ssl.listen(cfg.tls_port, [:binary, active: false, packet: :raw, packet_size: @max_head, reuseaddr: true, versions: [:"tlsv1.3", :"tlsv1.2"],
-      alpn_preferred_protocols: ["http/1.1"], sni_fun: sni] ++ fallback)
+      alpn_preferred_protocols: ["http/1.1"], sni_fun: sni] ++ Lepton.PostQuantum.tls_opts() ++ fallback)
   end
 
   defp cert_opts(name), do: [certfile: String.to_charlist(Path.join(Certs.dir(), name <> ".crt")), keyfile: String.to_charlist(Path.join(Certs.dir(), name <> ".key"))]

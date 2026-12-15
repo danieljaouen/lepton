@@ -311,7 +311,7 @@ defmodule Lepton.SSH do
       quiet_mode: true,
       disconnectfun: &quiet/1,
       connect_timeout: opts[:timeout] || 20_000
-    ]
+    ] ++ Lepton.PostQuantum.ssh_opts()
 
     # Every other way ends at a port on 127.0.0.1 (OTP's ssh hangs when
     # handed a connected socket, so it always connects by address).
@@ -384,7 +384,7 @@ defmodule Lepton.SSH do
     end
 
     with {_, algs} when is_list(algs) <- List.keyfind(info, :algorithms, 0) do
-      v.("kex: algorithm: #{algs[:kex]}")
+      v.("kex: algorithm: #{algs[:kex]}#{if Lepton.PostQuantum.post_quantum?(algs[:kex]), do: " (post-quantum)", else: ""}")
       v.("kex: host key algorithm: #{algs[:hkey]}")
       v.("kex: server->client cipher: #{algs[:decrypt]} MAC: #{mac(algs[:recv_mac])} compression: #{algs[:decompress]}")
       v.("kex: client->server cipher: #{algs[:encrypt]} MAC: #{mac(algs[:send_mac])} compression: #{algs[:compress]}")
@@ -729,7 +729,7 @@ defmodule Lepton.SSH do
         private = [host: host, keys: [], known: [], strict: "scan", ask: nil, caller: self()]
         opts = [user: ~c"lepton-keyscan", key_cb: {KeyCb, private}, user_interaction: false, silently_accept_hosts: false,
                 save_accepted_host: false, quiet_mode: true, disconnectfun: &quiet/1, connect_timeout: timeout,
-                preferred_algorithms: [public_key: [alg]]]
+                preferred_algorithms: [public_key: [alg]]] ++ Lepton.PostQuantum.ssh_opts()
 
         _ = :ssh.connect(String.to_charlist(host), port, opts, timeout)
 

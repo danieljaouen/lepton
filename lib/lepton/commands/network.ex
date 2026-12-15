@@ -718,7 +718,7 @@ defmodule Lepton.Commands.Network do
   defp curl(url, dest, opts, ctx) do
     :inets.start()
     :ssl.start()
-    ssl = if opts["k"], do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
+    ssl = if opts["k"], do: Lepton.Git.Remote.ssl_opts(insecure: true), else: Lepton.Git.Remote.ssl_opts([])
     method =
       cond do
         opts["I"] -> :head

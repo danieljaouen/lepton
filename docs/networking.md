@@ -99,6 +99,31 @@ HTTPS in front of a Phoenix app, with certificates from `cert`: see
 [the web server](web.html). Run it as a
 [service](services.html#httpd) to keep it running in the background.
 
+## Post-quantum encryption
+
+Every encrypted connection Lepton makes or accepts uses post-quantum key
+exchange first: ML-KEM-768 (FIPS 203) combined with X25519, so it is as
+strong as the stronger of the two. Traffic recorded today stays private
+even from a future quantum computer that breaks X25519 ("harvest now,
+decrypt later").
+
+- **TLS 1.3**, `X25519MLKEM768` (what Firefox, Chrome and Cloudflare
+  use): `curl`, `wget`, git over HTTPS, `gh`, mail, IRC, the radio,
+  package and app downloads, and [httpd](web.html#https).
+- **SSH**, `mlkem768x25519-sha256` (OpenSSH 10's default): `ssh`, `scp`,
+  `sftp`, `rsync`, `sshfs`, git over SSH, [sshd](ssh.html#logging-in-to-lepton)
+  and the disk-unlock server. `ssh -v` names the exchange a connection
+  used.
+
+A server without it gets the classical exchange it has (X25519), as
+before. Firefox (an [app](apps.html)) has its own TLS, with the same
+`X25519MLKEM768` on by default.
+
+Wi-Fi itself has no post-quantum mode yet. WPA2, which Lepton joins,
+uses no public-key cryptography at all: its key comes from the passphrase
+and the network's name, so a long, random passphrase is what protects it.
+TLS and SSH, above, protect a connection all the way to the server.
+
 ## Wi-Fi
 
 Lepton joins WPA2 and open Wi-Fi networks, with the kernel's 802.11 stack

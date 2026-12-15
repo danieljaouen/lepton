@@ -74,6 +74,23 @@ defmodule Lepton.SSHDTest do
     assert {:ok, conn, _} = connect(ctx)
     assert :ssh.connection_info(conn, [:algorithms])[:algorithms][:kex] == :"mlkem768x25519-sha256"
     SSH.close(conn)
+
+    # Set by Lepton (Lepton.PostQuantum), first, whatever the runtime's defaults.
+    assert hd(:ssh.chk_algos_opts(Lepton.PostQuantum.ssh_opts())[:kex]) == :"mlkem768x25519-sha256"
+    v = self()
+    assert {:ok, conn, _} = SSH.connect("alice@127.0.0.1", home: ctx.client, port: ctx.port, strict: "no", verbose: &send(v, {:v, &1}))
+    assert_received {:v, "kex: algorithm: mlkem768x25519-sha256 (post-quantum)"}
+    SSH.close(conn)
+  end
+
+  test "a server without post-quantum key exchange: the classical one, as before", ctx do
+    {:ok, key} = SSHD.host_key(Path.join(ctx.state, "ssh/ssh_host_ed25519_key"))
+    {:ok, old} = :ssh.daemon(0, key_cb: {Lepton.SSHD.Keys, host_key: key, home: fn _ -> ctx.homes end, say: fn _ -> :ok end},
+      auth_methods: ~c"publickey", preferred_algorithms: [kex: [:"curve25519-sha256"]])
+    on_exit(fn -> :ssh.stop_daemon(old) end)
+    {:ok, info} = :ssh.daemon_info(old)
+    assert {:ok, [scanned]} = SSH.scan("127.0.0.1", info[:port])
+    assert SSH.blob(scanned) == SSH.blob(SSH.public(key))
   end
 
   test "passwords never work, and neither do other keys, other accounts or a writable authorized_keys", ctx do

@@ -454,6 +454,35 @@ defmodule Lepton.HTTPDTest do
     assert location == "https://app.test:#{https}/a?b"
   end
 
+  # X25519MLKEM768, as Firefox and Chrome offer it, from Lepton's clients
+  # too (curl, git, mail...: Lepton.Git.Remote.ssl_opts/1); a client or a
+  # server without it gets X25519, as before.
+  test "HTTPS key exchange is post-quantum (X25519MLKEM768), classical with a peer without it" do
+    {:ok, "pq.test"} = Certs.self_signed(["pq.test"])
+    %{https: https} = start(%HTTPD{tls_port: 0, sites: []})
+    group = fn opts ->
+      {:ok, s} = :ssl.connect(~c"127.0.0.1", https, [server_name_indication: ~c"pq.test"] ++ opts, 5000)
+      {:ok, [selected_group: g]} = :ssl.connection_information(s, [:selected_group])
+      :ssl.close(s)
+      g
+    end
+
+    assert group.(Lepton.Git.Remote.ssl_opts(insecure: true)) == :x25519mlkem768
+    assert group.(verify: :verify_none, supported_groups: [:x25519, :secp256r1]) == :x25519
+    assert Lepton.PostQuantum.post_quantum?(:x25519mlkem768) and not Lepton.PostQuantum.post_quantum?(:x25519)
+
+    {:ok, l} = :ssl.listen(0, [certfile: ~c"#{Path.join(Certs.dir(), "pq.test.crt")}", keyfile: ~c"#{Path.join(Certs.dir(), "pq.test.key")}",
+      supported_groups: [:x25519], reuseaddr: true])
+    {:ok, {_, port}} = :ssl.sockname(l)
+    parent = self()
+    spawn_link(fn -> {:ok, t} = :ssl.transport_accept(l); {:ok, s} = :ssl.handshake(t); send(parent, :done); Process.sleep(500); :ssl.close(s) end)
+    {:ok, s} = :ssl.connect(~c"127.0.0.1", port, Lepton.Git.Remote.ssl_opts(insecure: true), 5000)
+    assert {:ok, [selected_group: :x25519]} = :ssl.connection_information(s, [:selected_group])
+    assert_receive :done, 5000
+    :ssl.close(s)
+    :ssl.close(l)
+  end
+
   # `httpd -s 443` before any certificate is kept: one is made from the
   # local CA for this machine, so https://127.0.0.1 and localhost work
   # (Lepton's curl trusts the CA), where TLS used to fail ("illegal parameter").

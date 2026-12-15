@@ -195,7 +195,7 @@ defmodule Mix.Tasks.Lepton.Publish do
         do: {String.to_charlist(url), headers, String.to_charlist(type), body},
         else: {String.to_charlist(url), headers}
 
-    ssl = [verify: :verify_peer, cacerts: :public_key.cacerts_get(), customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]]
+    ssl = [verify: :verify_peer, cacerts: :public_key.cacerts_get(), customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]] ++ Lepton.PostQuantum.tls_opts()
 
     case :httpc.request(method, request, [ssl: ssl, timeout: 900_000], body_format: :binary) do
       {:ok, {{_, status, _}, _, ""}} -> {status, nil}

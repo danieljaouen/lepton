@@ -81,7 +81,7 @@ defmodule Lepton.IRC.Client do
     tcp = [:binary, packet: :line, active: :once, recbuf: 65536, buffer: 65536, send_timeout: 15_000]
     host_c = String.to_charlist(host)
 
-    ssl = if opts.insecure, do: [verify: :verify_none], else: Lepton.Git.Remote.ssl_opts([])
+    ssl = if opts.insecure, do: Lepton.Git.Remote.ssl_opts(insecure: true), else: Lepton.Git.Remote.ssl_opts([])
     # (more authorities to trust: DER certificates)
     ssl = if opts[:cacerts], do: Keyword.update(ssl, :cacerts, opts[:cacerts], &(&1 ++ opts[:cacerts])), else: ssl
 

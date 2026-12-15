@@ -15,6 +15,13 @@ refused.
 In an interactive session the remote side gets a terminal that follows
 window resizes. Type `~.` at the start of a line to disconnect.
 
+The key exchange is post-quantum first: `mlkem768x25519-sha256`
+(ML-KEM-768 with X25519, OpenSSH 10's default), with a server that
+offers it; otherwise the classical exchange the server has
+(`curve25519-sha256`). `ssh -v` names the one used, marked
+"(post-quantum)" when it is. `scp`, `sftp`, `rsync`, `sshfs` and git
+over SSH connect the same way.
+
 ## OPTIONS
 
 - `-p PORT`: connect to PORT (default 22).
