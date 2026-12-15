@@ -108,6 +108,19 @@ defmodule Lepton.CurlTest do
     assert {_, 23} = sh("curl -O http://127.0.0.1:#{port}/", cwd: dir)
   end
 
+  test "curl -w prints the status and size after the transfer; --output FILE as --output=FILE" do
+    port = server()
+    dir = tmp_dir("curlw")
+    assert {"200 6 hello.txt\n", 0} = sh(~s(curl -s --output hello.txt -w "%{http_code} %{size_download} hello.txt\\n" http://127.0.0.1:#{port}/text), cwd: dir)
+    assert File.read!(Path.join(dir, "hello.txt")) == "hello\n"
+    assert {"404\n", 22} = sh(~s(curl -s -o /dev/null --write-out "%{http_code}\\n" http://127.0.0.1:#{port}/missing), cwd: dir)
+    assert {"hello\n100%", 0} = sh(~s(curl -s -w "100%%" http://127.0.0.1:#{port}/text))
+    # No answer at all: 000, as curl.
+    assert {out, 7} = sh(~s(curl -s -w "[%{http_code}]" http://127.0.0.1:1/ 2>/dev/null))
+    assert out == "[000]"
+    assert Lepton.Commands.Network.curl_write_out("%{nope}\\t%{http_code}", %{"http_code" => 301}) == "\t301"
+  end
+
   test "redirects: followed with -L only, as curl; wget follows them" do
     port = server()
     assert {"", 0} = sh("curl -s http://127.0.0.1:#{port}/latest/lepton.iso")

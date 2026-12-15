@@ -39,6 +39,13 @@ To save to a file by default, use `wget`.
   `socks5h://`, ...) instead of the configured one.
 - `--noproxy=HOSTS`: reach these hosts directly (`*` for all).
 - `-L`, `--location`: follow redirects.
+- `-w FORMAT`, `--write-out=FORMAT`: after the transfer, print FORMAT
+  on standard output, with `%{http_code}` (`000` when no answer came),
+  `%{size_download}`, `%{content_type}` and `%{url_effective}` filled
+  in; `\n` and `\t` are a newline and a tab, `%%` a `%`.
+
+Options that take a value take it as the next argument too
+(`--output FILE`, as `--output=FILE`).
 
 ## PROXIES
 
@@ -60,6 +67,7 @@ connects anyway), 52 the server sent nothing, 56 receiving failed.
     curl https://trylepton.app/
     curl -o page.html https://example.com/
     curl -I https://github.com/
+    curl -s -o /dev/null -w "%{http_code}\n" https://trylepton.app/
     curl -LO https://github.com/danieljaouen/lepton.iso/releases/latest/download/lepton.iso
     curl -sL https://example.com/file.tar.gz | tar xz
     curl -X PUT -H "Content-Type: application/json" -d '{"on":true}' http://127.0.0.1:8080/api

@@ -269,4 +269,15 @@ defmodule Lepton.TouchBarTest do
     assert Kmod.modules_for("of:NpanelT(null)Capple,j293-summitCapple,summit", table) == ["panel_summit"]
     assert Kmod.modules_for("of:NpmicT(null)Capple,sera-pmicCapple,spmi-nvmem", table) == ["apple_nvmem_spmi"]
   end
+
+  test "auxiliary devices: the proxy for a GPIO the speaker amplifiers share (Linux 7.x), without which they never start" do
+    sys = tmp_dir("auxbus")
+    proxy = Path.join(sys, "auxiliary/devices/gpiolib_shared.proxy.0")
+    File.mkdir_p!(proxy)
+    File.write!(Path.join(proxy, "uevent"), "MODALIAS=auxiliary:gpiolib_shared.proxy\n")
+
+    assert Kmod.device_aliases(sys) == ["auxiliary:gpiolib_shared.proxy"]
+    table = Kmod.parse_aliases("alias auxiliary:gpiolib_shared.proxy gpio_shared_proxy\nalias auxiliary:reset.gpio reset_gpio\n")
+    assert Kmod.modules_for("auxiliary:gpiolib_shared.proxy", table) == ["gpio_shared_proxy"]
+  end
 end

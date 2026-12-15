@@ -38,10 +38,7 @@ defmodule Lepton.ImageMagick do
     p = prefix()
     modules = Path.wildcard(Path.join(p, "usr/lib/ImageMagick-*/modules-*")) |> List.first() || ""
     config = Path.wildcard(Path.join(p, "etc/ImageMagick-*")) |> List.first() || ""
-    fonts = Path.join(p, "etc/fonts/lepton.conf")
-    if not File.exists?(fonts), do: Apps.fonts_conf(p)
-    types = Path.join(p, "etc/ImageMagick-lepton")
-    if not File.exists?(Path.join(types, "type.xml")), do: type_map(p)
+    {fonts, types} = generated(p, ctx)
 
     ctx.env
     |> Map.merge(%{
@@ -115,8 +112,28 @@ defmodule Lepton.ImageMagick do
     {"Courier-New", "DejaVuSansMono"}
   ]
 
+  # Its fonts' settings and type map, which the app's setup writes (as
+  # root); in an app installed without them (by Lepton 1.130 and before,
+  # an update), written in the user's cache instead, where they may be.
+  defp generated(p, ctx) do
+    fonts = Path.join(p, "etc/fonts/lepton.conf")
+    types = Path.join(p, "etc/ImageMagick-lepton")
+    if not File.exists?(fonts), do: Apps.fonts_conf(p)
+    if not File.exists?(Path.join(types, "type.xml")), do: type_map(p)
+
+    if File.exists?(fonts) and File.exists?(Path.join(types, "type.xml")) do
+      {fonts, types}
+    else
+      own = Path.join([Lepton.Ctx.home(ctx), ".cache/lepton/imagemagick"])
+      {own_fonts, own_types} = {Path.join(own, "fonts.conf"), Path.join(own, "types")}
+      if not File.exists?(fonts) and not File.exists?(own_fonts), do: Apps.fonts_conf(p, own_fonts)
+      if not File.exists?(Path.join(types, "type.xml")) and not File.exists?(Path.join(own_types, "type.xml")), do: type_map(p, own_types)
+      {if(File.exists?(fonts), do: fonts, else: own_fonts), if(File.exists?(Path.join(types, "type.xml")), do: types, else: own_types)}
+    end
+  end
+
   @doc false
-  def type_map(p) do
+  def type_map(p, out \\ nil) do
     dir = Path.join(p, "usr/share/fonts/dejavu")
 
     types =
@@ -128,9 +145,10 @@ defmodule Lepton.ImageMagick do
         ~s(  <type name="#{full}" fullname="#{full}" family="#{family}" style="normal" stretch="normal" weight="#{weight}" glyphs="#{glyphs}"/>\n)
       end
 
-    out = Path.join(p, "etc/ImageMagick-lepton")
-    File.mkdir_p!(out)
-    File.write(Path.join(out, "type.xml"), [~s(<?xml version="1.0" encoding="UTF-8"?>\n<typemap>\n), types, "</typemap>\n"])
+    out = out || Path.join(p, "etc/ImageMagick-lepton")
+
+    with :ok <- File.mkdir_p(out),
+         do: File.write(Path.join(out, "type.xml"), [~s(<?xml version="1.0" encoding="UTF-8"?>\n<typemap>\n), types, "</typemap>\n"])
   end
 
   defp loop(port, os_pid, ctx) do

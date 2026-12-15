@@ -599,8 +599,9 @@ defmodule Lepton.Commands.Network do
   defp pad_even(b) when rem(byte_size(b), 2) == 1, do: b <> <<0>>
   defp pad_even(b), do: b
 
-  defcmd "curl", "transfer a URL (HTTP/HTTPS)", usage: "curl [-L] [-o FILE | -O] [-I] [-s] [-k] [-d DATA] [-H HEADER]... [-X METHOD] [-m SECONDS] [-x PROXY] URL" do
-    {opts, urls} = getopt(args, "o:OIsLkX:H:d:x:m:")
+  defcmd "curl", "transfer a URL (HTTP/HTTPS)", usage: "curl [-L] [-o FILE | -O] [-I] [-s] [-k] [-d DATA] [-H HEADER]... [-X METHOD] [-m SECONDS] [-x PROXY] [-w FORMAT] URL" do
+    args = curl_long_values(args)
+    {opts, urls} = getopt(args, "o:OIsLkX:H:d:x:m:w:")
 
     opts =
       opts
@@ -609,6 +610,8 @@ defmodule Lepton.Commands.Network do
       |> Map.put("H", curl_headers(args))
       |> Map.put("m", opts["m"] || opts["max-time"])
       |> Map.put("X", opts["X"] || opts["request"])
+      |> Map.put("d", opts["d"] || opts["data"])
+      |> Map.put("w", opts["w"] || opts["write-out"])
 
     case urls do
       [url | _] ->
@@ -646,6 +649,32 @@ defmodule Lepton.Commands.Network do
           max(status, curl(url, dest, curl_opts, ctx))
         end)
     end
+  end
+
+  @curl_long_values ~w(output header request max-time proxy noproxy data write-out)
+
+  @doc false
+  # `--output FILE` as `--output=FILE` (curl takes both).
+  def curl_long_values(["--" <> long, v | rest]) when long in @curl_long_values, do: ["--#{long}=#{v}" | curl_long_values(rest)]
+  def curl_long_values([a | rest]), do: [a | curl_long_values(rest)]
+  def curl_long_values([]), do: []
+
+  @doc false
+  # -w FORMAT, after the transfer: %{http_code}, %{size_download},
+  # %{content_type}, %{url_effective}; \n and \t; %% for a %.
+  def curl_write_out(format, info) do
+    format
+    |> String.replace(~r/%\{(\w+)\}|%%|\\n|\\t|\\r/, fn
+      "%%" -> "%"
+      "\\n" -> "\n"
+      "\\t" -> "\t"
+      "\\r" -> "\r"
+      "%{" <> name -> to_string(Map.get(info, String.trim_trailing(name, "}"), ""))
+    end)
+  end
+
+  defp write_out(ctx, opts, info) do
+    if is_binary(opts["w"]), do: IO.write(ctx, curl_write_out(opts["w"], info))
   end
 
   @doc false
@@ -724,39 +753,52 @@ defmodule Lepton.Commands.Network do
     result = fn -> :httpc.request(method, req, http, [body_format: :binary] ++ stream, Lepton.Proxy.httpc_profile(url, env)) end
     result = if path, do: Lepton.Users.own_new(ctx, path, result), else: result.()
 
+    info = %{"url_effective" => url, "http_code" => "000", "size_download" => 0, "content_type" => ""}
+
     case result do
       {:ok, :saved_to_file} ->
-        unless opts["s"], do: IO.err(ctx, "saved #{File.stat!(path).size} bytes to #{dest}")
+        # (httpc streams 200s only to the file)
+        size = File.stat!(path).size
+        unless opts["s"], do: IO.err(ctx, "saved #{size} bytes to #{dest}")
+        write_out(ctx, opts, %{info | "http_code" => 200, "size_download" => size})
         0
 
       {:ok, {{_, code, reason}, hdrs, body}} ->
         status = if code < 400, do: 0, else: 22
-
-        cond do
-          opts["I"] ->
-            IO.puts(ctx, "HTTP/1.1 #{code} #{reason}")
-            for {k, v} <- hdrs, do: IO.puts(ctx, "#{k}: #{v}")
-            status
-
-          path ->
-            Lepton.Users.own_new(ctx, path, fn -> File.write!(path, body) end)
-            unless opts["s"], do: IO.err(ctx, "saved #{byte_size(body)} bytes to #{dest}")
-            status
-
-          # (binary on the terminal would garble it, or end a tmux session: as curl, refuse)
-          Lepton.TTY.tty?(ctx.stdout) and opts["o"] != "-" and binary?(body) ->
-            IO.err(ctx, "curl: binary output can mess up your terminal: save it with -o FILE (or -O), or use \"-o -\" to print it anyway")
-            23
-
-          true ->
-            IO.write(ctx, body)
-            status
-        end
+        type = Enum.find_value(hdrs, "", fn {k, v} -> if String.downcase(to_string(k)) == "content-type", do: to_string(v) end)
+        info = %{info | "http_code" => code, "size_download" => byte_size(body), "content_type" => type}
+        out = curl_result(ctx, opts, path, dest, code, reason, hdrs, body, status)
+        write_out(ctx, opts, info)
+        out
 
       {:error, e} ->
         {code, msg} = curl_error(e)
         IO.err(ctx, "curl: (#{code}) #{msg}")
+        write_out(ctx, opts, info)
         code
+    end
+  end
+
+  defp curl_result(ctx, opts, path, dest, code, reason, hdrs, body, status) do
+    cond do
+      opts["I"] ->
+        IO.puts(ctx, "HTTP/1.1 #{code} #{reason}")
+        for {k, v} <- hdrs, do: IO.puts(ctx, "#{k}: #{v}")
+        status
+
+      path ->
+        Lepton.Users.own_new(ctx, path, fn -> File.write!(path, body) end)
+        unless opts["s"], do: IO.err(ctx, "saved #{byte_size(body)} bytes to #{dest}")
+        status
+
+      # (binary on the terminal would garble it, or end a tmux session: as curl, refuse)
+      Lepton.TTY.tty?(ctx.stdout) and opts["o"] != "-" and binary?(body) ->
+        IO.err(ctx, "curl: binary output can mess up your terminal: save it with -o FILE (or -O), or use \"-o -\" to print it anyway")
+        23
+
+      true ->
+        IO.write(ctx, body)
+        status
     end
   end
 

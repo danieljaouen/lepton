@@ -632,6 +632,11 @@ defmodule Lepton.Apps do
 
   defp setup("postgresql", _prefix), do: Lepton.Postgres.prepare()
 
+  # (its fonts, and the names PostScript and Windows give them: Lepton.ImageMagick)
+  defp setup("imagemagick", prefix) do
+    with :ok <- fonts_conf(prefix), do: Lepton.ImageMagick.type_map(prefix)
+  end
+
   # (Compose and Buildx where the CLI looks for them)
   defp setup("docker", prefix), do: Lepton.Docker.plugins(prefix)
 
@@ -842,7 +847,9 @@ defmodule Lepton.Apps do
   end
 
   @doc false
-  def fonts_conf(prefix) do
+  # (`file`: where it goes, the app's etc/fonts/lepton.conf unless another)
+  def fonts_conf(prefix, file \\ nil) do
+    file = file || Path.join(prefix, "etc/fonts/lepton.conf")
     conf = """
     <?xml version="1.0"?>
     <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
@@ -861,8 +868,7 @@ defmodule Lepton.Apps do
     </fontconfig>
     """
 
-    File.mkdir_p!(Path.join(prefix, "etc/fonts"))
-    File.write(Path.join(prefix, "etc/fonts/lepton.conf"), conf)
+    with :ok <- File.mkdir_p(Path.dirname(file)), do: File.write(file, conf)
   end
 
   defp run(prefix, exe, args, env) do

@@ -102,11 +102,15 @@ defmodule Lepton.Kmod do
   # spmi: a Mac's PMIC, whose nvmem cells (apple_nvmem_spmi) the SMC's
   # reboot driver waits for: without it, reboot and poweroff had no Mac
   # handler, and the Wi-Fi sometimes didn't come back after a reboot.
-  @hotplug_buses ~w(usb sdio pci platform i2c spi hid virtio mipi-dsi spmi)
+  # auxiliary: devices drivers make for parts of themselves, as gpiolib
+  # does (Linux 7.x) for a GPIO several devices share: a MacBook Pro's
+  # four speaker amplifiers share their shutdown line, and wait for
+  # gpio-shared-proxy, without which there is no speakers' sound card.
+  @hotplug_buses ~w(usb sdio pci platform i2c spi hid virtio mipi-dsi spmi auxiliary)
   # Platform, I2C and SPI devices' aliases are by name, by device tree
   # compatible string (of:) or by ACPI ID (acpi:, as laptops describe
   # their I2C controllers and HID-over-I2C touchpads: PNP0C50).
-  @alias_prefixes ~w(usb sdio pci platform i2c spi of acpi hid virtio)
+  @alias_prefixes ~w(usb sdio pci platform i2c spi of acpi hid virtio auxiliary)
 
   @doc """
   Load the drivers for USB, SDIO, PCI, platform, I2C, SPI, HID, virtio, MIPI DSI and SPMI
