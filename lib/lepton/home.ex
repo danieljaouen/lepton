@@ -653,6 +653,16 @@ defmodule Lepton.Home do
   # the disk: the ext4 driver, which mounts ext2 too); without them where
   # the filesystem doesn't take them (the old ext2 driver).
   defp mount_home(dev, path) do
+    # Not left cleanly (the machine stopped with it unlocked) or marked with
+    # errors: checked and repaired first, as the data partition is at boot
+    # (before 1.135.0 a home's errors were never repaired, and piled up).
+    case Lepton.Persist.Check.run(dev) do
+      {:checked, _, _} -> Logger.info("home: #{path}'s file system checked")
+      {:failed, status, _} -> Logger.error("home: e2fsck couldn't repair #{path}'s file system (status #{status}): see the lines above")
+      {:error, why} -> Logger.warning("home: #{path}'s file system not checked: #{why}")
+      :clean -> :ok
+    end
+
     case Sys.mount_ext2(dev, path, "discard") do
       :ok -> :ok
       {:error, _} -> Sys.mount_ext2(dev, path)
@@ -794,7 +804,8 @@ defmodule Lepton.Home do
   end
 
   # The image through a loop device and a dm-crypt mapping: `{:ok, "/dev/dm-N"}`.
-  defp open_image(name, master) do
+  @doc false
+  def open_image(name, master) do
     load_modules()
     close_device(name)
 
@@ -811,7 +822,8 @@ defmodule Lepton.Home do
   # dm-crypt and AES (built into the Asahi kernel; modules of the lts one).
   def load_modules, do: Enum.each(~w(loop dm-mod dm-crypt ecb xts aes_generic aes-ce-blk aes-neon-blk), &Lepton.Kmod.modprobe/1)
 
-  defp close_device(name) do
+  @doc false
+  def close_device(name) do
     case dm_remove(mapper_name(name)) do
       :ok -> :ok
       _ -> :ok

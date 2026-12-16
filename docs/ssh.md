@@ -230,6 +230,12 @@ The connection's key exchange is post-quantum, `mlkem768x25519-sha256`,
 as OpenSSH 10 (the Mac's `ssh` too) prefers: it doesn't warn that the
 connection "is not using a post-quantum key exchange algorithm".
 
+Both ends send keepalives every 30 seconds (Lepton's `sshd`, and its
+`ssh` to any server), so a session left quiet, a long command printing
+nothing, isn't dropped by a NAT on the way (UTM's shared network, a
+router); a side that stops answering for 2 minutes is let go. The Mac's
+`ssh` needs nothing for it.
+
 - You log in as one of Lepton's [accounts](users.html), with a key in
   that account's `~/.ssh/authorized_keys` (one OpenSSH public key per
   line; options before the key are allowed and ignored). Root can log

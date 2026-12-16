@@ -86,6 +86,11 @@ defmodule Lepton.SSHD do
         id_string: ~c"Lepton_sshd",
         parallel_login: true,
         max_sessions: 16,
+        # Keepalives (as OpenSSH's ClientAliveInterval): a quiet session
+        # (a long command printing nothing) isn't forgotten by a NAT or a
+        # firewall on the way (UTM's shared network, a router), and a client
+        # gone for 2 minutes is let go.
+        alive: %{count_max: 4, interval: 30_000},
         connectfun: fn user, {ip, _port}, method -> say.("accepted #{method} for #{user} from #{:inet.ntoa(ip)}") end,
         failfun: fn user, {ip, _port}, _reason -> say.("refused #{user} from #{:inet.ntoa(ip)}") end,
         disconnectfun: fn _reason -> :ok end

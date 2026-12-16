@@ -139,6 +139,11 @@ free space; `home encrypt --size 20G` chooses one). It can't grow later:
 `home decrypt` and encrypt it again. Root's home isn't encrypted (it
 holds what Lepton needs at boot).
 
+When a home is unlocked, its file system is checked first if it needs
+it: one left open when the machine stopped, or one the kernel found an
+error in, is repaired (`e2fsck`, as the data partition is at boot), and
+the log says what was done (`/var/log/messages`: see [Logs](system.html#logs)).
+
 The whole data partition can be encrypted as well, from the installer
 (`lepton-install --encrypt`: see [Getting started](getting-started.html#encrypting-the-data-partition)):
 then the accounts, Wi-Fi passwords, apps and logs are encrypted too,

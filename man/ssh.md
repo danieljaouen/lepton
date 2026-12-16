@@ -22,6 +22,10 @@ offers it; otherwise the classical exchange the server has
 "(post-quantum)" when it is. `scp`, `sftp`, `rsync`, `sshfs` and git
 over SSH connect the same way.
 
+A keepalive goes to the server every 30 seconds (as OpenSSH's
+`ServerAliveInterval 30`), so a quiet session isn't dropped by a NAT on
+the way; a server that answers none for 2 minutes ends the connection.
+
 ## OPTIONS
 
 - `-p PORT`: connect to PORT (default 22).

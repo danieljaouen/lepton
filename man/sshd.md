@@ -52,6 +52,10 @@ Key exchange is post-quantum first: `mlkem768x25519-sha256` (ML-KEM-768
 with X25519, which OpenSSH 10 prefers and warns without), then
 `curve25519-sha256` and the other usual ones for older clients.
 
+A keepalive goes to each client every 30 seconds (as OpenSSH's
+`ClientAliveInterval 30`), so a quiet session isn't dropped by a NAT on
+the way; a client that answers none for 2 minutes is disconnected.
+
 ## OPTIONS
 
 - `-p PORT`: listen on PORT instead of 22. To keep it in the service,

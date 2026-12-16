@@ -337,8 +337,29 @@ defmodule Lepton.HomeTest do
     assert File.ls!(home) == []
     refute File.read!("/proc/mounts") =~ " #{home} "
     assert {:error, "wrong password"} = Home.unlock("alice", "nope")
+
+    # A home whose file system the kernel marked as having errors is
+    # repaired when it is unlocked, before it's mounted (1.134.0 and
+    # before mounted it unchecked: the errors piled up).
+    if Lepton.Persist.Check.available?() do
+      {:ok, master, _} = Home.open_key("alice", "wonderland")
+      {:ok, dev} = Home.open_image("alice", master)
+      {:ok, f} = :file.open(String.to_charlist(dev), [:read, :write, :raw, :binary])
+      {:ok, <<st::little-16>>} = :file.pread(f, 1024 + 58, 2)
+      :ok = :file.pwrite(f, 1024 + 58, <<Bitwise.bor(st, 2)::little-16>>)
+      :file.close(f)
+      assert Lepton.Persist.Check.state(dev) == :errors
+      Home.close_device("alice")
+    end
+
     assert :ok = Home.unlock_on_login("alice", "wonderland")
     assert File.read!(Path.join(home, "diary.txt")) == "dear diary\n"
+
+    if Lepton.Persist.Check.available?() do
+      [dev] = for line <- String.split(File.read!("/proc/mounts"), "\n"), [d, ^home | _] <- [String.split(line, " ")], do: d
+      # (mounted: the kernel would keep it marked; the check cleared it first)
+      refute Lepton.Persist.Check.state(dev) == :errors
+    end
 
     # passwd while unlocked; then the new password opens it, the old doesn't.
     Users.set_password("alice", "looking-glass")

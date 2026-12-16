@@ -17,6 +17,11 @@ none that look like another (no B, 8, O, 0, I, L or 1); typed back,
 case, dashes and spaces don't matter. Changing your password with `passwd` wraps the key
 again; the image isn't rewritten.
 
+Unlocking checks the image's file system first when it needs it (left
+open when the machine stopped, or marked by the kernel as having an
+error), and repairs it (`e2fsck`), as the data partition is checked at
+boot.
+
 SSH logins (keys only) can't open a locked home: a session with a
 terminal asks for your password first, and a command or SFTP without
 one is refused until the home is unlocked. The keys that may log in are

@@ -29,7 +29,7 @@ defmodule Lepton.SSHDTest do
     {:ok, daemon} = SSHD.start(0, host_key: Path.join(state, "ssh/ssh_host_ed25519_key"), home: home, log: self())
     {:ok, info} = :ssh.daemon_info(daemon)
     on_exit(fn -> SSHD.stop(daemon) end)
-    %{port: info[:port], client: client, auth: auth, state: state, homes: homes}
+    %{port: info[:port], daemon: daemon, client: client, auth: auth, state: state, homes: homes}
   end
 
   defp connect(%{port: port, client: client}, user \\ "alice") do
@@ -161,6 +161,15 @@ defmodule Lepton.SSHDTest do
     Process.exit(owner, :kill)
     free = fn -> match?({:error, :econnrefused}, :gen_tcp.connect(~c"127.0.0.1", port, [], 1000)) end
     assert Enum.any?(1..50, fn _ -> free.() || (Process.sleep(100) && false) end)
+  end
+
+  test "keepalives both ways: a quiet session isn't dropped on the way (UTM's NAT)", ctx do
+    assert {:options, o} = :ssh.daemon_info(ctx.daemon, :options)
+    assert o[:alive] == %{count_max: 4, interval: 30_000}
+    assert {:ok, conn, _} = connect(ctx)
+    assert {:options, o} = :ssh.connection_info(conn, :options)
+    assert o[:alive] == %{count_max: 4, interval: 30_000}
+    SSH.close(conn)
   end
 
   test "authorized_keys: comments, options and unreadable lines" do

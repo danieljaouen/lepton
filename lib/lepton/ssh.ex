@@ -310,7 +310,10 @@ defmodule Lepton.SSH do
       save_accepted_host: false,
       quiet_mode: true,
       disconnectfun: &quiet/1,
-      connect_timeout: opts[:timeout] || 20_000
+      connect_timeout: opts[:timeout] || 20_000,
+      # Keepalives (OpenSSH's ServerAliveInterval 30): a quiet session isn't
+      # dropped by a NAT on the way; a server gone for 2 minutes ends it.
+      alive: %{count_max: 4, interval: 30_000}
     ] ++ Lepton.PostQuantum.ssh_opts()
 
     # Every other way ends at a port on 127.0.0.1 (OTP's ssh hangs when
