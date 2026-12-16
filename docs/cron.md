@@ -131,7 +131,9 @@ each runs as, after the schedule:
 @reboot root logrotate /etc/logrotate.conf
 ```
 
-Lepton's runs [logrotate](system.html#logs) hourly and at boot. Add your
+Lepton's runs [logrotate](system.html#logs) hourly and at boot, and
+`backup --scheduled` hourly, which makes a [backup](backups.html) when
+backups are on and one is due (and does nothing otherwise). Add your
 own lines there (`sudo le /etc/crontab`; on an installed system your
 changes to `/etc` are kept), or use your crontab.
 

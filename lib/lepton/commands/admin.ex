@@ -42,6 +42,11 @@ defmodule Lepton.Commands.Admin do
     Lepton.Installer.run(args, ctx)
   end
 
+  defcmd "backup", "back up the data partition and the installed release to a drive, and roll either back",
+    usage: Lepton.Backup.CLI.usage(), root: true do
+    Lepton.Backup.CLI.run(args, ctx)
+  end
+
   defcmd "lepton-tutorial", "an interactive tour of Lepton", usage: "lepton-tutorial", aliases: ["tutorial"] do
     Lepton.Tutorial.run(ctx)
   end

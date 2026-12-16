@@ -31,6 +31,10 @@ just start the new ISO.
 1. **Shut down** with `sudo poweroff`, so that everything is saved.
 2. In UTM you can also take a copy of the VM first, to go back to if you
    want: right-click it in UTM's list → **Clone**.
+3. On any machine, [backups](backups.html) can take you back: with them
+   on (`sudo backup on`), an upgrade keeps the release it replaces, and
+   `sudo backup os RELEASE` puts it back. Run `sudo backup` first to
+   have your files from just before, too.
 
 ## Get the latest ISO
 
@@ -122,6 +126,9 @@ next to your disk, and leave it out again afterwards.
   installed disks alone** in the boot menu (it shows for three seconds as
   the VM starts) and run `sudo lepton-install --erase`. This erases the
   disk.
+- **The new release misbehaves**: `sudo backup os` lists the releases
+  kept, and `sudo backup os RELEASE`, then a restart, goes back to one
+  (see [Backups and rollback](backups.html#roll-back-lepton)).
 - **The VM still starts the old release**: the update didn't finish, or
   the VM is starting an old ISO that is still attached. Attach the new
   ISO and run `sudo lepton-install` again.

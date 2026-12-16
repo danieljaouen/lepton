@@ -138,6 +138,11 @@ defmodule Lepton.MediaTest do
 
     {out, 0} = sh("lsblk")
     assert out =~ "MOUNTPOINT"
+    # The columns line up, however long a name or size is (a Mac's
+    # "  nvme0n1p10" and "233.8 GiB" ran into each other).
+    [head | rows] = String.split(out, "\n", trim: true)
+    {at, len} = :binary.match(head, "SIZE")
+    for row <- rows, do: assert(String.at(row, at + len - 1) == "B" and String.at(row, at + len) in [" ", nil], row)
   end
 
   # Inside Lepton: `mix lepton.qemu --test` plugs a FAT USB stick labelled

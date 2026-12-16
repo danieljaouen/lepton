@@ -347,6 +347,8 @@ defmodule Lepton.Home do
          {:ok, dev} <- open_image(name, master),
          :ok <- make_mount_point(home_of(user)),
          :ok <- mount_home(dev, home_of(user)) do
+      # (`backup restore` staged a rollback of its files: swapped in now)
+      Lepton.Backup.Rollback.at_unlock(home_of(user))
       remember(name, dev, master)
       save_keys_copy(user)
       # (room freed before discards came along, or while one failed: given back now;

@@ -189,6 +189,8 @@ defmodule Lepton.Persist do
   end
 
   defp mounted(unlocked) do
+    # (`backup restore` staged a rollback: swapped in before anything uses the partition)
+    Lepton.Backup.Rollback.at_boot("/persist")
     first = not File.dir?("/persist/root")
     if first, do: File.cp_r!("/root", "/persist/root")
     File.mkdir_p!("/persist/lepton")
@@ -953,13 +955,16 @@ defmodule Lepton.Installer do
   # A Mac's SSD: Lepton's GRUB goes in the EFI partition Asahi's installer
   # made, which is where the Mac starts other systems from (the one m1n1
   # names first). :ok, or why it couldn't (Lepton is installed all the same).
-  defp mac_boot(ctx, disk, media) do
+  defp mac_boot(ctx, disk, media), do: mac_boot_grub(ctx, disk, Path.join(media, "EFI/BOOT/BOOTAA64.EFI"))
+
+  @doc false
+  # GRUB (the file `grub`) in the EFI partition Asahi's installer made, to start the OS partition.
+  def mac_boot_grub(ctx, disk, grub) do
     with %{os: os} <- existing(disk) do
       {:ok, fd} = Disk.open_read(disk.path)
       parts = try do GPT.read(fd, Disk.sector(disk)) after :file.close(fd) end
       want = Lepton.Asahi.boot_esp_guid()
       esps = parts |> Enum.filter(&(&1.type == GPT.guid(GPT.esp_type()) and &1.index != os.index)) |> Enum.sort_by(&(&1.guid != want))
-      grub = Path.join(media, "EFI/BOOT/BOOTAA64.EFI")
       dir = "/run/install/asahi-esp"
       File.mkdir_p!(dir)
 
@@ -1253,6 +1258,8 @@ defmodule Lepton.Installer do
         from = installed_build(disk, existing) || "unknown"
         {_, info} = List.keyfind(files, "BOOT/INFO", 0)
         to = info |> elem(1) |> build_of()
+        # (the release it replaces, kept to go back to: `backup os`)
+        if own_disk?(disk), do: Lepton.Backup.CLI.keep_release(ctx, disk, existing)
         step(ctx, "Upgrading Lepton on #{disk.path} (build #{from} -> #{to}); your data partition is not touched")
         {:ok, fd} = Disk.open(disk.path)
 
@@ -1269,6 +1276,75 @@ defmodule Lepton.Installer do
   end
 
   defp write_os(fd, first, sectors, files, ss), do: FAT16.format(fd, first * ss, sectors, first, files, ss)
+
+  @doc """
+  The disk this Lepton was started from (its data partition is the one
+  mounted): `{disk, existing}`, or nil (running live).
+  """
+  def installed do
+    Enum.find_value(Disk.disks(), fn d ->
+      with true <- own_disk?(d), %{} = e <- existing(d), do: {d, e}, else: (_ -> nil)
+    end)
+  end
+
+  @doc """
+  The files on `disk`'s OS partition, as `lepton-install` wrote them:
+  `{:ok, [{"BOOT/INFO", data}, ...]}` or `{:error, why}`.
+  """
+  def read_os(disk, %{os: os}) do
+    dir = "/run/backup/os"
+
+    with dev when is_binary(dev) <- partition_device(disk, os.index) || {:error, "#{disk.path}'s OS partition has no device"},
+         _ <- Enum.each(~w(nls_cp437 nls_iso8859-1 nls_ascii vfat), &Lepton.Kmod.modprobe/1),
+         :ok <- Lepton.Sys.mount("vfat", dev, dir, "ro") do
+      try do
+        files =
+          for path <- Path.wildcard(Path.join(dir, "**"), match_dot: true), File.regular?(path),
+              do: {Path.relative_to(path, dir), File.read!(path)}
+
+        {:ok, Enum.sort(files)}
+      after
+        Lepton.Sys.umount(dir)
+      end
+    end
+  end
+
+  @doc """
+  Write `files` (`[{name, data}]`, an OS partition's: `read_os/2`) to
+  `disk`'s OS partition, in place of what is there: going back to a
+  release kept by `backup` (the data partition isn't touched). On a
+  Mac's SSD, its GRUB goes to Asahi's EFI partition too. `{:ok, build}`
+  or `{:error, why}`.
+  """
+  def write_os_files(ctx, disk, %{os: os}, files) do
+    ss = Disk.sector(disk)
+    sectors = os.last - os.first + 1
+    fat = for {name, data} <- files, do: {name, {:data, data}}
+
+    case FAT16.fits?(sectors, fat, ss) do
+      {:error, need, free} ->
+        {:error, "that release (#{Disk.human(need)}) doesn't fit in #{disk.path}'s OS partition (#{Disk.human(free)})"}
+
+      :ok ->
+        {:ok, fd} = Disk.open(disk.path)
+
+        try do
+          write_os(fd, os.first, sectors, fat, ss)
+          :file.sync(fd)
+        after
+          :file.close(fd)
+        end
+
+        with true <- mac_internal?(disk), {_, grub} <- List.keyfind(files, "EFI/BOOT/BOOTAA64.EFI", 0) do
+          tmp = Path.join(System.tmp_dir!(), "lepton-grub-#{System.unique_integer([:positive])}.efi")
+          File.write!(tmp, grub)
+          try do mac_boot_grub(ctx, disk, tmp) after File.rm(tmp) end
+        end
+
+        info = case List.keyfind(files, "BOOT/INFO", 0) do {_, i} -> i; nil -> "" end
+        {:ok, build_of(info)}
+    end
+  end
 
   # What the OS partition holds: GRUB, its configuration, the kernel and
   # initramfs, and BOOT/INFO (the release and its build: a hash of the

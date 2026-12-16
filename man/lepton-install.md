@@ -24,6 +24,11 @@ and its own partitions are never offered. Installed on the SSD, Lepton's
 boot loader goes in the EFI partition Asahi's installer made, so the
 Mac starts Lepton from there.
 
+With backups on (`backup on`), an upgrade of the Lepton that is running
+first keeps the release it replaces: on the backup drive if one is
+plugged in, else on the data partition (its last three). `backup os
+RELEASE` puts one back.
+
 ## ENCRYPTION
 
 A new install can encrypt its data partition, `LEPTON-DATA`: the
@@ -62,4 +67,4 @@ the encryption.
 
 ## SEE ALSO
 
-lsblk(1), useradd(1), sudo(1), data(1), https://trylepton.app/docs/getting-started.html
+lsblk(1), useradd(1), sudo(1), data(1), backup(1), https://trylepton.app/docs/getting-started.html

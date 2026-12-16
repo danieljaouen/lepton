@@ -585,18 +585,24 @@ defmodule Lepton.Commands.System do
 
   defcmd "lsblk", "disks, USB drives and SD cards: partitions, filesystems and where they're mounted", usage: "lsblk" do
     mounts = Map.new(Sys.mounts(), &{String.replace_prefix(&1.device, "/dev/", ""), &1.dir})
-    IO.puts(ctx, "NAME          SIZE  BUS  FSTYPE   LABEL             MOUNTPOINT")
 
-    for d <- Lepton.Media.block_devices(), d.size > 0 do
-      {type, label} = Lepton.Media.FS.probe("/dev/" <> d.name)
-      name = if d.partition?, do: "  " <> d.name, else: d.name
+    rows =
+      for d <- Lepton.Media.block_devices(), d.size > 0 do
+        {type, label} = Lepton.Media.FS.probe("/dev/" <> d.name)
+        name = if d.partition?, do: "  " <> d.name, else: d.name
+        [name, Lepton.Install.Disk.human(d.size), to_string(d.bus || ""), type || "", label || "", mounts[d.name] || ""]
+      end
 
-      IO.puts(
-        ctx,
-        String.pad_trailing(name, 11) <> String.pad_leading(Lepton.Install.Disk.human(d.size), 7) <> "  " <>
-          String.pad_trailing(to_string(d.bus || ""), 5) <> String.pad_trailing(type || "", 9) <>
-          String.pad_trailing(label || "", 18) <> (mounts[d.name] || "")
-      )
+    # Each column as wide as its widest (a Mac's nvme0n1p10, 233.8 GiB), as lsblk does.
+    rows = [~w(NAME SIZE BUS FSTYPE LABEL MOUNTPOINT) | rows]
+    widths = rows |> Enum.zip_with(& &1) |> Enum.map(fn col -> col |> Enum.map(&String.length/1) |> Enum.max() end)
+
+    for row <- rows do
+      line =
+        Enum.zip([row, widths, [:left, :right, :left, :left, :left, :left]])
+        |> Enum.map_join("  ", fn {v, w, :right} -> String.pad_leading(v, w); {v, w, :left} -> String.pad_trailing(v, w) end)
+
+      IO.puts(ctx, String.trim_trailing(line))
     end
 
     0

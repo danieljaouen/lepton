@@ -6,3 +6,8 @@
 # that's often off still rotates, and at every boot).
 17 * * * * root logrotate /etc/logrotate.conf
 @reboot root logrotate /etc/logrotate.conf
+
+# Backups, when they're on (backup on; off by default): one a day while
+# the backup drive is plugged in. Hourly, so a machine that's often off
+# still makes one; it does nothing when none is due.
+47 * * * * root backup --scheduled
