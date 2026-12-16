@@ -197,6 +197,12 @@ are put in `/etc` when it's installed, where its programs look for them,
 unless a file is already there; on an installed system your edits to
 them are kept (see [Storage and persistence](system.html#storage-and-persistence)).
 
+Its data (its `/usr/share`: `fortune`'s fortunes, a dictionary, a game's
+levels) stays in the app's folder, and is linked into `/usr/share`,
+where its programs were built to look: `sudo app install fortune`, then
+`fortune` (or `fortune | say`) works. What `/usr/share` already has,
+Lepton's or another app's, is left as it is.
+
 What doesn't come along is what a package's install scripts would do on
 Alpine: users and groups it creates, files they would generate, and its
 service (OpenRC). Command-line programs (`htop`, `jq`, `nmap`,

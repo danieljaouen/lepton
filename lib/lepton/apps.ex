@@ -326,10 +326,13 @@ defmodule Lepton.Apps do
       if name == "postgresql", do: Lepton.Postgres.unlink_tools()
       if name == "claude-code", do: File.rm_rf(Lepton.ClaudeCode.dir())
       if name == "docker", do: Lepton.Docker.removed()
+      # (its data's links in /usr/share; another package's of the same name take their place)
+      Lepton.Apps.Packages.unlink_share(name)
       File.rm_rf(dir(name))
       File.rm_rf(staged_dir(name))
       File.rm(checked_file(name))
       Lepton.Apps.Packages.forget(name)
+      for other <- Lepton.Apps.Packages.names(), do: Lepton.Apps.Packages.link_share(other)
       :ok
     else
       {:error, "#{name} is not installed"}
@@ -495,6 +498,8 @@ defmodule Lepton.Apps do
       case setup.(name, dir(name)) do
         :ok ->
           File.rm_rf(old)
+          # (a package's data in /usr/share: links into the new folder, and what's new in it)
+          if Lepton.Apps.Packages.generic?(name), do: Lepton.Apps.Packages.link_share(name)
           :ok
 
         err ->

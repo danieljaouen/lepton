@@ -63,6 +63,44 @@ defmodule Lepton.EtcTest do
     end
   end
 
+  test "a package's data is linked where its programs look (/usr/share/fortune), never over what's there" do
+    state = tmp_dir("sharepkg")
+    prev = System.get_env("LEPTON_STATE_DIR")
+    System.put_env("LEPTON_STATE_DIR", state)
+
+    try do
+      app = Lepton.Apps.dir("fortune")
+      File.mkdir_p!(Path.join(app, "usr/share/fortune"))
+      File.write!(Path.join(app, "usr/share/fortune/fortunes"), "A cookie.\n%\n")
+      File.mkdir_p!(Path.join(app, "usr/share/man/man6"))
+      File.write!(Path.join(app, "usr/share/man/man6/fortune.6"), ".TH FORTUNE 6\n")
+      File.mkdir_p!(Path.join(app, "usr/share/doc"))
+      share = tmp_dir("sharetarget")
+      # (Lepton's own: a folder looked into, a file left alone)
+      File.mkdir_p!(Path.join(share, "man"))
+      File.mkdir_p!(Path.join(share, "doc"))
+      File.write!(Path.join(share, "doc/README"), "Lepton's\n")
+      File.write!(Path.join(app, "usr/share/doc/README"), "the package's\n")
+
+      linked = Lepton.Apps.Packages.link_share("fortune", share) |> Enum.sort()
+      assert linked == Enum.sort([Path.join(share, "fortune"), Path.join(share, "man/man6")])
+      assert File.read!(Path.join(share, "fortune/fortunes")) == "A cookie.\n%\n"
+      assert File.read!(Path.join(share, "man/man6/fortune.6")) == ".TH FORTUNE 6\n"
+      assert File.read!(Path.join(share, "doc/README")) == "Lepton's\n"
+      # again (each start): nothing new
+      assert Lepton.Apps.Packages.link_share("fortune", share) == []
+
+      # removed: its links go, Lepton's own stay
+      Lepton.Apps.Packages.unlink_share("fortune", share)
+      refute File.exists?(Path.join(share, "fortune")) or match?({:ok, _}, File.lstat(Path.join(share, "fortune")))
+      refute match?({:ok, _}, File.lstat(Path.join(share, "man/man6")))
+      assert File.dir?(Path.join(share, "man"))
+      assert File.read!(Path.join(share, "doc/README")) == "Lepton's\n"
+    after
+      if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
+    end
+  end
+
   # Inside Lepton (root): a real overlay, its upper layer on ext2 made by
   # Lepton's mkfs (as the data partition is), loop-mounted.
   @tag :native

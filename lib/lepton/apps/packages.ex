@@ -237,6 +237,7 @@ defmodule Lepton.Apps.Packages do
         :ok ->
           forget_commands()
           install_etc(name)
+          link_share(name)
           :ok
 
         error ->
@@ -302,9 +303,76 @@ defmodule Lepton.Apps.Packages do
     end
   end
 
-  @doc "At boot: every installed package's settings files that /etc lacks (on the live ISO, or with /etc not layered)."
+  @doc """
+  The data package `name` keeps in `usr/share` (`fortune`'s cookies,
+  dictionaries, a game's levels), where its programs look for it: they
+  were built to read `/usr/share/...`, and it is in the app's folder.
+  Each folder or file `/usr/share` lacks becomes a link into the app's
+  (a folder it has, `man`, is looked into in turn); Lepton's own, and
+  another app's, are left alone. Lepton's `/usr` is made at every start:
+  `restore_etc/0` links them again. Returns the paths linked.
+  """
+  def link_share(name, target \\ "/usr/share") do
+    link_into(Path.join(Apps.dir(name), "usr/share"), target)
+  end
+
+  defp link_into(src, dest) do
+    case File.ls(src) do
+      {:ok, names} ->
+        Enum.flat_map(Enum.sort(names), fn n ->
+          from = Path.join(src, n)
+          to = Path.join(dest, n)
+
+          case File.lstat(to) do
+            {:error, :enoent} ->
+              File.mkdir_p(dest)
+              if File.ln_s(from, to) == :ok, do: [to], else: []
+
+            {:ok, %{type: :directory}} ->
+              if File.dir?(from) and not symlink?(from), do: link_into(from, to), else: []
+
+            _ ->
+              []
+          end
+        end)
+
+      _ ->
+        []
+    end
+  end
+
+  defp symlink?(path), do: match?({:ok, %{type: :symlink}}, File.lstat(path))
+
+  @doc "The links `link_share/2` made into package `name`'s folder, removed (after `app remove`)."
+  def unlink_share(name, target \\ "/usr/share") do
+    prefix = Path.join(Apps.dir(name), "usr/share") <> "/"
+    unlink_into(target, prefix)
+  end
+
+  defp unlink_into(dir, prefix) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        for n <- names, path = Path.join(dir, n) do
+          case File.read_link(path) do
+            {:ok, to} -> if String.starts_with?(to, prefix), do: File.rm(path)
+            _ -> if File.dir?(path) and not symlink?(path), do: unlink_into(path, prefix)
+          end
+        end
+
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc "At boot: every installed package's settings files that /etc lacks (on the live ISO, or with /etc not layered), and its data in /usr/share."
   def restore_etc do
-    for name <- names(), do: install_etc(name)
+    for name <- names() do
+      install_etc(name)
+      link_share(name)
+    end
+
     :ok
   rescue
     _ -> :ok

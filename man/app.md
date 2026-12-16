@@ -43,6 +43,8 @@ under util-linux's `script` (full-screen programs work), in a pipe as a
 plain process. Its install scripts don't run (users it would create,
 files in `/etc`, services): command-line programs mostly just work, a
 daemon has to be started by hand. The package index is kept for a day.
+A package's data (its `/usr/share`) is linked into `/usr/share`, where
+its programs look for it, unless something is there already.
 
 ## EXAMPLES
 
