@@ -198,6 +198,27 @@ defmodule Lepton.ShellTest do
       assert out == "root on x "
     end
 
+    # A suggestion that ends the line at the last column: each edit (Ctrl-K
+    # after the first word, typing) used to erase one more line above the
+    # prompt, in tmux and Photon's terminal (their screen dropped the wrap
+    # pending at the suggestion's colour reset).
+    test "a line (with its suggestion) filling the row: edits keep the lines above" do
+      {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+      ctx = %Lepton.Ctx{cwd: "/", env: %{"TERM" => "xterm"}, tty: tty, stdin: tty, stdout: tty, stderr: tty}
+      shell = Lepton.Shell.new(ctx)
+      long = "echo " <> String.duplicate("a", 73)
+      line = Task.async(fn -> Lepton.Shell.LineEditor.read(%{shell | history: [long]}, "\nabove the prompt\n❯ ") end)
+      Process.sleep(100)
+      for k <- ["echo a", "\e[D", "\v", "\x7f", "b", "\x7f", "c"], do: (Lepton.TTY.input(tty, k); Process.sleep(60))
+
+      {_, agent} = :sys.get_state(tty).backend
+      scr = Lepton.Screen.new(24, 80) |> Lepton.Screen.feed("top line\r\n" <> Lepton.TTY.Capture.output(agent))
+      assert ["top line", "", "above the prompt", "❯ echoc"] = scr |> Lepton.Screen.text() |> String.split("\n")
+      assert {scr.x, scr.y} == {7, 3}
+      Lepton.TTY.input(tty, "\x03")
+      Task.await(line)
+    end
+
     test "Ctrl-L clears the screen and draws the whole prompt again, its line above the input's too" do
       {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
       ctx = %Lepton.Ctx{cwd: "/", env: %{"TERM" => "xterm", "NO_COLOR" => "1"}, tty: tty, stdin: tty, stdout: tty, stderr: tty}

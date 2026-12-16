@@ -385,7 +385,11 @@ defmodule Lepton.Screen do
   defp csi(s, "6", "", "n"), do: reply(s, "\e[#{s.y + 1};#{s.x + 1}R")
 
   defp csi(s, params, _inter, final) do
-    s = %{s | wrap_next: false}
+    # A colour change keeps a wrap pending at the last column (as xterm
+    # does): the line editor ends a line that fills its last row with
+    # \e[0m and a space that wraps; a cancelled wrap left the cursor a row
+    # up, and each redraw then erased the line above.
+    s = if final == "m", do: s, else: %{s | wrap_next: false}
 
     case final do
       "A" -> %{s | y: max(s.y - n1(params), if(s.y >= s.top, do: s.top, else: 0))}

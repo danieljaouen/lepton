@@ -112,6 +112,18 @@ defmodule Lepton.MuxTest do
       assert s.title == "hello" and Screen.text(s) |> String.trim() == "Z"
     end
 
+    # As xterm: a colour change keeps a wrap pending at the last column (the
+    # line editor's grey suggestion ends there, then a space to wrap);
+    # moving the cursor cancels it.
+    test "a wrap pending at the last column survives a colour change, not a cursor move" do
+      s = Screen.new(4, 5) |> Screen.feed("abcde\e[0m \r")
+      assert {s.x, s.y, Screen.text(s)} == {0, 1, "abcde"}
+      s = Screen.new(4, 5) |> Screen.feed("abcde\e[1m\e[38;5;242mX")
+      assert {s.x, s.y, Screen.text(s)} == {1, 1, "abcde\nX"}
+      s = Screen.new(4, 5) |> Screen.feed("abcde\e[2DX")
+      assert {s.x, s.y, Screen.text(s)} == {3, 0, "abXde"}
+    end
+
     test "queries answered as a terminal answers them: attributes, version, cursor, colours" do
       answer = fn bytes -> Screen.new(5, 20) |> Screen.feed(bytes) |> Screen.take_replies() |> elem(0) end
       assert answer.("\e[c") == "\e[?62;22c"
