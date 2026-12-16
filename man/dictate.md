@@ -2,7 +2,8 @@
 
 Dictation: what you say is typed into the window that has the focus, or
 done when it is a command ("new tab", "go back", "search for the news",
-"next window", "read page"), on the desktop. **Super+H**, a keyboard's
+"next window", "read page", "open the terminal": any app on the desktop,
+by the name you'd call it), on the desktop. **Super+H**, a keyboard's
 microphone key, or the classic taskbar's microphone turns it on and off.
 
 `sudo dictate setup` installs what it needs (the `ffmpeg`, `dictation`

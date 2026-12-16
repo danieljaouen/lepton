@@ -111,6 +111,75 @@ defmodule Lepton.Dictation.Commands do
     "f7" => "f7"
   }
 
+  # What people call the desktop's apps, said: the name the desktop knows.
+  @app_aliases %{
+    "browser" => "Firefox",
+    "web browser" => "Firefox",
+    "the web" => "Firefox",
+    "internet" => "Firefox",
+    "the internet" => "Firefox",
+    "web" => "Firefox",
+    "fire fox" => "Firefox",
+    "tor browser" => "Firefox (Tor)",
+    "firefox tor" => "Firefox (Tor)",
+    "private browser" => "Firefox (Tor)",
+    "shell" => "Terminal",
+    "console" => "Terminal",
+    "command line" => "Terminal",
+    "term" => "Terminal",
+    "editor" => "Text Editor",
+    "text edit" => "Text Editor",
+    "notes" => "Text Editor",
+    "task manager" => "System Monitor",
+    "activity monitor" => "System Monitor",
+    "top" => "System Monitor",
+    "music" => "Media Player",
+    "music player" => "Media Player",
+    "video player" => "Media Player",
+    "videos" => "Media Player",
+    "player" => "Media Player",
+    "password manager" => "Passwords",
+    "vault" => "Passwords",
+    "keychain" => "Passwords",
+    "preferences" => "Settings",
+    "system settings" => "Settings",
+    "system preferences" => "Settings",
+    "chat" => "IRC",
+    "i r c" => "IRC",
+    "super nintendo" => "SNES",
+    "s n e s" => "SNES",
+    "snez" => "SNES",
+    "nes" => "SNES",
+    "printer" => "Printers",
+    "printing" => "Printers",
+    "torrent" => "Torrents",
+    "bittorrent" => "Torrents",
+    "database" => "PostgreSQL",
+    "postgres" => "PostgreSQL",
+    "webcam" => "Camera"
+  }
+
+  @doc """
+  What to look for when "open WORDS" is said, best first: the app those
+  words name, as people say it ("the web browser", "Fire fox", "the
+  terminal app": Firefox, Firefox, terminal), then without the spaces
+  Whisper puts in names, then the words as they were.
+  """
+  def app_queries(words) do
+    said = normalize(words) |> String.replace(~r/[\p{P}\p{S}]+/u, " ") |> String.replace(~r/\s+/u, " ") |> String.trim()
+
+    bare =
+      said
+      |> String.replace(~r/^(the|a|an|my|up|up the)\s+/u, "")
+      |> String.replace(~r/\s+(app|application|program|window|please|for me|now)$/u, "")
+      |> String.replace(~r/\s+(app|application|program|window)$/u, "")
+      |> String.trim()
+
+    [@app_aliases[bare], bare, String.replace(bare, " ", ""), String.trim(words)]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.uniq()
+  end
+
   @doc "Every phrase there is, for help: `[{phrase, said}]`."
   def phrases do
     Enum.map(@fixed, fn {[p | _], _, _} -> p end) ++

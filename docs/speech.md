@@ -82,7 +82,7 @@ A phrase that is a command on its own is done rather than typed. Say
 | zoom in, zoom out, normal size | the page's size |
 | address bar | to the address bar |
 | next window, close window, maximize | the desktop's windows |
-| open *app*, switch to *window* | open an app (the classic desktop's search finds it), or go to a window by its title |
+| open *app*, launch *app*, switch to *window* | open one of the desktop's apps (below), or go to a window by its title |
 | start menu | the Start menu |
 | where am I, list windows, what time is it | answered aloud |
 | new line, new paragraph, backspace, press *key* | keys (enter, tab, escape, space, the arrows, page up, page down, home, end, delete, F5) |
@@ -92,6 +92,18 @@ A phrase that is a command on its own is done rather than typed. Say
 | what can I say | a short list, aloud |
 
 `dictate commands` lists every phrase.
+
+### Opening apps
+
+"Open" (or "launch") and an app's name opens any app on the desktop:
+the ones in the Start menu and on the desktop, and its drives (a
+window that's already open gets the focus instead). Say it as you
+would: "open Firefox", "open the terminal", "open the text editor app".
+The everyday names work too: "open the web browser" or "the internet"
+(Firefox), "the command line" (Terminal), "task manager" (System
+Monitor), "the music player" (Media Player), "password manager"
+(Passwords), "system preferences" (Settings), "Super Nintendo" (SNES).
+"Open" and a website's address goes there: "open example dot com".
 
 ### Commands in your language
 
@@ -159,7 +171,7 @@ Web Speech API) use a speech service Lepton doesn't have, and stay off.
 
 A way to work, by voice and keyboard:
 
-1. Log in, and start the desktop (`desktop`). Super+H: "Dictation on".
+1. Log in, and start the desktop (`classic`). Super+H: "Dictation on".
 2. "Open Firefox": its title is said as it gets the focus. "Search for
    the news". Firefox doesn't say where you are in a page, so go to
    what you know is there: "click *words*" follows the link with those

@@ -256,4 +256,46 @@ defmodule Lepton.DictationTest do
       refute log =~ "only silence"
     end
   end
+
+  test "open: the desktop's apps, as people name them aloud" do
+    # The first of the queries the desktop's search finds, as dictation tries them.
+    opens = fn said ->
+      Enum.find_value(Commands.app_queries(said), fn q ->
+        case Lepton.Photon.WM.Classic.spot_items([], q) do
+          [item | _] -> item.label
+          [] -> nil
+        end
+      end)
+    end
+
+    for {said, app} <- [
+          {"Firefox", "Firefox"},
+          {"Fire fox.", "Firefox"},
+          {"the web browser", "Firefox"},
+          {"the internet", "Firefox"},
+          {"Firefox app", "Firefox"},
+          {"the terminal", "Terminal"},
+          {"a terminal window", "Terminal"},
+          {"the command line", "Terminal"},
+          {"text editor", "Text Editor"},
+          {"the Typst editor", "Typst Editor"},
+          {"task manager", "System Monitor"},
+          {"System monitor, please", "System Monitor"},
+          {"the music player", "Media Player"},
+          {"the radio", "Radio"},
+          {"password manager", "Passwords"},
+          {"settings", "Settings"},
+          {"system preferences", "Settings"},
+          {"I.R.C.", "IRC"},
+          {"Super Nintendo", "SNES"},
+          {"the camera", "Camera"}
+        ] do
+      assert opens.(said) == app, "open #{said}: #{inspect(opens.(said))}, not #{app}"
+    end
+
+    assert Commands.app_queries("the terminal app") == ["terminal", "the terminal app"]
+    assert Commands.app_queries("Fire fox") == ["Firefox", "fire fox", "firefox", "Fire fox"]
+    # A website, when no app is called that (Dictation goes there).
+    assert Lepton.Dictation.address("example dot com") == "example.com"
+  end
 end

@@ -633,10 +633,16 @@ defmodule Lepton.Dictation do
     end
   end
 
-  defp run({:open, words}, _ctx) do
-    case voice({:open, words}) do
-      {:ok, label} -> answer("Opening " <> label, 1)
-      _ -> answer("No app called " <> words, 2)
+  # The app (or its window) those words name, however it was said; else a
+  # website ("open example dot com"); else nothing.
+  defp run({:open, words}, ctx) do
+    found = Enum.find_value(Commands.app_queries(words), fn q -> with {:ok, label} <- voice({:open, q}), do: label, else: (_ -> nil) end)
+    site = address(words)
+
+    cond do
+      found -> answer("Opening " <> found, 1)
+      site != words -> run({:go, words}, ctx)
+      true -> answer("No app called " <> words, 2)
     end
   end
 
