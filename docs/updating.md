@@ -26,6 +26,26 @@ A bigger disk is something else again: see
 The live ISO keeps nothing between starts, so there is nothing to update:
 just start the new ISO.
 
+## Something doesn't work? Update first
+
+Lepton changes quickly: new releases come out often, and each one fixes
+bugs and adds features. **If a feature doesn't work on your Lepton, or
+works differently from what these pages say, update to the latest ISO
+first.** These pages describe the latest release, and what you're
+missing may simply be newer than your Lepton.
+
+To see which release you have:
+
+```sh
+uname -a      # ... Lepton 1.135.0 (Elixir ..., OTP ...) aarch64 Lepton
+```
+
+The latest is on the
+[release page](https://github.com/danieljaouen/lepton.iso/releases/latest).
+If yours is older, update as below (your files, apps and settings are
+kept), then try again. If it still doesn't work on the latest release,
+that's a bug worth reporting.
+
 ## Before you start
 
 1. **Shut down** with `sudo poweroff`, so that everything is saved.

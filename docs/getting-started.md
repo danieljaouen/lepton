@@ -263,6 +263,10 @@ With QEMU: `qemu-img create -f qcow2 disk.qcow2 8G`, then
 
 ## Upgrade to a new release
 
+If a feature doesn't work on your Lepton, upgrade to the latest ISO
+first: these pages describe the latest release (see
+[Something doesn't work? Update first](updating.html#something-doesnt-work-update-first)).
+
 Because Lepton and your data are on separate partitions, a new release
 replaces only Lepton. [Updating Lepton](updating.html) has the steps in
 full, for UTM, QEMU and from inside Lepton; in short:

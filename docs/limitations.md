@@ -7,6 +7,10 @@ summary: What Lepton doesn't do yet.
 
 # Limitations
 
+Something here, or anywhere in these pages, doesn't work as described?
+Check that you're on the latest release first: see
+[Something doesn't work? Update first](updating.html#something-doesnt-work-update-first).
+
 > **Don't use Lepton where several people share one machine, or where
 > anyone you don't trust can log in.** Lepton's userland is one Erlang VM
 > running as root. Accounts and `sudo` are enforced by Lepton's commands,
