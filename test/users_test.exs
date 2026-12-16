@@ -83,6 +83,19 @@ defmodule Lepton.UsersTest do
     assert Users.check_read(ctx, Path.join(Lepton.Persist.state_dir(), "shadow")) == {:error, :eacces}
   end
 
+  # neofetch's first line and ssh-keygen's default comment were root@HOST
+  # for every account.
+  test "neofetch and a new key's comment name the account: alice@host, root@host", %{homes: homes} do
+    host = Lepton.Sys.hostname()
+    first = fn {out, _, 0} -> out |> String.split("\n") |> hd() |> String.split() |> List.last() end
+    assert first.(run("neofetch", user: "alice")) == "alice@" <> host
+    assert first.(run("neofetch")) == "root@" <> host
+
+    home = Path.join(homes, "alice")
+    assert {_, "", 0} = run("ssh-keygen -q", user: "alice", home: home, cwd: home)
+    assert File.read!(Path.join(home, ".ssh/id_ed25519.pub")) =~ ~r/^ssh-ed25519 \S+ alice@#{Regex.escape(host)}\n$/
+  end
+
   test "commands as a user: identity, refusals, file permissions" do
     dir = outside()
     assert {"alice\n", _, 0} = run("whoami", user: "alice")

@@ -1193,7 +1193,7 @@ defmodule Lepton.Commands.System do
     ]
 
     info = [
-      "root@#{Sys.hostname()}",
+      "#{ctx.user || "root"}@#{Sys.hostname()}",
       "OS: Lepton #{Lepton.Init.version()} aarch64",
       "Kernel: Linux #{Sys.kernel_release()}",
       "Runtime: Elixir #{System.version()} / OTP #{System.otp_release()} (ERTS #{:erlang.system_info(:version)})",

@@ -41,7 +41,7 @@ from your Mac. You can then remove it from GitHub on its own.
 is mode 600 and the public key goes next to it with a `.pub` suffix.
 
 ```sh
-ssh-keygen -C "me@lepton"           # comment (default root@HOSTNAME)
+ssh-keygen -C "me@lepton"           # comment (default USER@HOSTNAME)
 ssh-keygen -f ~/.ssh/work_ed25519   # another file
 ssh-keygen -l -f ~/.ssh/id_ed25519  # fingerprint
 ssh-keygen -y -f ~/.ssh/id_ed25519  # print the public key

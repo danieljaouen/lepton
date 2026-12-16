@@ -282,7 +282,7 @@ defmodule Lepton.SSH.CLI do
       opts["y"] -> show_key(ctx, file, :public)
       opts["t"] not in [nil, "ed25519"] -> fail(ctx, "ssh-keygen: only ed25519 keys can be generated (-t ed25519)")
       opts["N"] not in [nil, "", true] -> fail(ctx, "ssh-keygen: passphrases are not supported; leave -N empty")
-      true -> generate(ctx, file, opts["C"] || default_comment(), opts["q"])
+      true -> generate(ctx, file, opts["C"] || default_comment(ctx), opts["q"])
     end
   end
 
@@ -329,14 +329,15 @@ defmodule Lepton.SSH.CLI do
     end
   end
 
-  defp default_comment do
+  # As OpenSSH: the account's name and the machine's, user@host.
+  defp default_comment(ctx) do
     host =
       case File.read("/etc/hostname") do
         {:ok, h} when h != "" -> String.trim(h)
         _ -> :inet.gethostname() |> elem(1) |> to_string()
       end
 
-    "root@" <> host
+    (ctx.user || "root") <> "@" <> host
   end
 
   defp show_key(ctx, file, what) do

@@ -14,7 +14,7 @@ host.
 - `-t ed25519`: the key type (only ed25519 can be generated).
 - `-f FILE`: the key file to create or read.
 - `-C COMMENT`: the comment stored with the key (default
-  `root@HOSTNAME`).
+  `USER@HOSTNAME`: your account and this machine).
 - `-N ""`: an empty passphrase (passphrases are not supported).
 - `-q`: quiet.
 - `-l -f FILE`: print the fingerprint of the key in FILE.
