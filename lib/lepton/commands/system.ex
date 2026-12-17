@@ -75,6 +75,7 @@ defmodule Lepton.Commands.System do
 
           _ ->
             with {pid, ""} <- Integer.parse(String.trim_leading(p, "%")),
+                 :ok <- may_signal(ctx, pid),
                  :ok <- Proc.signal(pid, sig) do
               :ok
             else
@@ -98,6 +99,16 @@ defmodule Lepton.Commands.System do
           1
       end
     end)
+  end
+
+  # A Lepton process, with the user's rights: root may signal any, others
+  # their own, and those on their own terminal (a `sudo` command of theirs,
+  # as Ctrl-C would).
+  defp may_signal(ctx, pid) do
+    case Proc.lookup(pid) do
+      nil -> {:error, :esrch}
+      p -> if Lepton.Users.root?(ctx) or Proc.user(p) == ctx.user or (p.tty != nil and p.tty == ctx.tty), do: :ok, else: {:error, :eperm}
+    end
   end
 
   defp signal(s) when s in ["9", "KILL", "SIGKILL"], do: :kill
@@ -131,7 +142,7 @@ defmodule Lepton.Commands.System do
 
   defcmd "pkill", "signal processes by name (Lepton's, and Linux ones you may signal)", usage: "pkill PATTERN" do
     pattern = List.first(args) || ""
-    killed = for p <- Proc.list(), p.pid != 1, String.contains?(p.cmd, pattern), p.beam != self(), do: Proc.signal(p.pid, :term)
+    killed = for p <- Proc.list(), p.pid != 1, String.contains?(p.cmd, pattern), p.beam != self(), may_signal(ctx, p.pid) == :ok, do: Proc.signal(p.pid, :term)
     os = for p <- os_matches(pattern), signal_os(ctx, p.pid, :term) == :ok, do: p
     if killed == [] and os == [], do: 1, else: 0
   end
@@ -139,6 +150,148 @@ defmodule Lepton.Commands.System do
   defcmd "top", "display Lepton processes (q to quit)", usage: "top" do
     Lepton.Top.run(ctx)
   end
+
+  defcmd "lsof", "list open files: which of Lepton's processes (and Linux ones, as kPID) has what open",
+    usage: "lsof [-atnPlw] [-p PID,...] [-u USER,...] [-c NAME] [-i [46][PROTO][@HOST][:PORT]] [+D DIR] [+d DIR] [FILE...]" do
+    case lsof_args(args, %{names: [], pids: [], users: [], cmds: [], nets: [], dirs: [], and: false, terse: false}) do
+      {:ok, o} ->
+        lsof(o, ctx)
+
+      {:help} ->
+        IO.puts(ctx, "usage: lsof [-atnPlw] [-p PID,...] [-u USER,...] [-c NAME] [-i [46][PROTO][@HOST][:PORT]] [+D DIR] [+d DIR] [FILE...]")
+        0
+
+      {:unknown, opt} ->
+        # (options of lsof's own that Lepton's lacks: the lsof package's, if it's installed)
+        case Lepton.Apps.Packages.command("lsof") do
+          {:ok, cmd} ->
+            Lepton.Commands.invoke(cmd, args, ctx)
+
+          :error ->
+            IO.err(ctx, "lsof: unknown option #{opt}")
+            IO.err(ctx, "usage: lsof [-atnPlw] [-p PID,...] [-u USER,...] [-c NAME] [-i [46][PROTO][@HOST][:PORT]] [+D DIR] [+d DIR] [FILE...]")
+            1
+        end
+
+      {:error, msg} ->
+        IO.err(ctx, "lsof: " <> msg)
+        1
+    end
+  end
+
+  defp lsof_args([], o), do: {:ok, o}
+  defp lsof_args([h | _], _o) when h in ["-h", "-?", "--help"], do: {:help}
+  defp lsof_args(["--" | names], o), do: {:ok, %{o | names: o.names ++ names}}
+  defp lsof_args([d, dir | rest], o) when d in ["+D", "+d"], do: lsof_args(rest, %{o | dirs: o.dirs ++ [{d, dir}]})
+  defp lsof_args([d], _o) when d in ["+D", "+d"], do: {:error, "#{d} needs a directory"}
+
+  defp lsof_args(["-" <> flags = opt | rest], o) when flags != "" do
+    lsof_flags(String.graphemes(flags), rest, o, opt)
+  end
+
+  defp lsof_args([name | rest], o), do: lsof_args(rest, %{o | names: o.names ++ [name]})
+
+  defp lsof_flags([], rest, o, _opt), do: lsof_args(rest, o)
+
+  defp lsof_flags([f | more], rest, o, _opt) when f in ["p", "u", "c"] do
+    {value, rest} = if more != [], do: {Enum.join(more), rest}, else: {List.first(rest), Enum.drop(rest, 1)}
+
+    if value in [nil, ""] do
+      {:error, "-#{f} needs a value"}
+    else
+      key = %{"p" => :pids, "u" => :users, "c" => :cmds}[f]
+      values = if f == "c", do: [value], else: String.split(value, ",", trim: true)
+      lsof_args(rest, Map.update!(o, key, &(&1 ++ values)))
+    end
+  end
+
+  defp lsof_flags(["i" | more], rest, o, _opt) do
+    {spec, rest} =
+      cond do
+        more != [] -> {Enum.join(more), rest}
+        # (the address may come as the next word, `-i :22`, when it looks like one)
+        (next = List.first(rest)) && Regex.match?(~r/^([46]|tcp|udp|TCP|UDP|@|:)/, next) && not File.exists?(next) -> {next, tl(rest)}
+        true -> {nil, rest}
+      end
+
+    case Lepton.Lsof.net_spec(spec) do
+      {:ok, s} -> lsof_args(rest, %{o | nets: o.nets ++ [s]})
+      :error -> {:error, "unknown network address: #{spec}"}
+    end
+  end
+
+  defp lsof_flags([f | more], rest, o, opt) do
+    case f do
+      "a" -> lsof_flags(more, rest, %{o | and: true}, opt)
+      "t" -> lsof_flags(more, rest, %{o | terse: true}, opt)
+      # (never resolving names nor port numbers, nor listing users by ID, nor warning: these change nothing)
+      f when f in ["n", "P", "l", "w"] -> lsof_flags(more, rest, o, opt)
+      _ -> {:unknown, opt}
+    end
+  end
+
+  defp lsof(o, ctx) do
+    {names, missing} =
+      Enum.reduce(o.names, {[], []}, fn name, {ok, bad} ->
+        path = Ctx.path(ctx, name)
+
+        case :file.read_file_info(String.to_charlist(path)) do
+          {:ok, st} -> {ok ++ [{:file, st, mount_point?(path, st)}], bad}
+          {:error, reason} -> {ok, bad ++ [{name, reason}]}
+        end
+      end)
+
+    for {name, reason} <- missing, do: IO.err(ctx, "lsof: status error on #{name}: #{:file.format_error(reason)}")
+    dirs = for {d, dir} <- o.dirs, do: {d, ctx |> Ctx.path(dir) |> real_path()}
+    root = Lepton.Users.root?(ctx)
+
+    selections =
+      [
+        if(names != [] or dirs != [], do: fn e -> Enum.any?(names, &Lepton.Lsof.on_file?(e, &1)) or Enum.any?(dirs, &in_dir?(e, &1)) end),
+        if(o.nets != [], do: fn e -> Enum.any?(o.nets, &Lepton.Lsof.on_net?(e, &1)) end),
+        if(o.pids != [], do: fn e -> to_string(e.pid) in o.pids end),
+        if(o.users != [], do: fn e -> e.user in o.users end),
+        if(o.cmds != [], do: fn e -> Enum.any?(o.cmds, &String.starts_with?(e.command, &1)) end)
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    # (names that don't exist select nothing: with only those, nothing is listed)
+    selections = if selections == [] and missing != [], do: [fn _ -> false end], else: selections
+    combine = if o.and, do: &Enum.all?/2, else: &Enum.any?/2
+
+    found =
+      for e <- Lepton.Lsof.entries(),
+          # Without root, only your own processes (lsof's own can't read others' either).
+          root or e.user == ctx.user,
+          selections == [] or combine.(selections, & &1.(e)),
+          do: e
+
+    cond do
+      found == [] -> :ok
+      o.terse -> found |> Enum.map(&to_string(&1.pid)) |> Enum.uniq() |> Enum.each(&IO.puts(ctx, &1))
+      true -> Enum.each(Lepton.Lsof.format(found), &IO.write(ctx, &1))
+    end
+
+    if found == [] or missing != [], do: 1, else: 0
+  end
+
+  defp mount_point?(path, {:file_info, _, :directory, _, _, _, _, _, _, dev, _, _, _, _}) do
+    path == "/" or
+      case :file.read_file_info(String.to_charlist(Path.dirname(Path.expand(path)))) do
+        {:ok, parent} -> elem(parent, 9) != dev
+        _ -> false
+      end
+  end
+
+  defp mount_point?(_, _), do: false
+
+  defp in_dir?(%{name: name, net: nil}, {d, dir}) do
+    if d == "+D", do: name == dir or String.starts_with?(name, String.trim_trailing(dir, "/") <> "/"), else: Path.dirname(name) == dir
+  end
+
+  defp in_dir?(_, _), do: false
+
+  defp real_path(path), do: Lepton.HTTPD.real_path(path) || path
 
   defcmd "free", "display amount of free and used memory", usage: "free [-h] [-m]" do
     {opts, _} = getopt(args, "hmk")

@@ -10,12 +10,13 @@ summary: Processes and jobs, storage and persistence, running out of memory, log
 ## Processes and jobs
 
 Every Lepton program is a BEAM process with a Unix-style PID, a parent, a
-terminal and a state. PID 1 is Lepton itself.
+terminal, a user and a state. PID 1 is Lepton itself.
 
 - `ps` lists them, `top` shows them live (`q` quits), and `pgrep` /
   `pkill` find or signal them by name;
 - `kill PID` terminates a process, `kill -9` kills it, and `kill -STOP` /
-  `kill -CONT` suspend and resume it;
+  `kill -CONT` suspend and resume it: your own processes (and those on
+  your terminal), anyone's as root;
 - in the shell, `C-c` interrupts the foreground job, `C-z` suspends it,
   and `jobs`, `fg`, `bg` and `wait` manage background jobs.
 
@@ -31,6 +32,32 @@ ps -e | grep speakersafetyd       # k289  k98 ?  S  - /usr/libexec/lepton/speake
 sudo kill k289                    # ends it (Lepton starts it again)
 pgrep firefox                     # Lepton's processes, then Linux ones: k1058
 ```
+
+### Open files: lsof
+
+`lsof` lists which processes have which files open: Lepton's programs by
+their PIDs, and the Linux ones as `kPID`, as `ps -e` does, so that what
+it prints is what `kill` takes. (A Linux lsof sees all of Lepton's
+programs as one process, the virtual machine they run in: Lepton's own
+traces each of its files to the program holding it.)
+
+```sh
+lsof ~/log.txt                    # who has it open
+lsof -i :22                       # who listens on, or is connected to, port 22
+sudo lsof +D /media/sdb1          # what keeps a drive busy, before unplugging it
+kill $(lsof -t ~/log.txt)         # end them
+```
+
+```text
+COMMAND   PID USER    FD  TYPE DEVICE SIZE/OFF  NODE NAME
+tail      412 alice   12r REG   252,1     5120 81234 /home/alice/log.txt
+firefox k8811 alice   41u REG   252,1    98304 90122 /home/alice/.mozilla/firefox/places.sqlite
+```
+
+A file shows only while it is open: most programs, `le` included, read a
+file and close it, and open it again only to save it, so a file being
+edited isn't listed. Without `sudo`, you see your own processes only.
+See [lsof(1)](man-lsof.html) for its options.
 
 For long-running apps that should survive logouts and restart when they
 fail, use [services](services.html).
@@ -262,4 +289,4 @@ message and `help` point here, to <https://trylepton.app/docs/>.
 mounts, drivers, DHCP, the shell, editor, multiplexer, git, packages and
 services. `--only TAG` and file arguments pick tests.
 
-<!-- commands: ps top kill pgrep pkill df du ncdu cloc free mount poweroff reboot battery power resize pbcopy pbpaste iex elixir mix help man apropos whatis keys neofetch lepton-test -->
+<!-- commands: ps top kill pgrep pkill lsof df du ncdu cloc free mount poweroff reboot battery power resize pbcopy pbpaste iex elixir mix help man apropos whatis keys neofetch lepton-test -->

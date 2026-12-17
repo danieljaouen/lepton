@@ -489,7 +489,7 @@ defmodule Lepton.SSHD.Channel do
 
   defp run(ctx, command) do
     {_pid, beam, ref} =
-      Proc.spawn(command, [tty: ctx.tty, monitor: true], fn _ ->
+      Proc.spawn(command, [tty: ctx.tty, user: ctx.user, monitor: true], fn _ ->
         status = Shell.run_string(command, cwd: ctx.cwd, env: ctx.env, stdin: ctx.stdin, stdout: ctx.stdout, stderr: ctx.stderr, tty: ctx.tty, rc: true, user: ctx.user)
         exit({:shutdown, {:status, status}})
       end)

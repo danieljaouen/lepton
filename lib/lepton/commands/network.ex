@@ -1223,7 +1223,7 @@ defmodule Lepton.Commands.Network do
 
             case Lepton.SSHFS.mount(remote, dir, sopts) do
               {:ok, pid} ->
-                Lepton.Proc.register(pid, "sshfs #{remote} #{Ctx.tildify(ctx, dir)}")
+                Lepton.Proc.register(pid, "sshfs #{remote} #{Ctx.tildify(ctx, dir)}", user: ctx.user)
                 0
 
               {:error, msg} ->

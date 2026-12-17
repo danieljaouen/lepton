@@ -603,7 +603,7 @@ defmodule Lepton.Apps do
         :none
       end
 
-    if check_due?(name) or redefined?(name), do: Lepton.Proc.spawn("#{name}-update", [], fn _ -> stage(name) end)
+    if check_due?(name) or redefined?(name), do: Lepton.Proc.spawn("#{name}-update", [user: "root"], fn _ -> stage(name) end)
     applied
   end
 
@@ -1044,7 +1044,7 @@ defmodule Lepton.Apps do
     {exe, argv} = Lepton.RunAs.command(user, Path.join(prefix, app.exe), args)
 
     {lpid, _beam} =
-      Lepton.Proc.spawn(name, [], fn _pid ->
+      Lepton.Proc.spawn(name, [user: user.name], fn _pid ->
         {:ok, out} = File.open(log, [:write, :binary])
         own(log, user)
         daemon = if bus && bus.start, do: start_bus(bus, user, home)

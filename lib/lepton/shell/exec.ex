@@ -327,7 +327,7 @@ defmodule Lepton.Shell.Exec do
   defp launch(cmd, shell) do
     title = describe([cmd])
 
-    Proc.spawn(title, [tty: shell.ctx.tty, ppid: shell.ctx.pid, monitor: true], fn pid ->
+    Proc.spawn(title, [tty: shell.ctx.tty, ppid: shell.ctx.pid, user: shell.ctx.user, monitor: true], fn pid ->
       shell = put_in(shell.ctx.pid, pid)
       if is_pid(shell.ctx.stdout), do: Process.group_leader(self(), shell.ctx.stdout)
       # (an expansion's error, set -u's say: said, and the command fails)

@@ -473,8 +473,8 @@ defmodule Lepton.Commands.Admin do
          {:ok, target, as} <- sudo_target(root, o) do
       case flag do
         "-v" -> 0
-        "-i" -> Lepton.Shell.interactive(Lepton.Users.as(root, target, login: true))
-        "-s" -> Lepton.Shell.interactive(as)
+        "-i" -> Lepton.Proc.as_user(ctx.pid, target.name, fn -> Lepton.Shell.interactive(Lepton.Users.as(root, target, login: true)) end)
+        "-s" -> Lepton.Proc.as_user(ctx.pid, as.user, fn -> Lepton.Shell.interactive(as) end)
       end
     end
   end
@@ -494,7 +494,7 @@ defmodule Lepton.Commands.Admin do
   defp sudo_run([name | rest], ctx, o) do
     with {:ok, root} <- sudo_auth(ctx, o),
          {:ok, _target, as} <- sudo_target(root, o) do
-      Lepton.Shell.Exec.exec(name, rest, %Lepton.Shell{ctx: as})
+      Lepton.Proc.as_user(ctx.pid, as.user, fn -> Lepton.Shell.Exec.exec(name, rest, %Lepton.Shell{ctx: as}) end)
     end
   end
 

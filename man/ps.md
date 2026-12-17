@@ -29,4 +29,4 @@ A service shows as two processes: `svc NAME`, the service itself (which
 
 ## SEE ALSO
 
-top(1), kill(1), pgrep(1), jobs(1)
+top(1), kill(1), pgrep(1), lsof(1), jobs(1)

@@ -1,7 +1,8 @@
 ## DESCRIPTION
 
 End (send TERM to) every process whose command line contains PATTERN
-(a plain string), except init and `pkill` itself: Lepton's, and the
+(a plain string), except init and `pkill` itself: Lepton's that you
+may signal (your own, those on your terminal, or any as root), and the
 Linux processes (programs, daemons) you may signal, your own, or any as
 root, never Lepton's virtual machine or kernel threads.
 

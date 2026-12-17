@@ -4,6 +4,9 @@ Send a signal to each process PID, as shown by `ps`. The default
 signal, TERM, ends the process. To act on a job of this shell, use
 `fg`, `bg` or `jobs` and `ps` to find its PID.
 
+You may signal your own Lepton processes, and those on your own
+terminal (a `sudo` command of yours); root may signal any.
+
 A Linux process (a program such as Firefox, a daemon) is `kPID`, as
 `ps -e` lists it. You may signal your own; root may signal any, except
 Lepton itself (its virtual machine and helpers) and kernel threads.
@@ -32,4 +35,4 @@ PID 1 (init) cannot be signalled, nor can k1.
 
 ## SEE ALSO
 
-ps(1), pkill(1), pgrep(1), jobs(1), fg(1)
+ps(1), pkill(1), pgrep(1), lsof(1), jobs(1), fg(1)

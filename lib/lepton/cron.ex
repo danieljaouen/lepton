@@ -340,7 +340,7 @@ defmodule Lepton.Cron do
 
   defp start(job, account, log, opts) do
     log.("(#{account.name}) CMD (#{job.command})")
-    {_pid, beam} = Lepton.Proc.spawn(job.command, [], fn _ -> run(job, account, log, opts) end)
+    {_pid, beam} = Lepton.Proc.spawn(job.command, [user: account.name], fn _ -> run(job, account, log, opts) end)
     beam
   end
 

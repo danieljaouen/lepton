@@ -380,7 +380,7 @@ defmodule Lepton.Photon.Term do
     command = st.opts[:command]
 
     {_lpid, proc, _ref} =
-      Lepton.Proc.spawn(command || "lsh", [tty: tty, monitor: true], fn pid ->
+      Lepton.Proc.spawn(command || "lsh", [tty: tty, user: user, monitor: true], fn pid ->
         ctx = %{ctx | pid: pid}
 
         if command,

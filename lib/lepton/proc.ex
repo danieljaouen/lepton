@@ -16,8 +16,10 @@ defmodule Lepton.Proc do
   # (`handles`: the signals its program catches, a shell's trap: they come as a
   # message, {:signal, :term | :hup}, and it carries on; an interactive shell's
   # `cwd` and `fg`, the command it waits for: for tmux to save, Lepton.Mux.Resurrect;
-  # a login shell's `login`: %{user:, line:, from:, at:}, what `who` lists, as utmp)
-  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, :cwd, :fg, :login, state: :running, handles: []]
+  # a login shell's `login`: %{user:, line:, from:, at:}, what `who` lists, as utmp;
+  # `user`: the account it runs as, `ps`'s and `lsof`'s USER, who may `kill` it:
+  # given when it starts, else its parent's; sudo changes it while it runs)
+  defstruct [:pid, :beam, :ppid, :cmd, :tty, :started, :cwd, :fg, :login, :user, state: :running, handles: []]
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -38,7 +40,7 @@ defmodule Lepton.Proc do
         end
       end)
 
-    pid = GenServer.call(__MODULE__, {:register, beam, parent, cmd, tty})
+    pid = GenServer.call(__MODULE__, {:register, beam, parent, cmd, tty, opts[:user]})
     ref = if opts[:monitor], do: Process.monitor(beam)
     send(beam, {:go, pid})
     if ref, do: {pid, beam, ref}, else: {pid, beam}
@@ -46,8 +48,32 @@ defmodule Lepton.Proc do
 
   @doc "Register an already-running BEAM process (e.g. a login shell)."
   def register(beam, cmd, opts \\ []) do
-    GenServer.call(__MODULE__, {:register, beam, opts[:ppid] || 1, cmd, opts[:tty]})
+    GenServer.call(__MODULE__, {:register, beam, opts[:ppid] || 1, cmd, opts[:tty], opts[:user]})
   end
+
+  @doc """
+  Run `fun` with process `pid` counted as `user`'s (sudo's command: `ps`,
+  `lsof` and `kill` see root's process while it runs), then as before.
+  """
+  def as_user(pid, user, fun) do
+    case is_integer(pid) && lookup(pid) do
+      %__MODULE__{user: before} ->
+        GenServer.call(__MODULE__, {:put, pid, %{user: user}})
+
+        try do
+          fun.()
+        after
+          GenServer.call(__MODULE__, {:put, pid, %{user: before}})
+        end
+
+      _ ->
+        fun.()
+    end
+  end
+
+  @doc "The account process `pid` (an entry, or a PID) runs as: \"root\" when unknown."
+  def user(%__MODULE__{user: user}), do: user || "root"
+  def user(pid) when is_integer(pid), do: user(lookup(pid) || %__MODULE__{})
 
   @doc """
   Note `pid` as a login session (utmp's record): `user` logged in on
@@ -127,7 +153,7 @@ defmodule Lepton.Proc do
 
   def set_state(pid, state), do: GenServer.cast(__MODULE__, {:state, pid, state})
 
-  @doc "Set fields of process `pid`'s entry (`cwd:`, `fg:`)."
+  @doc "Set fields of process `pid`'s entry (`cwd:`, `fg:`, `user:`)."
   def put(pid, fields) when is_integer(pid), do: GenServer.cast(__MODULE__, {:put, pid, Map.new(fields)})
   def put(_, _), do: :ok
 
@@ -184,16 +210,17 @@ defmodule Lepton.Proc do
   def init(_) do
     :ets.new(@table, [:named_table, :public, :set])
     :ets.new(@natives, [:named_table, :public, :set])
-    init_entry = %__MODULE__{pid: 1, beam: Process.whereis(:init) || self(), ppid: 0, cmd: "init", tty: nil, started: now()}
+    init_entry = %__MODULE__{pid: 1, beam: Process.whereis(:init) || self(), ppid: 0, cmd: "init", tty: nil, started: now(), user: "root"}
     :ets.insert(@table, {1, init_entry})
     {:ok, %{next: 100, pts: %{}}}
   end
 
   @impl true
-  def handle_call({:register, beam, ppid, cmd, tty}, _from, state) do
+  def handle_call({:register, beam, ppid, cmd, tty, user}, _from, state) do
     pid = state.next
     Process.monitor(beam)
-    entry = %__MODULE__{pid: pid, beam: beam, ppid: ppid, cmd: cmd, tty: tty, started: now()}
+    user = user || with([{_, parent}] <- :ets.lookup(@table, ppid), do: parent.user, else: (_ -> nil))
+    entry = %__MODULE__{pid: pid, beam: beam, ppid: ppid, cmd: cmd, tty: tty, started: now(), user: user}
     :ets.insert(@table, {pid, entry})
     {:reply, pid, %{state | next: pid + 1}}
   end
@@ -204,6 +231,11 @@ defmodule Lepton.Proc do
       _ -> :ok
     end
 
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:put, pid, fields}, _from, state) do
+    {:noreply, state} = handle_cast({:put, pid, fields}, state)
     {:reply, :ok, state}
   end
 
@@ -225,7 +257,7 @@ defmodule Lepton.Proc do
 
   def handle_cast({:put, pid, fields}, state) do
     case :ets.lookup(@table, pid) do
-      [{_, e}] -> :ets.insert(@table, {pid, Map.merge(e, Map.take(fields, [:cwd, :fg]))})
+      [{_, e}] -> :ets.insert(@table, {pid, Map.merge(e, Map.take(fields, [:cwd, :fg, :user]))})
       _ -> :ok
     end
 

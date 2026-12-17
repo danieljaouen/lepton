@@ -471,7 +471,7 @@ defmodule Lepton.Services do
 
     # The service's own process (its supervisor, shown as `svc NAME`) runs the command as its child.
     {pid, _beam, ref} =
-      Lepton.Proc.spawn("svc " <> name, [ppid: 1, monitor: true], fn pid ->
+      Lepton.Proc.spawn("svc " <> name, [ppid: 1, user: user, monitor: true], fn pid ->
         send(dev, {:owner, pid})
 
         cond do

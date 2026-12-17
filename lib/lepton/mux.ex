@@ -525,7 +525,7 @@ defmodule Lepton.Mux.Server do
     title = command || "lsh"
 
     {lpid, proc, _ref} =
-      Lepton.Proc.spawn(title, [tty: tty, monitor: true], fn pid ->
+      Lepton.Proc.spawn(title, [tty: tty, user: ctx.user, monitor: true], fn pid ->
         pane_ctx = %{pane_ctx | pid: pid}
 
         if command do

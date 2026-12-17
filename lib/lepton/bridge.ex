@@ -150,7 +150,7 @@ defmodule Lepton.Bridge do
     parent = self()
 
     {_pid, beam, ref} =
-      Proc.spawn(line, [monitor: true], fn _ ->
+      Proc.spawn(line, [user: user.name, monitor: true], fn _ ->
         Pipe.set_reader(stdin, self())
         send(parent, :started)
         status = Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: stdin, stdout: hd(outs), stderr: List.last(outs), rc: true, user: user.name)
@@ -177,7 +177,7 @@ defmodule Lepton.Bridge do
             ctx = Users.as(%Ctx{cwd: cwd, env: env}, user)
 
             {_pid, beam, ref} =
-              Proc.spawn(line, [tty: tty, monitor: true], fn _ ->
+              Proc.spawn(line, [tty: tty, user: user.name, monitor: true], fn _ ->
                 status = Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: tty, stdout: tty, stderr: tty, tty: tty, rc: true, user: user.name)
                 exit({:shutdown, {:status, status}})
               end)
