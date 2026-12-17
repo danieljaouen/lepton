@@ -2,7 +2,7 @@
 title: Security keys
 order: 10
 section: system
-summary: Log in, answer sudo and unlock your passwords with a touch of a YubiKey or another FIDO2 security key.
+summary: Log in, answer sudo, unlock your passwords and sign in to websites in Firefox with a touch of a YubiKey or another FIDO2 security key.
 ---
 
 # Security keys
@@ -13,7 +13,9 @@ password:
 
 - to log in at a console, and to answer `sudo` and `su`;
 - to unlock your [password vault](passwords.html), in the shell and in
-  the **Passwords** window.
+  the **Passwords** window;
+- to sign in to [websites in Firefox](#websites-in-firefox), as a
+  passkey or for two-step verification.
 
 Your password and your master password still work as before. The key is
 another way in, not the only one. Any FIDO2 key that supports the
@@ -115,6 +117,34 @@ file along with the vault if you want the key to unlock the copy too.
 A key you add for the vault is separate from the one for logging in,
 even when it's the same YubiKey, so add it to both if you want both.
 
+## Websites in Firefox
+
+Firefox uses the key for websites too: as a passkey, or as a "security
+key" for two-step verification, wherever a site offers one (GitHub,
+Google, Microsoft, Cloudflare and many others). You don't need to add the
+key to Lepton for this. Add it in the site's account settings, and the
+site keeps its own credential on the key.
+
+When Firefox starts, Lepton makes the keys plugged in yours, so that
+Firefox, which runs as you, can open them. Keys plugged in later are
+made yours as well, so you can plug the key in while Firefox is open.
+Lepton has no udev to do this for it, as other Linux systems do.
+
+Firefox also has Lepton's own passkeys, which are kept in your
+[vault](passwords.html#passkeys), and it sees them as a second security
+key. When both are there, Firefox asks you to choose one before every
+request, and the **Passwords** window opens to ask:
+
+- **Return** (or **Use Passwords**) uses a passkey from your vault;
+- touching the YubiKey uses the YubiKey, and the window closes;
+- **Escape** leaves it to the YubiKey, which keeps blinking until you
+  touch it.
+
+The site then asks the key you chose. With the YubiKey, touch it again
+when it blinks, and type its PIN if Firefox asks for one (sites that
+want "user verification" ask). Without the YubiKey plugged in, Firefox
+goes straight to your vault's passkeys, as before.
+
 ## How it works
 
 Lepton talks to the key with FIDO2's CTAP2, over USB, as browsers do.
@@ -144,7 +174,5 @@ Some limits:
   or the password that SSH sessions ask for to open an encrypted home.
 - `sudo` in an SSH session offers the key plugged into the Lepton
   machine, not the one at your end, so type the password there.
-- Firefox uses Lepton's own passkeys, kept in your vault (see
-  [Passkeys](passwords.html#passkeys)), not a key you plug in.
 
 <!-- commands: security-key -->

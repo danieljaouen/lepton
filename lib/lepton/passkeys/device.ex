@@ -115,6 +115,8 @@ defmodule Lepton.Passkeys.Device do
       rx: nil,
       busy: nil,
       grants: %{},
+      # each channel's last CTAP2 command (a blink straight after getInfo is Firefox choosing among keys)
+      last: %{},
       confirm: opts[:confirm]
     }
 
@@ -270,7 +272,7 @@ defmodule Lepton.Passkeys.Device do
 
   # INIT on a channel: start it over (ending what it was doing).
   defp message(st, cid, @init, <<nonce::binary-8>>) do
-    st = abort(st, cid)
+    st = %{abort(st, cid) | last: Map.delete(st.last, cid)}
     send_msg(st, cid, @init, nonce <> <<cid::32, 2, 1, 0, 0, 0x0D>>)
     st
   end
@@ -288,10 +290,19 @@ defmodule Lepton.Passkeys.Device do
   defp message(%{busy: nil} = st, cid, @cbor, <<cmd, params::binary>>) do
     me = self()
     ref = make_ref()
-    ctx = %{user: st.user.name, path: Lepton.Vault.path(st.user.home, st.env), confirm: confirm_fun(st), granted?: &GenServer.call(me, {:granted?, &1}), grant: &GenServer.call(me, {:grant, &1})}
+    ctx = %{
+      user: st.user.name,
+      path: Lepton.Vault.path(st.user.home, st.env),
+      confirm: confirm_fun(st),
+      granted?: &GenServer.call(me, {:granted?, &1}),
+      grant: &GenServer.call(me, {:grant, &1}),
+      # (Firefox blinks every key it found, straight after getInfo, to have one chosen)
+      choosing: Map.get(st.last, cid, 0x04) == 0x04
+    }
+
     pid = spawn_link(fn -> send(me, {:done, ref, Lepton.Passkeys.handle(cmd, params, ctx)}) end)
     Process.send_after(self(), :keepalive, 100)
-    %{st | busy: {cid, pid, ref}}
+    %{st | busy: {cid, pid, ref}, last: Map.put(st.last, cid, cmd)}
   end
 
   defp message(st, cid, @cbor, _), do: (send_error(st, cid, @err_invalid_len); st)

@@ -16,6 +16,12 @@ once.
 Firefox is not tied to the terminal it was started from: it keeps
 running when that window is closed.
 
+Passkeys are kept in your vault: Firefox sees Lepton as a security key,
+and the Passwords window asks before a site makes or uses one (vault(1)).
+A real security key you plug in, such as a YubiKey, works for websites
+too: Lepton makes it yours when Firefox starts, or when you plug it in
+(security-key(1)). With both, the Passwords window asks which to use.
+
 Firefox opens the windows and tabs you had open last time, whether you
 quit it or powered off or rebooted with it open (it saves them every 5
 seconds). Settings > General > "Open previous windows and tabs" turns
@@ -68,4 +74,4 @@ size.
 
 ## SEE ALSO
 
-app(1), camera(1), widevine(1), tor(1), photon(1), classic(1), www(1), vault(1), https://trylepton.app/docs/apps.html
+app(1), camera(1), widevine(1), tor(1), photon(1), classic(1), www(1), vault(1), security-key(1), https://trylepton.app/docs/apps.html

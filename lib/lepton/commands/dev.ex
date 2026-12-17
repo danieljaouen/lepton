@@ -790,22 +790,26 @@ defmodule Lepton.Commands.Dev do
   end
 
   defp git_cmd("clone", rest, ctx) do
+    {long, rest} = clone_long_options(rest, %{}, [])
     {opts, args} = getopt(rest, "b:q")
+    quiet = opts["q"] || long[:quiet]
 
     case args do
       [url | dir] ->
         url = expand_github_shorthand(url)
         dest = Ctx.path(ctx, List.first(dir) || url |> Path.basename() |> String.replace_suffix(".git", ""))
         IO.puts(ctx, "Cloning into '#{Path.basename(dest)}'...")
+        if long[:depth] && !quiet, do: IO.err(ctx, "warning: --depth: Lepton's git has no shallow clones, so this one has the whole history")
+        clone_opts = [home: Ctx.home(ctx), env: ctx.env, progress: Remote.progress(ctx, quiet)] ++ if(b = opts["b"] || long[:branch], do: [branch: b], else: [])
 
         # (the folders it makes on the way, as well as the repository, are the user's)
-        case Lepton.Users.own_new(ctx, dest, fn -> Remote.clone(url, dest, home: Ctx.home(ctx), env: ctx.env, progress: Remote.progress(ctx, opts["q"])) end) do
+        case Lepton.Users.own_new(ctx, dest, fn -> Remote.clone(url, dest, clone_opts) end) do
           {:ok, msg} -> Lepton.Users.own(ctx, dest); IO.puts(ctx, msg); 0
           {:error, e} -> IO.err(ctx, "fatal: #{e}"); 128
         end
 
       [] ->
-        IO.err(ctx, "usage: git clone URL [DIR]")
+        IO.err(ctx, "usage: git clone [-q] [-b BRANCH] [--depth N] URL [DIR]")
         129
     end
   end
@@ -927,6 +931,18 @@ defmodule Lepton.Commands.Dev do
     IO.err(ctx, "git: '#{cmd}' is not a git command. See 'git help'.")
     1
   end
+
+  # git clone's long options: --branch, --quiet, --depth (a full clone all
+  # the same) and --[no-]single-branch (every branch is fetched); the rest
+  # left for getopt.
+  defp clone_long_options([], long, acc), do: {long, Enum.reverse(acc)}
+  defp clone_long_options(["--depth", _n | rest], long, acc), do: clone_long_options(rest, Map.put(long, :depth, true), acc)
+  defp clone_long_options(["--depth=" <> _ | rest], long, acc), do: clone_long_options(rest, Map.put(long, :depth, true), acc)
+  defp clone_long_options(["--branch", b | rest], long, acc), do: clone_long_options(rest, Map.put(long, :branch, b), acc)
+  defp clone_long_options(["--branch=" <> b | rest], long, acc), do: clone_long_options(rest, Map.put(long, :branch, b), acc)
+  defp clone_long_options(["--quiet" | rest], long, acc), do: clone_long_options(rest, Map.put(long, :quiet, true), acc)
+  defp clone_long_options([s | rest], long, acc) when s in ["--single-branch", "--no-single-branch"], do: clone_long_options(rest, long, acc)
+  defp clone_long_options([a | rest], long, acc), do: clone_long_options(rest, long, [a | acc])
 
   # REV... with --short[=N] (7 by default, as log's %h), --verify, -q.
   defp rev_parse_revs(repo, args, ctx) do

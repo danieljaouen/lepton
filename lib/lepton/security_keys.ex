@@ -113,6 +113,46 @@ defmodule Lepton.SecurityKeys do
     end
   end
 
+  # -- Firefox ------------------------------------------------------------------------------------------
+  #
+  # Firefox, running as the user (`Lepton.RunAs`), opens security keys
+  # itself, for websites. Lepton has no udev to give the person at the
+  # desktop their devices (its "uaccess"), so this does: the keys' nodes
+  # are made the user's whose Firefox started last, then and whenever a
+  # key is plugged in (`Lepton.USB`). Lepton itself reads them as root
+  # either way.
+
+  @doc "The keys plugged in, and those plugged in later, are `user`'s to open (their Firefox started)."
+  def share_with(%{uid: uid, name: name}) do
+    :persistent_term.put({__MODULE__, :desktop}, {uid, name})
+    share()
+  end
+
+  @doc "The keys plugged in made the desktop user's (`share_with/1`), if there is one."
+  def share do
+    case :persistent_term.get({__MODULE__, :desktop}, nil) do
+      {uid, name} ->
+        for d <- HID.devices(), match?({:ok, %{uid: owner}} when owner != uid, File.stat(d.path)), File.chown(d.path, uid) == :ok do
+          File.chmod(d.path, 0o600)
+          Logger.info("security keys: #{d.path} (#{d.name}) is #{name}'s, for Firefox")
+          d.path
+        end
+
+      nil ->
+        []
+    end
+  end
+
+  @doc false
+  # Plugged in: its node comes a moment after the USB device does.
+  def share_soon do
+    if :persistent_term.get({__MODULE__, :desktop}, nil) do
+      spawn(fn -> for _ <- 1..5, do: (share(); Process.sleep(400)) end)
+    end
+
+    :ok
+  end
+
   # -- making a credential --------------------------------------------------------------------------
 
   @doc "The keys plugged in (`Lepton.FIDO.HID.devices/0`)."

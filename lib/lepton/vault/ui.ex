@@ -83,6 +83,8 @@ defmodule Lepton.Vault.UI do
   defp refresh_screen(%{request: req} = st) when req != nil do
     cond do
       not Vault.exists?(st.path) -> %{st | screen: :passkey, focus: nil, error: "There is no vault yet: open Passwords to make one."}
+      # (Firefox choosing among keys: the request that follows unlocks, if it must)
+      req.kind == :select -> %{st | screen: :passkey, focus: nil}
       Vault.unlocked?(st.user, st.path) -> passkey_accounts(%{st | screen: :passkey, focus: nil})
       true -> %{st | screen: :passkey, focus: :master}
     end
@@ -274,7 +276,8 @@ defmodule Lepton.Vault.UI do
 
   @doc "Would a touch of a security key help now (the vault locked, on screen, nothing running)?"
   def wants_touch?(st) do
-    st.job == nil and Vault.exists?(st.path) and not Vault.unlocked?(st.user, st.path) and
+    # (not while Firefox has the security key blink, to choose: a touch is its answer)
+    st.job == nil and (st.request == nil or st.request.kind != :select) and Vault.exists?(st.path) and not Vault.unlocked?(st.user, st.path) and
       (st.screen == :locked or st.screen == :passkey) and Vault.keys(st.path) != []
   end
 
@@ -293,6 +296,7 @@ defmodule Lepton.Vault.UI do
   defp act(%{request: req} = st, :passkey_allow) do
     cond do
       not Vault.exists?(st.path) -> %{st | answer: :deny}
+      req.kind == :select -> %{st | answer: :allow}
       not Vault.unlocked?(st.user, st.path) -> act(st, :unlock)
       req.kind == :sign_in and st.accounts == [] -> %{st | answer: :none}
       req.kind == :sign_in -> %{st | answer: {:allow, Enum.at(st.accounts, st.choice)["id"]}}
@@ -558,6 +562,7 @@ defmodule Lepton.Vault.UI do
         :register -> "Make a passkey for #{req.rp}?"
         :sign_in -> "Sign in to #{req.rp} with a passkey?"
         :unlock -> "Use a passkey for #{req.rp}?"
+        :select -> "Use a passkey from Passwords?"
       end
 
     d = text(d, x + 20, y + 20, title, bold: true, max_w: 400)
@@ -565,6 +570,11 @@ defmodule Lepton.Vault.UI do
     d =
       cond do
         not Vault.exists?(st.path) -> d
+        req.kind == :select ->
+          d = text(d, x + 20, y + 56, "Firefox wants a passkey, and a security key is plugged in too.", max_w: 400)
+          d = text(d, x + 20, y + 92, "Return uses a passkey from Passwords.", max_w: 400)
+          text(d, x + 20, y + 116, "To use the security key instead, touch it.", max_w: 400)
+
         not unlocked? ->
           d = text(d, x + 20, y + 56, if(req.kind == :register, do: "Account: #{req.account}", else: "Unlock Passwords to continue."), max_w: 400)
           d = text(d, x + 20, y + 92, "Master password:")
@@ -601,6 +611,7 @@ defmodule Lepton.Vault.UI do
     allow =
       cond do
         not Vault.exists?(st.path) -> nil
+        req.kind == :select -> "Use Passwords"
         not unlocked? -> "Unlock"
         req.kind == :register -> "Make passkey"
         req.kind == :sign_in and st.accounts == [] -> nil

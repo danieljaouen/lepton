@@ -266,6 +266,8 @@ defmodule Lepton.USB do
         # Drivers for what was plugged in (hubs need none: the USB core enumerates their ports).
         loaded = Lepton.Kmod.load_for_hardware()
         if loaded != [], do: Logger.info("usb: loaded #{Enum.join(loaded, ", ")}")
+        # A security key: Firefox's user's to open (Lepton.SecurityKeys).
+        Lepton.SecurityKeys.share_soon()
         {:noreply, %{st | seen: names}}
     end
   end

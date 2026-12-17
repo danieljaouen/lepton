@@ -22,8 +22,11 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
 
 - `init [-b BRANCH] [-q] [DIR]`: create a repository (branch `main` by
   default).
-- `clone URL [DIR]`: copy a repository. URL may be HTTPS,
-  `git@host:owner/repo.git`, `ssh://...` or an `~/.ssh/config` alias.
+- `clone [-q] [-b BRANCH] [--depth N] URL [DIR]`: copy a repository.
+  URL may be HTTPS, `git@host:owner/repo.git`, `ssh://...` or an
+  `~/.ssh/config` alias. `-b` (`--branch`) checks out BRANCH rather than
+  the remote's default. Lepton's git has no shallow clones: with
+  `--depth`, the clone has the whole history (it says so).
 - `status [-s] [-b]`: show what is staged, changed and untracked (`-s`
   short format).
 - `add [-A] [PATH...]`: stage changes (all of them with `-A` or no

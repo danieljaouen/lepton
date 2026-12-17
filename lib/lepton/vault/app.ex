@@ -54,7 +54,7 @@ defmodule Lepton.Vault.App do
     {c, top} = Client.create(c, xdg, :get_toplevel, "xdg_toplevel")
     req = opts[:request]
     if req, do: Process.monitor(req.from)
-    c = c |> Client.request(top, :set_title, [if(req, do: "Passkey: " <> req.rp, else: "Passwords")]) |> Client.request(top, :set_app_id, ["lepton.vault"])
+    c = c |> Client.request(top, :set_title, [if(req, do: if(req.kind == :select, do: "Passkey or security key", else: "Passkey: " <> req.rp), else: "Passwords")]) |> Client.request(top, :set_app_id, ["lepton.vault"])
     c = Client.request(c, surface, :commit, [])
     {w, h} = opts[:size] || {640, 420}
     :timer.send_interval(1000, :tick)

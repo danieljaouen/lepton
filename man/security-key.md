@@ -12,7 +12,11 @@ If your home is encrypted (home(1)), a key added opens it too: the home's
 key is wrapped with a secret that only that key can make.
 
 The vault has keys of its own, which you add with `vault key add`
-(vault(1)).
+(vault(1)). Firefox uses the keys plugged in for websites, without
+`security-key`: they are made the user's whose Firefox started, as are
+keys plugged in later. When Lepton's own passkeys are there too, the
+Passwords window asks which to use (Return for Passwords, or touch the
+key).
 
 ## COMMANDS
 
@@ -45,4 +49,4 @@ The vault has keys of its own, which you add with `vault key add`
 
 ## SEE ALSO
 
-sudo(1), su(1), passwd(1), home(1), vault(1), https://trylepton.app/docs/security-keys.html
+sudo(1), su(1), passwd(1), home(1), vault(1), firefox(1), https://trylepton.app/docs/security-keys.html

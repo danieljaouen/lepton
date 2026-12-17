@@ -271,7 +271,9 @@ reinstall cargo`.
   changing it).
 - **Passkeys** are kept in your [Passwords](passwords.html#passkeys)
   vault: Firefox sees Lepton as a security key, and the Passwords window
-  asks before a site makes or uses one. (A Firefox installed before
+  asks before a site makes or uses one. A YubiKey or another
+  [security key](security-keys.html#websites-in-firefox) you plug in
+  works for websites too. (A Firefox installed before
   Lepton 1.90.0 picks this up on its own within two starts, or at once
   with `sudo app update firefox`.)
 

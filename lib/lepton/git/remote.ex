@@ -438,15 +438,18 @@ defmodule Lepton.Git.Remote do
     length(objects)
   end
 
+  # (`branch:` checks out that branch rather than the remote's default)
   def clone(url, dest, opts \\ []) do
     if File.exists?(dest) and File.ls!(dest) != [], do: throw({:error, "destination path '#{dest}' already exists and is not an empty directory"})
 
+    {want, opts} = Keyword.pop(opts, :branch)
     cfg = Config.global(opts[:home])
     opts = http_opts(cfg) ++ opts
 
     with {:ok, refs, caps, conn} <- open(rewrite_url(url, cfg), "git-upload-pack", opts) do
       try do
-        clone_from(conn, url, dest, refs, caps)
+        if want && !List.keymember?(refs, "refs/heads/" <> want, 0), do: throw({:error, "Remote branch #{want} not found in upstream origin"})
+        clone_from(conn, url, dest, refs, caps, want)
       after
         close(conn)
       end
@@ -455,9 +458,10 @@ defmodule Lepton.Git.Remote do
     {:error, msg} -> {:error, msg}
   end
 
-  defp clone_from(conn, url, dest, refs, caps) do
+  defp clone_from(conn, url, dest, refs, caps, want) do
     File.mkdir_p!(dest)
-    branch = default_branch(refs, caps)
+    default = default_branch(refs, caps)
+    branch = want || default
     repo = Repo.init(dest, branch)
     Config.set(repo, "remote \"origin\"", "url", url)
     Config.set(repo, "remote \"origin\"", "fetch", "+refs/heads/*:refs/remotes/origin/*")
@@ -472,7 +476,7 @@ defmodule Lepton.Git.Remote do
         n = store_pack(repo, pack)
         for {b, sha} <- heads, do: Git.update_ref(repo, "refs/remotes/origin/" <> b, sha)
         for {t, sha} <- tags, do: Git.update_ref(repo, "refs/tags/" <> t, sha)
-        File.write!(Path.join(repo.git_dir, "refs/remotes/origin/HEAD"), "ref: refs/remotes/origin/#{branch}\n")
+        File.write!(Path.join(repo.git_dir, "refs/remotes/origin/HEAD"), "ref: refs/remotes/origin/#{default}\n")
 
         case List.keyfind(heads, branch, 0) do
           {_, sha} ->

@@ -204,6 +204,17 @@ defmodule Lepton.PasskeysTest do
       assert st.answer == nil and st.error =~ ~r/wrong/i
     end
 
+    test "Firefox choosing among keys: Return uses Passwords, locked or not; Escape leaves it to the security key" do
+      path = vault()
+      Vault.lock("root", path)
+      st = ui(path, %{kind: :select, rp: "make.me.blink"})
+      assert st.screen == :passkey and st.focus == nil
+      refute UI.wants_touch?(st)
+      {_canvas, st} = UI.render(st)
+      assert key(st, "RET").answer == :allow
+      assert key(st, "ESC").answer == :deny
+    end
+
     test "sign in: the site's passkeys to choose from; none, it says so" do
       path = vault()
       [_a, b] = items(path, ["alice", "bob"]) |> Enum.sort_by(& &1["username"])
@@ -273,11 +284,23 @@ defmodule Lepton.PasskeysTest do
         info = cbor.(cid, 4, %{})
         att = cbor.(cid, 1, %{1 => cdh(), 2 => %{"id" => "example.com", "name" => "Example"}, 3 => %{"id" => {:bytes, "u1"}, "name" => "alice", "displayName" => "Alice"}, 4 => [%{"alg" => -7, "type" => "public-key"}], 7 => %{"rk" => true}})
         as = cbor.(cid, 2, %{1 => "example.com", 2 => cdh("sign in")})
+
+        # Firefox choosing among keys: a new channel, getInfo, then the blink (asked);
+        # the blink after a silent check is the other kind (not asked).
+        send_msg.(0xFFFFFFFF, 0x06, "abcdefgh")
+        {0x06, <<"abcdefgh", cid2::32, 2, _::binary>>} = recv.(recv, 0xFFFFFFFF)
+        _ = cbor.(cid2, 4, %{})
+        blink = %{1 => cdh("blink"), 2 => %{"id" => "make.me.blink"}, 3 => %{"id" => {:bytes, <<1>>}, "name" => "make.me.blink"}, 4 => [%{"alg" => -7, "type" => "public-key"}]}
+        chosen = cbor.(cid2, 1, blink)
+        send(me, :chosen)
+        _ = cbor.(cid2, 2, %{1 => "example.com", 2 => cdh("silent"), 5 => %{"up" => false}})
+        _ = cbor.(cid2, 1, blink)
         :file.close(f)
-        {info, att, as}
+        {info, att, as, chosen}
       end)
 
-    {info, att, as} = Task.await(client, 30_000)
+    {info, att, as, chosen} = Task.await(client, 30_000)
+    assert chosen[1] == "packed"
     assert info[1] == ["FIDO_2_0"]
     a = parse_attestation(att)
     assert verify?(a.pub, a.auth <> elem(cdh(), 1), a.sig)
@@ -285,6 +308,10 @@ defmodule Lepton.PasskeysTest do
     assert as[4]["name"] == "alice"
     assert_received {:asked, :register}
     assert_received {:asked, :sign_in}
+    assert_received {:asked, :select}
+    assert_received :chosen
+    # (only that one: the blink after the silent check wasn't asked)
+    refute_received {:asked, :select}
     Device.stop(dev)
     assert Enum.any?(1..30, fn _ -> Process.sleep(100); not File.exists?(node) end), "the device stayed"
   end
@@ -304,6 +331,14 @@ defmodule Lepton.PasskeysTest do
     assert verify?(a.pub, a.auth <> elem(cdh("blink"), 1), a.sig)
     {:ok, items} = Vault.items("root", path)
     assert Enum.map(items, & &1["site"]) == ["example.com"]
+
+    # Firefox choosing among keys (straight after getInfo): asked; no, and it is the other key's.
+    choosing = Map.put(ctx(path, :deny), :choosing, true)
+    assert {:error, 0x27} = call(1, blink, choosing)
+    assert_received {:asked, %{kind: :select}}
+    assert {:ok, att} = call(1, blink, %{choosing | confirm: fn req -> send(self(), {:asked, req}); :allow end})
+    assert parse_attestation(att).rp_hash == :crypto.hash(:sha256, "make.me.blink")
+    assert_received {:asked, %{kind: :select}}
 
     # Locked: still no question, and the vault left alone.
     Vault.lock("root", path)

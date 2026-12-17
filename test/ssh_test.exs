@@ -464,6 +464,16 @@ defmodule Lepton.SSHTest do
     assert {_, err, 128} = run("git clone srv:missing c2", home, work)
     assert err =~ "Repository not found."
 
+    # Another branch (-b, --branch); --depth is a whole clone, said so.
+    {_, _, 0} = run("git branch feature", home, origin)
+    assert {out, err, 0} = run("git clone --depth 1 -b feature srv:proj c3", home, work)
+    assert out =~ "Cloning into 'c3'" and out =~ "checked out 'feature'"
+    assert err =~ "--depth"
+    assert File.read!(Path.join(work, "c3/.git/refs/remotes/origin/HEAD")) =~ "origin/main"
+    assert {_, err, 128} = run("git clone --branch=nope srv:proj c4", home, work)
+    assert err =~ "Remote branch nope not found"
+    refute File.exists?(Path.join(work, "c4"))
+
     # ssh runs commands and shows what a shell-less server says.
     assert {"hello there\n", _, 0} = run("ssh srv echo hello there", home, work)
     assert {"piped in\n", _, 0} = run("echo piped in | ssh srv cat", home, work)

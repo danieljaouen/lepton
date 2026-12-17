@@ -114,10 +114,20 @@ defmodule Lepton.Passkeys do
 
   # -- makeCredential ------------------------------------------------------------------------
 
-  # Firefox's "blink" request: no site's, only to see the key answer (it
-  # sends it when none of the key's passkeys is the site's, and when it
-  # chooses among keys). Answered at once, with a key made and forgotten:
-  # nothing asked, nothing kept.
+  # Firefox's "blink" request: no site's, only to see the key answer. It
+  # sends it when none of the key's passkeys is the site's (after asking,
+  # without a touch, which are): answered at once, with a key made and
+  # forgotten, nothing asked, nothing kept. And when it chooses among keys
+  # (a security key is plugged in too), straight after getInfo, taking the
+  # first to answer: then the window asks whether to use Passwords (a
+  # touch of the other key is the other answer: Firefox cancels this).
+  defp make_credential(%{2 => %{"id" => @blink}} = args, %{choosing: true} = ctx) do
+    case answer(ctx.confirm.(%{kind: :select, rp: @blink})) do
+      :allow -> make_credential(args, %{ctx | choosing: false})
+      status -> <<status>>
+    end
+  end
+
   defp make_credential(%{1 => {:bytes, cdh}, 2 => %{"id" => @blink}}, ctx) do
     # (Lepton 1.90.0 asked, and kept one if allowed: gone now, with the vault open)
     if Vault.unlocked?(ctx.user, ctx.path) do

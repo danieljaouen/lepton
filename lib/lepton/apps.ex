@@ -1036,6 +1036,8 @@ defmodule Lepton.Apps do
     bus = if app[:bus], do: session_bus(name, user, ctx.env)
     # Passkeys: the user's virtual security key, there before Firefox looks for one.
     if name == "firefox", do: Lepton.Passkeys.Device.ensure(user, ctx.env)
+    # (and the security keys plugged in, which Firefox opens itself: Lepton.SecurityKeys)
+    if name == "firefox" and Lepton.Sys.native?(), do: Lepton.SecurityKeys.share_with(user)
     env = if bus, do: Map.put(env, "DBUS_SESSION_BUS_ADDRESS", "unix:path=" <> bus.path), else: env
     # Sound over PulseAudio (Lepton.Sound.Pulse), when the app has it.
     pulse = Lepton.Sound.Pulse.server(prefix, user, ctx.env)

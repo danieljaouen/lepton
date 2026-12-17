@@ -161,7 +161,11 @@ way, the **Passwords** window opens and asks first:
 
 Firefox sees Lepton as a security key: a virtual USB key that Lepton
 makes for you when Firefox starts. Firefox may say "security key" or
-"USB" where other systems say "passkey"; it's the same thing. Because
+"USB" where other systems say "passkey"; it's the same thing. When a
+real security key (a YubiKey) is plugged in too, Firefox asks you to
+choose between them first: the window asks whether to use Passwords
+(Return), or you touch the YubiKey (see [Websites in
+Firefox](security-keys.html#websites-in-firefox)). Because
 the window asks every time, and the vault needs its master password,
 sites that ask for "user verification" accept it.
 
