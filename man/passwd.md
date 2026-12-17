@@ -6,6 +6,8 @@ without the current one. Passwords are stored only as salted
 PBKDF2-SHA512 hashes.
 
 An encrypted home's key (home(1)) is wrapped with the new password too.
+Security keys that log you in (security-key(1)) keep working: they
+don't depend on the password.
 When root sets the password of someone whose encrypted home is locked,
 it can't be: the home still opens with the old password, or the
 recovery key (`home unlock`).
@@ -24,4 +26,4 @@ exits with status 1: your login password has changed, the disk's hasn't.
 
 ## SEE ALSO
 
-useradd(1), home(1), sudo(1), su(1), data(1), lepton-install(1)
+useradd(1), home(1), sudo(1), su(1), data(1), lepton-install(1), security-key(1)

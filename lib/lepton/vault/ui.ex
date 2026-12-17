@@ -72,7 +72,9 @@ defmodule Lepton.Vault.UI do
       request: opts[:request],
       accounts: [],
       choice: 0,
-      answer: nil
+      answer: nil,
+      # a security key that would unlock the vault is plugged in, waiting for a touch (the app watches it)
+      touch: false
     }
 
     refresh_screen(st)
@@ -269,6 +271,12 @@ defmodule Lepton.Vault.UI do
   @doc "Do a job (in the app's task): the result for `{:job_done, job, result}`."
   def run_job(st, {:unlock, pw}), do: Vault.unlock(st.user, st.path, pw)
   def run_job(st, {:create, pw}), do: Vault.create(st.user, st.path, pw)
+
+  @doc "Would a touch of a security key help now (the vault locked, on screen, nothing running)?"
+  def wants_touch?(st) do
+    st.job == nil and Vault.exists?(st.path) and not Vault.unlocked?(st.user, st.path) and
+      (st.screen == :locked or st.screen == :passkey) and Vault.keys(st.path) != []
+  end
 
   # -- actions ---------------------------------------------------------------------------------
 
@@ -536,6 +544,7 @@ defmodule Lepton.Vault.UI do
     d = text(d, x + 20, y + 102, "Master password:")
     d = field(d, st, x + 160, y + 98, 220, :master, masked: true)
     d = if st.error || st.message, do: text(d, x + 20, y + 138, st.error || st.message, fg: if(st.error, do: @red, else: @dark), max_w: 360), else: d
+    d = if st.touch, do: text(d, x + 20, y + 162, "Or touch your security key.", max_w: 360), else: d
     button(d, x + 400 - 20 - button_width("Unlock"), y + 230 - 40, "Unlock", :unlock)
   end
 
@@ -559,7 +568,8 @@ defmodule Lepton.Vault.UI do
         not unlocked? ->
           d = text(d, x + 20, y + 56, if(req.kind == :register, do: "Account: #{req.account}", else: "Unlock Passwords to continue."), max_w: 400)
           d = text(d, x + 20, y + 92, "Master password:")
-          field(d, st, x + 160, y + 88, 260, :master, masked: true)
+          d = field(d, st, x + 160, y + 88, 260, :master, masked: true)
+          if st.touch, do: text(d, x + 20, y + 122, "Or touch your security key.", max_w: 400), else: d
 
         req.kind == :register ->
           d = text(d, x + 20, y + 56, "Account: #{req.account}", max_w: 400)

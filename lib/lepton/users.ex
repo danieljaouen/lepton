@@ -203,7 +203,7 @@ defmodule Lepton.Users do
       groups = for {g, {gid, m}} <- groups(opts), g != name, into: %{}, do: {g, {gid, m -- [name]}}
       write_groups(d, groups)
       if opts[:remove_home], do: (Lepton.Home.remove(name); File.rm_rf(Path.join(d.homes, name)))
-      if Keyword.delete(opts, :remove_home) == [], do: Lepton.Persist.Crypt.remove(name)
+      if Keyword.delete(opts, :remove_home) == [], do: (Lepton.Persist.Crypt.remove(name); Lepton.SecurityKeys.remove_user(name))
       :ok
     else
       {:error, "user '#{name}' does not exist"}

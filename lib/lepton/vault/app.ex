@@ -73,8 +73,33 @@ defmodule Lepton.Vault.App do
       group: 0,
       repeat: nil,
       pointer: {0, 0},
-      dir: env["XDG_RUNTIME_DIR"] || System.tmp_dir!()
+      dir: env["XDG_RUNTIME_DIR"] || System.tmp_dir!(),
+      # waiting for a security key's touch (`Lepton.SecurityKeys.start/3`), and when to look again
+      touch: nil,
+      touch_after: 0
     }
+    |> watch_touch()
+  end
+
+  # While the vault is locked on screen, and keys unlock it, wait for a
+  # touch of one; not once it isn't (unlocked with the master password,
+  # the window closed). A key that isn't one of them, or a wait that
+  # failed, is looked at again a few seconds later.
+  defp watch_touch(st) do
+    wants? = UI.wants_touch?(st.ui)
+
+    cond do
+      wants? and st.touch == nil and System.monotonic_time(:millisecond) >= st.touch_after ->
+        me = self()
+        %{st | touch: Lepton.SecurityKeys.start(Vault.key_rp(), Vault.keys(st.ui.path), found: fn -> send(me, :touch_found) end)}
+
+      not wants? and st.touch != nil ->
+        Lepton.SecurityKeys.cancel(st.touch)
+        %{st | touch: nil, ui: %{st.ui | touch: false}, dirty: true}
+
+      true ->
+        st
+    end
   end
 
   # -- events ------------------------------------------------------------------------------
@@ -93,9 +118,23 @@ defmodule Lepton.Vault.App do
   # The request gone (Firefox cancelled it): so is the window.
   def handle_info({:DOWN, _, :process, pid, _}, %{ui: %{request: %{from: pid}}} = st), do: {:stop, :normal, %{st | answered: true}}
 
-  def handle_info(:tick, st), do: {:noreply, ui(st, :tick) |> maybe_draw()}
+  def handle_info(:tick, st), do: {:noreply, ui(st, :tick) |> watch_touch() |> maybe_draw()}
 
-  def handle_info({:job_done, job, result}, st), do: {:noreply, ui(st, {:job_done, job, result}) |> maybe_draw()}
+  def handle_info(:touch_found, st), do: {:noreply, %{st | ui: %{st.ui | touch: true}, dirty: true} |> maybe_draw()}
+
+  # Touched: the vault unlocked with it, as a job (the window says "Unlocking..." meanwhile).
+  def handle_info({:security_key, pid, {:ok, entry, a}}, %{touch: pid} = st) do
+    me = self()
+    job = {:unlock, :security_key}
+    {user, path} = {st.ui.user, st.ui.path}
+    spawn(fn -> send(me, {:job_done, job, Vault.unlock_with_key(user, path, entry, a.secret)}) end)
+    {:noreply, %{st | touch: nil, ui: %{st.ui | touch: false, job: job, message: "Unlocking...", error: nil}, dirty: true} |> maybe_draw()}
+  end
+
+  def handle_info({:security_key, pid, _}, %{touch: pid} = st),
+    do: {:noreply, %{st | touch: nil, touch_after: System.monotonic_time(:millisecond) + 5000, ui: %{st.ui | touch: false}, dirty: true} |> maybe_draw()}
+
+  def handle_info({:job_done, job, result}, st), do: {:noreply, ui(st, {:job_done, job, result}) |> watch_touch() |> maybe_draw()}
 
   def handle_info({:repeat, code}, %{repeat: {code, _}} = st) do
     st = key(st, code)
@@ -106,6 +145,7 @@ defmodule Lepton.Vault.App do
 
   @impl true
   def terminate(_reason, st) do
+    if st.touch, do: Lepton.SecurityKeys.cancel(st.touch)
     if st.ui.request && !st.answered, do: send(st.ui.request.from, {:passkey_answer, st.ui.request.ref, :deny})
     Client.close(st.c)
     :ok

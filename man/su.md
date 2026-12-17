@@ -1,7 +1,8 @@
 ## DESCRIPTION
 
 Start a shell as USER (root by default). `exit` or Ctrl-D returns to
-your own shell. You need USER's password, unless you are root. root has
+your own shell. You need USER's password, unless you are root, or a touch of
+one of USER's security keys (security-key(1)) if one is plugged in. root has
 no password, so to become root use `sudo su -` or `sudo -i`. Neither do
 the system accounts services run as (`www-data`, `postgres`, `tor`):
 only root may become them, `sudo su - www-data`; to run one command,
@@ -22,4 +23,4 @@ only root may become them, `sudo su - www-data`; to run one command,
 
 ## SEE ALSO
 
-sudo(1), whoami(1), passwd(1)
+sudo(1), whoami(1), passwd(1), security-key(1)

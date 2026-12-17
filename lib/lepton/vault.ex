@@ -104,6 +104,103 @@ defmodule Lepton.Vault do
     if String.length(new) < 8, do: {:error, :short}, else: Agent.change_password(user, path, old, new)
   end
 
+  # -- security keys ------------------------------------------------------------------------------
+  #
+  # A security key (FIDO2, `Lepton.SecurityKeys`) unlocks the vault with a
+  # touch: a credential made on it for "lepton:vault", whose hmac-secret
+  # for a salt of its own wraps the vault key (AES-256-GCM). These key
+  # slots are beside the vault, in `vault.keys` (JSON); the master
+  # password still opens it.
+
+  @key_rp "lepton:vault"
+
+  def key_rp, do: @key_rp
+
+  @doc "Where `path`'s security keys are kept."
+  def keys_path(path), do: path <> ".keys"
+
+  @doc "The security keys that unlock the vault at `path`: `[%{name, credential, salt, wrapped, added}]`."
+  def keys(path) do
+    with {:ok, text} <- File.read(keys_path(path)),
+         {:ok, %{"keys" => list}} when is_list(list) <- JSON.decode(text) do
+      for %{"name" => name, "credential" => c, "salt" => s, "wrapped" => w} = k <- list,
+          {:ok, c} <- [Base.url_decode64(c, padding: false)],
+          {:ok, s} <- [Base.url_decode64(s, padding: false)],
+          {:ok, w} <- [Base.url_decode64(w, padding: false)] do
+        %{name: name, credential: c, salt: s, wrapped: w, added: k["added"]}
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp write_keys(path, user, keys) do
+    list = for k <- keys, do: %{"name" => k.name, "credential" => b64(k.credential), "salt" => b64(k.salt), "wrapped" => b64(k.wrapped), "added" => k.added}
+    file = keys_path(path)
+
+    if list == [] do
+      File.rm(file)
+      :ok
+    else
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file <> ".new", JSON.encode!(%{"keys" => list}) <> "\n")
+      File.chmod(file <> ".new", 0o600)
+      :ok = File.rename(file <> ".new", file)
+
+      case Lepton.Users.get(user) do
+        %Lepton.Users{uid: uid, gid: gid} when uid != 0 -> File.chown(file, uid) == :ok and File.chgrp(file, gid)
+        _ -> :ok
+      end
+
+      :ok
+    end
+  end
+
+  defp b64(bin), do: Base.url_encode64(bin, padding: false)
+
+  @doc false
+  # The key-encryption key from a key's hmac-secret; the credential is in the AAD.
+  def key_kek(secret), do: :crypto.mac(:hmac, :sha256, secret, "lepton-vault-key-v1")
+
+  @doc false
+  def wrap_with_secret(key, cred, secret) do
+    nonce = :crypto.strong_rand_bytes(12)
+    {ct, tag} = :crypto.crypto_one_time_aead(:aes_256_gcm, key_kek(secret), nonce, key, @key_rp <> cred, true)
+    nonce <> ct <> tag
+  end
+
+  @doc false
+  def unwrap_with_secret(<<nonce::binary-12, ct::binary-32, tag::binary-16>>, cred, secret) do
+    case :crypto.crypto_one_time_aead(:aes_256_gcm, key_kek(secret), nonce, ct, @key_rp <> cred, tag, false) do
+      key when is_binary(key) -> {:ok, key}
+      :error -> {:error, :wrong_key}
+    end
+  end
+
+  def unwrap_with_secret(_, _, _), do: {:error, :damaged}
+
+  @doc """
+  A security key registered (`Lepton.SecurityKeys.register/4`'s `reg`)
+  unlocks the vault too, as `name`. The vault must be unlocked.
+  """
+  def add_key(user, path, name, reg) do
+    with {:ok, wrapped} <- Agent.wrap_key(user, path, reg.id, reg.secret) do
+      entry = %{name: name, credential: reg.id, salt: reg.salt, wrapped: wrapped, added: Date.utc_today() |> Date.to_iso8601()}
+      write_keys(path, user, keys(path) ++ [entry])
+    end
+  end
+
+  @doc "The key `name` no longer unlocks the vault: `:ok` or `{:error, :not_found}`."
+  def remove_key(user, path, name) do
+    {gone, kept} = Enum.split_with(keys(path), &(&1.name == name))
+    if gone == [], do: {:error, :not_found}, else: write_keys(path, user, kept)
+  end
+
+  @doc "Unlock with a touch of the key `entry` (one of `keys/1`), whose hmac-secret is `secret`."
+  def unlock_with_key(user, path, entry, secret, opts \\ []) do
+    with {:ok, key} <- unwrap_with_secret(entry.wrapped, entry.credential, secret), do: Agent.unlock_key(user, path, key, opts)
+  end
+
   @doc "Put `text` on the clipboard, and take it off again after `seconds` if it is still there."
   def copy(text, seconds \\ 45), do: Agent.copy(text, seconds)
 
@@ -458,6 +555,7 @@ defmodule Lepton.Vault do
   def describe(:exists), do: "there is a vault already"
   def describe(:damaged), do: "the vault file is damaged (the previous version is vault.old)"
   def describe(:short), do: "the master password must be at least 8 characters"
+  def describe(:wrong_key), do: "that security key doesn't open this vault"
   def describe(:not_found), do: "no such item"
   def describe({:ambiguous, items}), do: "which one? " <> Enum.map_join(items, ", ", &"#{&1["title"]} (#{&1["id"]})")
   def describe(other) when is_binary(other), do: other
@@ -504,6 +602,8 @@ defmodule Lepton.Vault.Agent do
          do: call({:change_password, {user, path}, bin, new_bin, key})
   end
   def copy(text, seconds), do: call({:copy, text, seconds})
+  def unlock_key(user, path, key, opts), do: call({:unlock, user, path, key, opts})
+  def wrap_key(user, path, cred, secret), do: call({:wrap_key, {user, path}, cred, secret})
 
   # Started on demand where the application didn't (mix tasks, scripts).
   defp call(msg) do
@@ -538,6 +638,14 @@ defmodule Lepton.Vault.Agent do
   end
 
   def handle_call({:lock, id}, _from, st), do: {:reply, :ok, close_session(st, id)}
+
+  # (the vault key wrapped for a security key, without leaving the agent)
+  def handle_call({:wrap_key, id, cred, secret}, _from, st) do
+    case session(st, id) do
+      {:ok, s} -> {:reply, {:ok, Vault.wrap_with_secret(s.key, cred, secret)}, touch(st, id)}
+      err -> {:reply, err, st}
+    end
+  end
 
   def handle_call({:lock_all, user}, _from, st) do
     {:reply, :ok, st.sessions |> Map.keys() |> Enum.filter(&(elem(&1, 0) == user)) |> Enum.reduce(st, &close_session(&2, &1))}

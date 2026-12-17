@@ -245,6 +245,54 @@ defmodule Lepton.Setup do
   # A secret every console asks for at once: nil once another has answered `key` (`answered/1`).
   def read_secret(ctx, prompt, key), do: read(ctx, prompt, key, false, true)
 
+  @doc """
+  `read_secret/2` while something else may answer instead (a security
+  key's touch: `Lepton.SecurityKeys`). `poll` is called between keys,
+  five times a second: nil goes on reading, `{:done, value}` stops it and
+  returns `{:done, value}`, `{:say, text}` shows `text` on a line of its
+  own and asks again (what was typed is kept). Otherwise as
+  `read_secret/2`: the line, or nil.
+  """
+  def read_secret_or(ctx, prompt, poll) do
+    tty = ctx.tty
+    TTY.set_mode(tty, :raw)
+    out(ctx, prompt)
+
+    try do
+      or_loop(ctx, prompt, "", poll)
+    after
+      TTY.set_mode(tty, :cooked)
+      out(ctx, "\r\n")
+    end
+  end
+
+  defp or_loop(ctx, prompt, acc, poll) do
+    case poll.() do
+      {:done, _} = done ->
+        done
+
+      {:say, text} ->
+        out(ctx, "\r\e[2K" <> text <> "\r\n" <> prompt <> String.duplicate("*", String.length(acc)))
+        or_loop(ctx, prompt, acc, poll)
+
+      nil ->
+        case TTY.read_key(ctx.tty, 200) do
+          :timeout -> or_loop(ctx, prompt, acc, poll)
+          k when k in ["RET", "C-j"] -> acc
+          k when k in ["C-c", "C-g", "ESC"] -> nil
+          k when k in ["DEL", "C-h"] ->
+            if acc != "", do: TTY.write(ctx.tty, "\b \b")
+            or_loop(ctx, prompt, String.slice(acc, 0..-2//1), poll)
+
+          k ->
+            case Lepton.Keys.text(k) do
+              nil -> or_loop(ctx, prompt, acc, poll)
+              t -> (TTY.write(ctx.tty, "*"); or_loop(ctx, prompt, acc <> t, poll))
+            end
+        end
+    end
+  end
+
   # Line input with an optional timeout; aborts when another console has
   # already answered `key`.
   defp read(ctx, prompt, key, timeout?, secret) do

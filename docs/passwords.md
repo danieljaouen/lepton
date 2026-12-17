@@ -92,11 +92,34 @@ Lepton also locks it.
 - `vault unlock -t 0` keeps it unlocked until you lock it yourself.
 - `vault lock`, or **Lock** in the window, locks it at once.
 
-When the vault is locked, `vault` asks for the master password first.
+When the vault is locked, `vault` asks for the master password first,
+or for a touch of your [security key](#security-keys).
 
 The vault's key is kept only in memory, and only while the vault is
 unlocked. Each user has their own vault, and unlocking yours doesn't
 unlock anyone else's.
+
+## Security keys
+
+A YubiKey or another FIDO2 security key can unlock the vault with a
+touch, in place of the master password. Plug it in and add it:
+
+```sh
+vault key add             # unlocks the vault, then asks for two touches
+vault key                 # the keys that unlock it
+vault key rm "Yubico YubiKey"
+```
+
+Then, while the key is plugged in, `vault` asks for `Master password (or
+touch your security key):`, and the **Passwords** window says "Or touch
+your security key." when it is locked, or when it opens for a passkey.
+The key blinks; touch it and the vault unlocks.
+
+The key opens the vault in the same way the master password does: the
+vault's key is wrapped with a secret that only that key can make. The
+master password still works, so keep it. See [Security
+keys](security-keys.html) for more, and for logging in and `sudo` with
+the same key.
 
 ## The clipboard
 
@@ -194,7 +217,8 @@ password manager. Exports aren't encrypted, so keep them safe.
 
 The vault is `~/.vault/vault`, or whatever file `$VAULT_FILE` names.
 Only you can read it. Before each change, Lepton keeps the previous
-version as `~/.vault/vault.old`.
+version as `~/.vault/vault.old`. The security keys that unlock it are in
+`~/.vault/vault.keys`.
 
 To back up the vault, copy the file anywhere: a copy is as safe as your
 master password. On an installed Lepton, it is kept with your home

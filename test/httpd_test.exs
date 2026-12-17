@@ -588,10 +588,12 @@ defmodule Lepton.HTTPDTest do
     Process.sleep(500)
     :gen_tcp.send(s, "X-Late: y\r\n\r\n")
     assert read_all(s, "") =~ "408 Request Timeout"
-    {:ok, a} = :gen_tcp.connect(~c"127.0.0.1", slow, [:binary, active: false])
-    {:ok, b} = :gen_tcp.connect(~c"127.0.0.1", slow, [:binary, active: false])
-    Process.sleep(100)
-    {:ok, c} = :gen_tcp.connect(~c"127.0.0.1", slow, [:binary, active: false])
+    # (another server, whose two connections outlast the third: on an emulated CPU, 300 ms may not)
+    %{http: full} = start(%HTTPD{sites: [site(root: root)], head_time: 10_000, max_connections: 2})
+    {:ok, a} = :gen_tcp.connect(~c"127.0.0.1", full, [:binary, active: false])
+    {:ok, b} = :gen_tcp.connect(~c"127.0.0.1", full, [:binary, active: false])
+    Process.sleep(500)
+    {:ok, c} = :gen_tcp.connect(~c"127.0.0.1", full, [:binary, active: false])
     assert read_all(c, "") =~ "503 Service Unavailable"
     :gen_tcp.close(a)
     :gen_tcp.close(b)

@@ -554,18 +554,19 @@ defmodule Lepton.Commands.Admin do
   defp sudo_ask(ctx, o, user, terminal, root, attempt) do
     prompt = "[sudo] password for #{user}: "
 
-    password =
+    answer =
       cond do
         o[:stdin] ->
           Elixir.IO.write(ctx.stderr, prompt)
 
           case IO.read_line(ctx.stdin) do
-            line when is_binary(line) -> String.trim_trailing(line, "\n")
+            line when is_binary(line) -> {:password, String.trim_trailing(line, "\n")}
             _ -> nil
           end
 
+        # (or a touch of their security key: Lepton.SecurityKeys)
         ctx.tty ->
-          Lepton.Setup.read_secret(ctx, prompt)
+          Lepton.SecurityKeys.ask(ctx, user, prompt, "[sudo] password for #{user} (or touch your security key): ")
 
         true ->
           IO.err(ctx, "sudo: a terminal is required to read the password; use the -S option to read it from standard input")
@@ -573,11 +574,11 @@ defmodule Lepton.Commands.Admin do
       end
 
     cond do
-      password == :no_terminal -> 1
-      password == nil -> 1
-      Lepton.Users.verify(user, password) ->
+      answer == :no_terminal -> 1
+      answer == nil -> 1
+      Lepton.SecurityKeys.verified?(user, answer) ->
         Lepton.Users.sudo_touch(user, terminal)
-        Lepton.Home.unlock_on_login(user, password)
+        Lepton.SecurityKeys.unlock_home(user, answer)
         {:ok, root}
 
       true ->
@@ -635,10 +636,10 @@ defmodule Lepton.Commands.Admin do
     do: {:error, "su: #{name} is a system account, with no password: sudo -u #{name} COMMAND (or sudo su - #{name})"}
 
   defp su_auth(ctx, target) do
-    password = if ctx.tty, do: Lepton.Setup.read_secret(ctx, "Password: "), else: nil
+    answer = if ctx.tty, do: Lepton.SecurityKeys.ask(ctx, target.name, "Password: ", "Password (or touch #{target.name}'s security key): "), else: nil
 
-    if password && Lepton.Users.verify(target.name, password) do
-      case Lepton.Home.unlock_on_login(target.name, password) do
+    if answer && Lepton.SecurityKeys.verified?(target.name, answer) do
+      case Lepton.SecurityKeys.unlock_home(target.name, answer) do
         :ok -> :ok
         {:error, why} -> IO.err(ctx, "su: #{target.name}'s home is encrypted and still locked (#{why}): home unlock")
       end
@@ -684,6 +685,10 @@ defmodule Lepton.Commands.Admin do
           1
         end
     end
+  end
+
+  defcmd "security-key", "security keys (YubiKeys...) that log you in, and answer sudo and su, with a touch", usage: Lepton.SecurityKeys.CLI.usage() do
+    Lepton.SecurityKeys.CLI.run(args, ctx)
   end
 
   defp read_stdin_line(ctx) do

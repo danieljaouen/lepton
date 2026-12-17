@@ -154,9 +154,21 @@ defmodule Lepton.Home do
   end
 
   @doc """
-  The master key from the key file, with `secret`: the password, or the
-  recovery key. `{:ok, master, :password | :recovery}` or `:error`.
+  The master key from the key file, with `secret`: the password, the
+  recovery key, or `{:security_key, credential, hmac_secret}` (a key line
+  `add_security_key/3` wrote). `{:ok, master, :password | :recovery |
+  :security_key}` or `:error`.
   """
+  def open_key(name, {:security_key, cred, secret}) do
+    with {:ok, text} <- File.read(key_path(name)),
+         line when is_binary(line) <- read_key_file(text)[key_line(cred)],
+         {:ok, master} <- unwrap(line, secret) do
+      {:ok, master, :security_key}
+    else
+      _ -> :error
+    end
+  end
+
   def open_key(name, secret) do
     with {:ok, text} <- File.read(key_path(name)) do
       f = read_key_file(text)
@@ -213,6 +225,56 @@ defmodule Lepton.Home do
       end)
 
     write_private(key_path(name), text <> "\n")
+  end
+
+  # A security key's line: its credential ID (base64url) in the name.
+  defp key_line(cred), do: "securitykey-" <> Base.url_encode64(cred, padding: false)
+
+  @doc """
+  A security key opens `name`'s encrypted home too: the home's key wrapped
+  with its hmac-secret (`Lepton.SecurityKeys`), on a line of the key file
+  named by its credential. The key comes from `password` (nil: the home
+  is unlocked, its key in memory). `:ok`, `:not_encrypted` or `{:error, why}`.
+  """
+  def add_security_key(name, cred, secret, password) do
+    cond do
+      not encrypted?(name) ->
+        :not_encrypted
+
+      true ->
+        master =
+          case password && open_key(name, password) do
+            {:ok, m, _} -> m
+            _ -> Agent.get(__MODULE__, &Map.get(&1, name))
+          end
+
+        if master do
+          # (a high-entropy secret: one iteration)
+          line = key_line(cred) <> " " <> wrap(master, secret, 1)
+          lines = File.read!(key_path(name)) |> String.split("\n", trim: true) |> Enum.reject(&String.starts_with?(&1, key_line(cred) <> " "))
+          write_private(key_path(name), Enum.join(lines ++ [line], "\n") <> "\n")
+        else
+          {:error, "#{name}'s home is encrypted and locked, and that isn't its password"}
+        end
+    end
+  end
+
+  @doc "The security key `cred` no longer opens `name`'s home."
+  def remove_security_key(name, cred) do
+    with true <- encrypted?(name), {:ok, text} <- File.read(key_path(name)) do
+      lines = text |> String.split("\n", trim: true) |> Enum.reject(&String.starts_with?(&1, key_line(cred) <> " "))
+      write_private(key_path(name), Enum.join(lines, "\n") <> "\n")
+    else
+      _ -> :ok
+    end
+  end
+
+  @doc "Does a security key line for `cred` open `name`'s home?"
+  def security_key?(name, cred) do
+    case File.read(key_path(name)) do
+      {:ok, text} -> Map.has_key?(read_key_file(text), key_line(cred))
+      _ -> false
+    end
   end
 
   @doc """

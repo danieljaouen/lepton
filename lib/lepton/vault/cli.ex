@@ -3,7 +3,7 @@ defmodule Lepton.Vault.CLI do
 
   alias Lepton.{Ctx, IO, Style, Vault}
 
-  @usage "vault [status] | init | unlock [-t MIN] | lock | list [-t TAG] [QUERY] | show [-r] ITEM | get ITEM [FIELD] | copy ITEM [FIELD] | otp ITEM | add [-k KIND] [-g] [-n LEN] [-p] TITLE [FIELD=VALUE...] | edit [-g] [-p] ITEM [FIELD=VALUE...] | rm ITEM | generate [-n LEN] [-S] [-c] | audit | passwd | upgrade | import FILE | export [--csv] | gui"
+  @usage "vault [status] | init | unlock [-t MIN] | lock | list [-t TAG] [QUERY] | show [-r] ITEM | get ITEM [FIELD] | copy ITEM [FIELD] | otp ITEM | add [-k KIND] [-g] [-n LEN] [-p] TITLE [FIELD=VALUE...] | edit [-g] [-p] ITEM [FIELD=VALUE...] | rm ITEM | generate [-n LEN] [-S] [-c] | audit | passwd | upgrade | key [list] | key add [NAME] | key rm NAME | import FILE | export [--csv] | gui"
 
   def usage, do: @usage
 
@@ -30,6 +30,10 @@ defmodule Lepton.Vault.CLI do
       ["audit"] -> audit(ctx, path)
       ["passwd"] -> passwd(ctx, path)
       ["upgrade"] -> upgrade(ctx, path)
+      ["key"] -> keys(ctx, path)
+      ["key", "list"] -> keys(ctx, path)
+      ["key", "add" | name] -> add_key(ctx, path, Enum.join(name, " "))
+      ["key", rm | name] when rm in ["rm", "remove"] and name != [] -> remove_key(ctx, path, Enum.join(name, " "))
       ["import", file] -> import(ctx, path, file)
       ["export" | rest] -> export(ctx, path, rest)
       ["gui"] -> gui(ctx)
@@ -116,13 +120,79 @@ defmodule Lepton.Vault.CLI do
     cond do
       not Vault.exists?(path) -> {:error, :missing}
       Vault.unlocked?(ctx.user, path) and opts == [] -> :ok
-      pw = secret(ctx, "Master password: ") ->
-        # (Argon2id takes a few seconds: say so)
-        if ctx.tty, do: IO.write(ctx, "Unlocking...\r")
-        result = Vault.unlock(ctx.user, path, pw, opts)
-        if ctx.tty, do: IO.write(ctx, "\e[2K\r")
-        result
-      true -> {:error, :locked}
+      true ->
+        case master_or_key(ctx, path, "Master password: ") do
+          {:password, pw} ->
+            # (Argon2id takes a few seconds: say so)
+            if ctx.tty, do: IO.write(ctx, "Unlocking...\r")
+            result = Vault.unlock(ctx.user, path, pw, opts)
+            if ctx.tty, do: IO.write(ctx, "\e[2K\r")
+            result
+
+          {:touch, entry, a} ->
+            Vault.unlock_with_key(ctx.user, path, entry, a.secret, opts)
+
+          nil ->
+            {:error, :locked}
+        end
+    end
+  end
+
+  # The master password, or a touch of one of the vault's security keys (when one is plugged in).
+  defp master_or_key(ctx, path, prompt) do
+    if ctx.tty do
+      Lepton.SecurityKeys.prompt(ctx, Vault.key_rp(), Vault.keys(path), prompt, "Master password (or touch your security key): ")
+    else
+      if pw = secret(ctx, prompt), do: {:password, pw}
+    end
+  end
+
+  # -- security keys ------------------------------------------------------------------------------
+
+  defp keys(ctx, path) do
+    case Vault.exists?(path) && Vault.keys(path) do
+      false ->
+        failed(ctx, :missing)
+
+      [] ->
+        IO.puts(ctx, "No security key unlocks the vault. Plug one in and type: vault key add")
+        0
+
+      keys ->
+        IO.puts(ctx, "A touch of these unlocks the vault (as the master password does):")
+        Enum.each(keys, &IO.puts(ctx, "  #{&1.name}#{if &1.added, do: " (added #{&1.added})", else: ""}"))
+        0
+    end
+  end
+
+  defp add_key(ctx, path, name) do
+    alias Lepton.SecurityKeys.CLI, as: Keys
+    existing = Vault.keys(path)
+
+    with :ok <- if(ctx.tty, do: :ok, else: {:error, "run it on a terminal (it asks for touches)"}),
+         {:ok, dev} <- Keys.one_device(),
+         :ok <- unlock(ctx, path),
+         name = Keys.unique(Lepton.SecurityKeys.clean_name(if(name == "", do: Keys.default_name(dev.name), else: name)), existing),
+         {:ok, reg} <-
+           Lepton.SecurityKeys.register(dev.path, Vault.key_rp(), ctx.user,
+             exclude: Enum.map(existing, & &1.credential),
+             pin: fn -> Lepton.Setup.read_secret(ctx, "The security key's PIN: ") end,
+             say: &Keys.say(ctx, &1)
+           ),
+         :ok <- Vault.add_key(ctx.user, path, name, reg) do
+      IO.puts(ctx, "Added #{name}: a touch of it now unlocks the vault (the master password still does too).")
+      0
+    else
+      {:error, :excluded} -> fail(ctx, "that key unlocks the vault already (vault key list)")
+      {:error, reason} when is_atom(reason) or is_tuple(reason) -> fail(ctx, if(reason in [:locked, :missing, :wrong_password, :wrong_key], do: Vault.describe(reason), else: Lepton.FIDO.describe(reason)))
+      {:error, reason} -> failed(ctx, reason)
+    end
+  end
+
+  defp remove_key(ctx, path, name) do
+    case Vault.remove_key(ctx.user, path, name) do
+      :ok -> (IO.puts(ctx, "Removed #{name}: it no longer unlocks the vault."); 0)
+      {:error, :not_found} -> fail(ctx, "no key named #{name} unlocks the vault (vault key list)")
     end
   end
 

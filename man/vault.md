@@ -9,7 +9,8 @@ unlocks it in the other.
 
 When the vault is locked, `vault` asks for the master password first. It
 reads it from the terminal, or, with no terminal, as the first line of
-standard input. The vault locks itself after 10 minutes without use.
+standard input. If a security key that unlocks the vault (`vault key
+add`) is plugged in, a touch of it does instead. The vault locks itself after 10 minutes without use.
 
 To name an ITEM, give its title, the start of its ID (from `vault
 list`), or any part of its title that matches only that item.
@@ -63,6 +64,14 @@ commas, and `favorite=true` lists an item first.
   With `-` as FILE, it reads standard input.
 - `export [--csv]`: write every item to standard output, as JSON or CSV.
   The export isn't encrypted.
+- `key [list]`: the security keys (YubiKeys, FIDO2 keys) that unlock
+  the vault with a touch.
+- `key add [NAME]`: let the key plugged in unlock the vault. It unlocks
+  the vault first, then asks for two touches (and the key's PIN, if it
+  wants one). The vault's key is wrapped with a secret only that key
+  makes (FIDO2's hmac-secret), so it opens the vault as the master
+  password does; the master password still works.
+- `key rm NAME`: the key no longer unlocks the vault.
 - `gui`: open the Passwords window (on the desktop).
 
 ## OPTIONS
@@ -95,7 +104,8 @@ commas, and `favorite=true` lists an item first.
 
 - `~/.vault/vault`: the vault (only you can read it).
 - `~/.vault/vault.old`: the version from before the last change.
+- `~/.vault/vault.keys`: the security keys that unlock it.
 
 ## SEE ALSO
 
-pbcopy(1), firefox(1), https://trylepton.app/docs/passwords.html
+pbcopy(1), firefox(1), security-key(1), https://trylepton.app/docs/passwords.html

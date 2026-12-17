@@ -172,12 +172,13 @@ defmodule Lepton.Session do
         _ -> ""
       end
 
-    password = if user == "", do: nil, else: Lepton.Setup.read_secret(ctx, "Password: ")
+    # (or a touch of the user's security key, when one is plugged in: Lepton.SecurityKeys)
+    answer = if user == "", do: nil, else: Lepton.SecurityKeys.ask(ctx, user, "Password: ", "Password (or touch your security key): ")
 
-    case user != "" and password != nil and Lepton.Users.verify(user, password) && Lepton.Users.get(user) do
+    case answer != nil and Lepton.SecurityKeys.verified?(user, answer) && Lepton.Users.get(user) do
       %Lepton.Users{} = account ->
-        # (an encrypted home opens with the password: Lepton.Home)
-        case Lepton.Home.unlock_on_login(user, password) do
+        # (an encrypted home opens with the password, or the key: Lepton.Home)
+        case Lepton.SecurityKeys.unlock_home(user, answer) do
           :ok -> :ok
           {:error, why} -> Lepton.IO.write(ctx, "\r\nYour home is encrypted and still locked (#{why}): it opens with the password it had. Type: home unlock\r\n")
         end

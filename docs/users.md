@@ -15,6 +15,9 @@ lepton login: alice
 Password: ********
 ```
 
+A YubiKey or another security key can stand in for the password: see
+[Security keys](security-keys.html).
+
 You log in to your home, `/home/NAME`, which starts with the image's
 dotfiles. Your files are yours to change; the rest of the system needs
 root. The live ISO has no accounts and logs `root` in automatically, as
@@ -34,6 +37,10 @@ sudo le /etc/hosts
 ```
 
 After you've typed it, `sudo` remembers it for 5 minutes on that terminal.
+
+With a [security key](security-keys.html) such as a YubiKey, a touch
+does instead of typing your password: at the login prompt, for `sudo`,
+and for `su`. Add one with `security-key add`.
 
 | Command | What it does |
 |---|---|
