@@ -156,7 +156,15 @@ defmodule Lepton.Dictation.Commands do
     "bittorrent" => "Torrents",
     "database" => "PostgreSQL",
     "postgres" => "PostgreSQL",
-    "webcam" => "Camera"
+    "webcam" => "Camera",
+    "book reader" => "Reader",
+    "ebook reader" => "Reader",
+    "e book reader" => "Reader",
+    "books" => "Reader",
+    "pdf reader" => "Reader",
+    "p d f reader" => "Reader",
+    "pdf viewer" => "Reader",
+    "kindle" => "Reader"
   }
 
   @doc """

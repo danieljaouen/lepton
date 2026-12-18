@@ -205,9 +205,14 @@ defmodule Lepton.Commands.Desktop do
     end
   end
 
-  defcmd "open", "open files, folders and web addresses in the right app: text in le; images, PDFs, folders and pages in Firefox",
+  defcmd "open", "open files, folders and web addresses in the right app: text in le; books and PDFs in the Reader; images, folders and pages in Firefox",
     usage: "open FILE|DIR|URL...", aliases: ["xdg-open"] do
     open(args, ctx)
+  end
+
+  defcmd "reader", "read books (EPUB) and PDFs in a window on the desktop: your library, or FILE (needs the mupdf app)",
+    usage: "reader [FILE...]" do
+    reader(args, ctx)
   end
 
   defcmd "volume", "the sound volume: show it, set it (0-100, +N, -N), mute or unmute",
@@ -436,13 +441,15 @@ defmodule Lepton.Commands.Desktop do
 
   defp open(args, ctx) do
     case open_plan(args, ctx) do
-      {:ok, %{browser: urls, editor: files, player: media, torrent: torrents, snes: games}} ->
+      {:ok, %{browser: urls, editor: files, player: media, torrent: torrents, snes: games, reader: books}} ->
         # Torrents (.torrent files, magnet links): added, and the Torrents window opened.
         status = Enum.reduce(torrents, 0, fn t, s -> max(s, Lepton.Commands.invoke(elem(Lepton.Commands.lookup("torrent"), 1), ["open", t], ctx)) end)
         status = if urls == [] or status != 0, do: status, else: Lepton.Commands.invoke(elem(Lepton.Commands.lookup("firefox"), 1), urls, ctx)
         status = if media == [] or status != 0, do: status, else: open_media(media, ctx)
         # SNES games: each in the emulator.
         status = Enum.reduce(games, status, fn g, s -> if s != 0, do: s, else: open_snes(g, ctx) end)
+        # Books and PDFs: the Reader, a window each.
+        status = if books == [] or status != 0, do: status, else: open_books(books, ctx)
         if files == [] or status != 0, do: status, else: edit(files, ctx)
 
       {:error, msg} ->
@@ -454,13 +461,14 @@ defmodule Lepton.Commands.Desktop do
   @doc false
   # What opens where: `{:ok, %{browser: [url], editor: [path]}}` or `{:error, message}`.
   def open_plan(args, ctx) do
-    Enum.reduce_while(args, {:ok, %{browser: [], editor: [], player: [], torrent: [], snes: []}}, fn arg, {:ok, plan} ->
+    Enum.reduce_while(args, {:ok, %{browser: [], editor: [], player: [], torrent: [], snes: [], reader: []}}, fn arg, {:ok, plan} ->
       case open_kind(arg, Lepton.Ctx.path(ctx, arg)) do
         {:browser, url} -> {:cont, {:ok, %{plan | browser: plan.browser ++ [url]}}}
         {:editor, path} -> {:cont, {:ok, %{plan | editor: plan.editor ++ [path]}}}
         {:player, path} -> {:cont, {:ok, %{plan | player: plan.player ++ [path]}}}
         {:torrent, t} -> {:cont, {:ok, %{plan | torrent: plan.torrent ++ [t]}}}
         {:snes, path} -> {:cont, {:ok, %{plan | snes: plan.snes ++ [path]}}}
+        {:reader, path} -> {:cont, {:ok, %{plan | reader: plan.reader ++ [path]}}}
         {:error, msg} -> {:halt, {:error, msg}}
       end
     end)
@@ -496,6 +504,58 @@ defmodule Lepton.Commands.Desktop do
     end
   end
 
+  # Books and PDFs: the Reader, here (offering to install MuPDF, in a
+  # terminal) or, from the desktop, in a window of its own (from a terminal
+  # window if MuPDF is still to be installed).
+  defp open_books(paths, ctx) do
+    cond do
+      ctx.tty || Lepton.Reader.installed?() ->
+        reader(paths, ctx)
+
+      match?({:ok, _}, session_env(ctx)) ->
+        {:ok, env} = session_env(ctx)
+        command = Enum.map_join(["reader" | paths], " ", &("'" <> String.replace(&1, "'", "'\\''") <> "'")) <> " || read -p 'Press Enter to close this window. ' answer"
+        {:ok, _} = Term.start(env: env, user: ctx.user, cwd: ctx.cwd, command: command, title: "Reader")
+        0
+
+      true ->
+        reader(paths, ctx)
+    end
+  end
+
+  # The Reader: the library, or each FILE in a window of its own.
+  defp reader(args, ctx) do
+    paths = Enum.map(args, &Lepton.Ctx.path(ctx, &1))
+
+    cond do
+      Enum.any?(args, &String.starts_with?(&1, "-")) ->
+        IO.err(ctx, "usage: reader [FILE...]")
+        2
+
+      missing = Enum.find(Enum.zip(args, paths), fn {_, p} -> not File.regular?(p) end) ->
+        IO.err(ctx, "reader: #{elem(missing, 0)}: no such file")
+        1
+
+      match?({:error, _}, session_env(ctx)) ->
+        IO.err(ctx, "reader: the Reader is a window on the desktop (start it with: photon)")
+        1
+
+      not Lepton.Reader.installed?() and Apps.offer_install(ctx, "mupdf", "The Reader draws books and PDFs with MuPDF") != :installed ->
+        1
+
+      true ->
+        {:ok, env} = session_env(ctx)
+        env = Map.put_new(env, "HOME", Lepton.Ctx.home(ctx))
+
+        Enum.reduce_while(if(paths == [], do: [nil], else: paths), 0, fn path, _ ->
+          case Lepton.Reader.Window.start(env: env, user: ctx.user, open: path) do
+            {:ok, _} -> {:cont, 0}
+            {:error, reason} -> IO.err(ctx, "reader: can't open the window: #{inspect(reason)}"); {:halt, 1}
+          end
+        end)
+    end
+  end
+
   # A SNES game: the emulator, from a terminal window of its own on the
   # desktop (as the Start menu's SNES: it offers to install the app first).
   defp open_snes(path, ctx) do
@@ -522,7 +582,8 @@ defmodule Lepton.Commands.Desktop do
     ext = String.downcase(Path.extname(path))
 
     cond do
-      match?("%PDF" <> _, head) or ext == ".pdf" -> {:browser, file_url(path)}
+      # PDFs and books (EPUB, ...): the Reader.
+      Lepton.Reader.book?(path, head) -> {:reader, path}
       ext == ".torrent" -> {:torrent, path}
       # SNES games (.sfc, .smc): the SNES emulator.
       Lepton.SNES.rom?(path) -> {:snes, path}
@@ -1103,6 +1164,14 @@ defmodule Lepton.Commands.Desktop do
 
       opts[:vault] ->
         Lepton.Vault.App.start(env: env, user: ctx.user)
+
+      # (MuPDF to be installed first: in a terminal, as an app is)
+      opts[:reader] && Lepton.Reader.installed?() ->
+        Lepton.Reader.Window.start(env: env, user: ctx.user)
+
+      opts[:reader] ->
+        install = if Users.root?(ctx), do: "app install mupdf", else: "sudo app install mupdf"
+        Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "#{install} && reader || read -p 'Press Enter to close this window. ' answer", title: "Installing the Reader")
 
       args = opts[:bluetooth] ->
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: bluetooth_command(args, Users.root?(ctx)), title: opts[:title] || "Bluetooth")

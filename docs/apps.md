@@ -93,6 +93,8 @@ play, with the DejaVu fonts for videos' subtitles (about 48 MB to
 download, 112 MB installed). An ffmpeg app installed before it had them
 gets them with its next update, which comes at once (`sudo app update
 ffmpeg`); until then, subtitles use another app's fonts (Firefox's).
+`mupdf` is MuPDF, which lays out and draws the [Reader](reader.html)'s
+books and PDFs (about 11 MB to download, 25 MB installed).
 `typst` is [Typst](typst.html), the typesetting system, which you run
 with `typst` (about 18 MB). `snes` is the [SNES emulator](snes.html)'s:
 bsnes, as a libretro core, and the Tiny C Compiler, which builds the

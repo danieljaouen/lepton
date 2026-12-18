@@ -16,7 +16,8 @@ installed, 60 MB of it Ghostscript, for PDF).
 
 It reads and writes PNG, JPEG, GIF, WebP, TIFF, BMP, JPEG XL, JPEG 2000,
 PDF, PostScript and dozens more, and reads SVG and HEIC (iPhone photos).
-To look at the result, `open` it (Firefox shows images and PDFs).
+To look at the result, `open` it (Firefox shows images, and the
+[Reader](reader.html) PDFs).
 (Installed before SVG and PDF came in? The next `magick` fetches them
 for the one after; `sudo app update imagemagick` brings them now.)
 

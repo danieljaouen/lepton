@@ -160,6 +160,18 @@ defmodule Lepton.Apps do
       exe: nil,
       gtk: false
     },
+    # MuPDF's mutool, which the Reader (Lepton.Reader) runs to lay out and
+    # draw books and PDFs. (Its libraries bring glib, through HarfBuzz;
+    # not bash, readline and ncurses, which mutool doesn't use.)
+    "mupdf" => %{
+      title: "MuPDF",
+      summary: "MuPDF, which draws the Reader's books (EPUB) and PDFs",
+      packages: ["mupdf-tools"],
+      exclude: ~r/^(busybox.*|bash.*|readline|libncursesw|ncurses-terminfo-base)$/,
+      main: "mupdf-tools",
+      exe: nil,
+      gtk: false
+    },
     # Mesa, with the Asahi driver: OpenGL, OpenGL ES and Vulkan on the GPU of
     # a Mac with Apple silicon (Lepton.GPU). Programs Lepton runs (Firefox,
     # the commands below) find it once it's installed and the GPU's driver

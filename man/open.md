@@ -5,8 +5,10 @@ Open files, folders and web addresses in the app for them:
 - text (by its name, or any file that is UTF-8 text): `le`, in this
   terminal. Without a terminal, on the desktop, `le` opens in a terminal
   window of its own.
-- images (PNG, JPEG, GIF, WebP, SVG, BMP, ICO, AVIF) and PDFs: Firefox.
-  (To change an image, crop or resize it: magick(1).)
+- books (EPUB) and PDFs, and comic books (CBZ): the Reader, a window of
+  its own on the desktop (reader(1)).
+- images (PNG, JPEG, GIF, WebP, SVG, BMP, ICO, AVIF): Firefox. (To
+  change an image, crop or resize it: magick(1).)
 - a folder: Firefox, which lists its files.
 - a web address (`http:`, `https:`, `file:`, `ftp:`): Firefox.
 - videos and music (MP4, MKV, WebM, MPEG, MP3, FLAC, ...), and playlists
@@ -20,9 +22,9 @@ Open files, folders and web addresses in the app for them:
   terminal window of its own on the desktop.
 
 A file is recognised by its contents as well as its name, so an image
-without an extension still opens in Firefox. With several arguments, the
-text files open together in one `le`, and everything else opens in
-Firefox. Firefox needs the desktop (`photon` or `classic`), and is
+without an extension still opens in Firefox, and a PDF in the Reader.
+With several arguments, the text files open together in one `le`, each
+book in a Reader window of its own, and everything else in Firefox. Firefox needs the desktop (`photon` or `classic`), and is
 installed the first time, as with `firefox`. If Firefox is already
 running, everything opens in new tabs of it, `open .` included.
 
@@ -31,7 +33,8 @@ running, everything opens in new tabs of it, `open .` included.
 ## EXAMPLES
 
     open notes.txt
-    open photo.jpg paper.pdf
+    open photo.jpg
+    open paper.pdf novel.epub
     open holiday.mp4
     open ubuntu.iso.torrent
     open game.sfc
@@ -45,4 +48,4 @@ running, everything opens in new tabs of it, `open .` included.
 
 ## SEE ALSO
 
-le(1), firefox(1), play(1), torrent(1), snes(1), https://trylepton.app/docs/desktop.html#opening-files
+le(1), firefox(1), reader(1), play(1), torrent(1), snes(1), https://trylepton.app/docs/desktop.html#opening-files

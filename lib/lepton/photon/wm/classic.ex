@@ -38,6 +38,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Terminal", :terminal, []},
     {"Text Editor", :editor, [command: "le", title: "Text Editor"]},
     {"Typst Editor", :typst, [command: "le --typst", title: "Typst Editor"]},
+    {"Reader", :reader, [reader: true, title: "Reader"]},
     {"System Monitor", :monitor, [command: "top", title: "System Monitor"]},
     {"Media Player", :media, [command: "play", title: "Media Player"]},
     {"Radio", :radio, [command: "radio", title: "Radio"]},
@@ -59,6 +60,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Terminal", :terminal, []},
     {"Text Editor", :editor, [command: "le", title: "Text Editor"]},
     {"Typst Editor", :typst, [command: "le --typst", title: "Typst Editor"]},
+    {"Reader", :reader, [reader: true, title: "Reader"]},
     {"System Monitor", :monitor, [command: "top", title: "System Monitor"]},
     {"Media Player", :media, [command: "play", title: "Media Player"]},
     {"Radio", :radio, [command: "radio", title: "Radio"]},
@@ -1003,12 +1005,15 @@ defmodule Lepton.Photon.WM.Classic do
 
   # -- the Start menu ------------------------------------------------------------------------------
 
-  defp menu_height, do: Enum.reduce(@menu, 6, fn :separator, h -> h + @separator_h; _, h -> h + @item_h end)
-  defp menu_rect(s), do: {2, s.h - @taskbar - menu_height() + 2, @menu_w, menu_height()}
+  # Items 24 pixels high, or 20 on a screen too short for the menu that way.
+  defp item_h(s), do: if(menu_height(@item_h) <= s.h - @taskbar, do: @item_h, else: 20)
+  defp menu_height(item_h), do: Enum.reduce(@menu, 6, fn :separator, h -> h + @separator_h; _, h -> h + item_h end)
+  defp menu_rect(s), do: {2, s.h - @taskbar - menu_height(item_h(s)) + 2, @menu_w, menu_height(item_h(s))}
 
   # Items with their y offsets within the menu.
-  defp menu_items do
-    {items, _} = Enum.map_reduce(@menu, 3, fn :separator, y -> {{:separator, y}, y + @separator_h}; item, y -> {{item, y}, y + @item_h} end)
+  defp menu_items(s) do
+    ih = item_h(s)
+    {items, _} = Enum.map_reduce(@menu, 3, fn :separator, y -> {{:separator, y}, y + @separator_h}; item, y -> {{item, y}, y + ih} end)
     items
   end
 
@@ -1025,7 +1030,10 @@ defmodule Lepton.Photon.WM.Classic do
     banner = Canvas.vertical_text("Lepton", Render.rgb(@white), Render.rgb(@shadow))
     c = Canvas.blit(c, 3 + div(@banner - 16, 2), h - 3 - length(banner) - 4, banner)
 
-    menu_items()
+    ih = item_h(s)
+    pad = div(ih - 16, 2)
+
+    menu_items(s)
     |> Enum.with_index()
     |> Enum.reduce(c, fn
       {{:separator, iy}, _}, c ->
@@ -1037,9 +1045,9 @@ defmodule Lepton.Photon.WM.Classic do
         fg = Render.rgb(if hover?, do: @white, else: pal(:text))
 
         c
-        |> Canvas.fill(@banner + 3, iy, w - @banner - 6, @item_h, bg)
-        |> icon(@banner + 8, iy + 4, kind, 16)
-        |> Canvas.text(@banner + 32, iy + 4, label, fg, bg)
+        |> Canvas.fill(@banner + 3, iy, w - @banner - 6, ih, bg)
+        |> icon(@banner + 8, iy + pad, kind, 16)
+        |> Canvas.text(@banner + 32, iy + pad, label, fg, bg)
     end)
     |> layer(x, y)
   end
@@ -1048,10 +1056,10 @@ defmodule Lepton.Photon.WM.Classic do
     {x, y, w, h} = menu_rect(s)
 
     if px >= x and px < x + w and py >= y and py < y + h do
-      menu_items()
+      menu_items(s)
       |> Enum.with_index()
       |> Enum.find_value(:none, fn {{item, iy}, i} ->
-        size = if item == :separator, do: @separator_h, else: @item_h
+        size = if item == :separator, do: @separator_h, else: item_h(s)
         if py >= y + iy and py < y + iy + size and item != :separator, do: {i, item}
       end)
     end
@@ -1808,6 +1816,26 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.fill(x + 1 * s, y + 6 * s, 14 * s, 10 * s, dark)
     |> Canvas.fill(x + 2 * s, y + 7 * s, 12 * s, 8 * s, Render.rgb("#d4a017"))
     |> Canvas.fill(x + 7 * s, y + 9 * s, 2 * s, 4 * s, dark)
+  end
+
+  # An open book (the Reader): two pages of text on a blue cover.
+  defp icon(c, x, y, :reader, size) do
+    s = div(size, 16)
+    white = Render.rgb(@white)
+    grey = Render.rgb(@shadow)
+
+    c =
+      c
+      |> Canvas.fill(x, y + 3 * s, 16 * s, 11 * s, Render.rgb(@navy))
+      |> Canvas.fill(x + 1 * s, y + 2 * s, 7 * s, 11 * s, white)
+      |> Canvas.fill(x + 8 * s, y + 2 * s, 7 * s, 11 * s, white)
+      |> Canvas.fill(x + 8 * s, y + 2 * s, 1, 11 * s, grey)
+
+    Enum.reduce(0..3, c, fn i, c ->
+      c
+      |> Canvas.fill(x + 2 * s, y + (4 + 2 * i) * s, 5 * s, max(s - 1, 1), grey)
+      |> Canvas.fill(x + 9 * s + 1, y + (4 + 2 * i) * s, 5 * s - 1, max(s - 1, 1), grey)
+    end)
   end
 
   defp icon(c, x, y, :monitor, size) do

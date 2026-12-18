@@ -4,7 +4,7 @@ defmodule Lepton.OpenTest do
 
   alias Lepton.Commands.Desktop
 
-  test "open (xdg-open): text in le; images, PDFs, folders and web addresses in Firefox" do
+  test "open (xdg-open): text in le; books and PDFs in the Reader; images, folders and web addresses in Firefox" do
     dir = tmp_dir("open")
     write = fn name, data -> File.write!(Path.join(dir, name), data) end
     write.("notes.txt", "hello\n")
@@ -16,14 +16,19 @@ defmodule Lepton.OpenTest do
     write.("scan", "%PDF-1.7\n")
     write.("my file.md", "# hi\n")
     write.("blob.bin", <<0, 1, 2, 3, 255>>)
+    # (an EPUB: a zip whose first member, "mimetype", says so; one named otherwise too)
+    epub = <<"PK", 3, 4, 0::size(26)-unit(8), "mimetypeapplication/epub+zip">>
+    write.("novel.epub", epub)
+    write.("novel", epub)
     File.mkdir_p!(Path.join(dir, "sub"))
     ctx = %Lepton.Ctx{cwd: dir, env: %{"HOME" => dir}}
 
-    {:ok, plan} = Desktop.open_plan(~w(notes.txt README empty photo.jpg picture paper.pdf scan . sub https://trylepton.app), ctx)
+    {:ok, plan} = Desktop.open_plan(~w(notes.txt README empty photo.jpg picture paper.pdf scan novel.epub novel . sub https://trylepton.app), ctx)
     assert plan.editor == Enum.map(~w(notes.txt README empty), &Path.join(dir, &1))
+    assert plan.reader == Enum.map(~w(paper.pdf scan novel.epub novel), &Path.join(dir, &1))
 
     assert plan.browser ==
-             Enum.map(~w(photo.jpg picture paper.pdf scan), &("file://" <> Path.join(dir, &1))) ++
+             Enum.map(~w(photo.jpg picture), &("file://" <> Path.join(dir, &1))) ++
                ["file://#{dir}/", "file://#{dir}/sub/", "https://trylepton.app"]
 
     assert {:ok, %{editor: [path]}} = Desktop.open_plan(["my file.md"], ctx)

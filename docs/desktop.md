@@ -101,7 +101,8 @@ folders and web addresses in the app for them:
 | What | Opens in |
 |---|---|
 | text: notes, code, configuration, any file that is UTF-8 text | `le`, in the terminal you ran `open` in |
-| images (PNG, JPEG, GIF, WebP, SVG, ...) and PDFs | [Firefox](apps.html) |
+| books (EPUB) and PDFs, comic books (CBZ) | the [Reader](reader.html), in a window of its own |
+| images (PNG, JPEG, GIF, WebP, SVG, ...) | [Firefox](apps.html) |
 | a folder, such as `open .` | Firefox, as a list of its files |
 | a web address (`https://...`) | Firefox |
 | videos and music (MP4, MKV, MPEG, MP3, FLAC, ...), playlists (`.m3u`, `.m3u8`, `.pls`) | the [Media Player](media.html), in a window of its own |
@@ -110,17 +111,20 @@ folders and web addresses in the app for them:
 
 ```sh
 open notes.txt          # edit it in le
-open photo.jpg paper.pdf
+open photo.jpg          # in Firefox
+open paper.pdf          # in the Reader
 open .                  # the current folder, in Firefox
 xdg-open https://trylepton.app
 ```
 
 Firefox needs the desktop (`photon` or `classic`). If Firefox is
-already open, each page, image, PDF or folder opens in a new tab of it,
+already open, each page, image or folder opens in a new tab of it,
 `open .` too. Several files can be
-given at once: the text files open together in one `le`, and everything
-else opens in Firefox. `open` recognises a file by its contents as well
-as its name, so an image without an extension still opens in Firefox.
+given at once: the text files open together in one `le`, each book or
+PDF in a Reader window of its own, and everything else in Firefox.
+`open` recognises a file by its contents as well as its name, so an
+image without an extension still opens in Firefox, and a PDF in the
+Reader.
 Files that are neither text nor anything Firefox shows (programs,
 archives) aren't opened.
 
@@ -257,7 +261,7 @@ Photon with a different window manager, styled after Windows 95:
   Firefox, or F11) fills the whole display, over the taskbar, until you
   leave it (Esc)
 - a desktop (teal, or the [wallpaper](#wallpaper-and-dark-mode) you choose) with icons for [Firefox](apps.html), the Terminal, the
-  Text Editor (`le`), the [Typst Editor](typst.html), the System Monitor (`top`), the
+  Text Editor (`le`), the [Typst Editor](typst.html), the [Reader](reader.html) (books and PDFs), the System Monitor (`top`), the
   [Media Player and Radio](media.html), [Torrents](torrents.html), [IRC](irc.html),
   [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Passwords](passwords.html), the [Camera](camera.html) and **Install PostgreSQL** (which sets up
   the [database](postgresql.html) and becomes **PostgreSQL**, opening
@@ -278,7 +282,7 @@ Photon with a different window manager, styled after Windows 95:
   [dictation](speech.html): grey off, red listening) and a clock
 - the **Start** menu (click Start, or Ctrl+Esc): [Firefox](apps.html),
   [Firefox (Tor)](tor.html#firefox-through-tor),
-  Terminal, Text Editor, [Typst Editor](typst.html), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html),
+  Terminal, Text Editor, [Typst Editor](typst.html), [Reader](reader.html), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html),
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
   manager), [Settings](keyboard.html#settings) (pointer speed, scrolling,
