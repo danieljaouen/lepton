@@ -284,6 +284,8 @@ defmodule Lepton.DictationTest do
           {"the PDF viewer", "Reader"},
           {"an e-book reader", "Reader"},
           {"my Monero wallet", "Monero"},
+          {"Wikipedia", "Wikipedia"},
+          {"the encyclopedia", "Wikipedia"},
           {"task manager", "System Monitor"},
           {"System monitor, please", "System Monitor"},
           {"the music player", "Media Player"},

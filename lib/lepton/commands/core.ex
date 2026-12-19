@@ -630,9 +630,17 @@ defmodule Lepton.Commands.Core do
     end
   end
 
-  defcmd "stat", "display file status", usage: "stat FILE..." do
-    Enum.reduce(args, 0, fn f, status ->
-      case File.lstat(Ctx.path(ctx, f), time: :posix) do
+  defcmd "stat", "display file status", usage: "stat [-L] [-c FORMAT] FILE..." do
+    {opts, files} = getopt(args, "Lc:")
+    format = opts["c"] || opts["format"]
+    stat = if opts["L"] || opts["dereference"], do: &File.stat/2, else: &File.lstat/2
+
+    Enum.reduce(files, 0, fn f, status ->
+      case stat.(Ctx.path(ctx, f), time: :posix) do
+        {:ok, s} when is_binary(format) ->
+          IO.puts(ctx, stat_format(format, f, s))
+          status
+
         {:ok, s} ->
           IO.puts(ctx, "  File: #{f}")
           IO.puts(ctx, "  Size: #{s.size}\tType: #{s.type}\tLinks: #{s.links}")
@@ -643,6 +651,31 @@ defmodule Lepton.Commands.Core do
         {:error, r} ->
           IO.err(ctx, "stat: cannot stat '#{f}': #{:file.format_error(r)}")
           1
+      end
+    end)
+  end
+
+  # stat -c: GNU's letters.
+  defp stat_format(format, f, s) do
+    Regex.replace(~r/%(.)/su, format, fn all, c ->
+      case c do
+        "n" -> f
+        "s" -> to_string(s.size)
+        "a" -> Integer.to_string(s.mode &&& 0o7777, 8)
+        "A" -> mode_string(s)
+        "f" -> s.mode |> Integer.to_string(16) |> String.downcase()
+        "u" -> to_string(s.uid)
+        "g" -> to_string(s.gid)
+        "U" -> Map.get(Lepton.Users.names_by_id().users, s.uid, to_string(s.uid))
+        "G" -> Map.get(Lepton.Users.names_by_id().groups, s.gid, to_string(s.gid))
+        "h" -> to_string(s.links)
+        "i" -> to_string(s.inode)
+        "F" -> Map.get(%{regular: "regular file", directory: "directory", symlink: "symbolic link", device: "device"}, s.type, to_string(s.type))
+        "X" -> to_string(s.atime)
+        "Y" -> to_string(s.mtime)
+        "y" -> "#{inspect_time(Lepton.Time.erl(s.mtime))} #{Lepton.Time.offset(Lepton.Time.local(s.mtime))}"
+        "%" -> "%"
+        _ -> all
       end
     end)
   end

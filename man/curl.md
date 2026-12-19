@@ -13,7 +13,10 @@ that supports it, and X25519 with one that doesn't; `-k` changes only
 the certificate check.
 
 A download is written to its file as it arrives, so a large one (an
-ISO) needn't fit in memory, and it may take as long as it needs.
+ISO) needn't fit in memory, and it may take as long as it needs; so it
+is through a pipe. On a terminal, one that takes more than a moment says
+how much it has, its speed and how long is left (`-s`: it doesn't).
+A file that is there already is replaced.
 Binary output (a NUL byte, or bytes that aren't UTF-8) is not printed
 on a terminal, where it would garble the screen or end a `tmux`
 session: save it with `-o` or `-O`, or print it anyway with `-o -`.
@@ -27,6 +30,11 @@ To save to a file by default, use `wget`.
   output, binary too).
 - `-O`, `--remote-name`: write the body to a file named after the last
   part of the URL's path, in the current folder.
+- `-C -`, `--continue-at=-`: go on with the file `-o` or `-O` names from
+  where it ends (from the start, if there is none), as after a
+  connection that was cut. Nothing is downloaded if it's complete.
+  `-C BYTES`: from that byte on. If the server can't do this (status
+  33), or answers with an error, the file stays as it is.
 - `-I`: send a HEAD request and print the status line and headers.
 - `-d DATA`: send DATA as a form POST (with `-H "Content-Type: ..."`,
   as that type).
@@ -61,11 +69,14 @@ through `https_proxy`, `http_proxy` or `all_proxy` when set.
 
 0 on success, 22 if the server answered with an HTTP error (400 or
 above), 23 if the output couldn't be written (binary refused on a
-terminal, or `-O` with no file name in the URL). A failed request says
+terminal, `-O` with no file name in the URL, no space, or not yours to
+write). A failed request says
 why, as curl does, with curl's status: 6 the name couldn't be resolved,
 7 the connection failed (refused, no route), 28 it timed out, 35 the
 TLS handshake failed, 60 the server's certificate isn't trusted (`-k`
-connects anyway), 52 the server sent nothing, 56 receiving failed.
+connects anyway), 52 the server sent nothing, 18 the connection ended
+before all of it came (go on with `-C -`), 33 the server can't send the
+rest of a file, 56 receiving failed.
 
 ## EXAMPLES
 
@@ -74,6 +85,7 @@ connects anyway), 52 the server sent nothing, 56 receiving failed.
     curl -I https://github.com/
     curl -s -o /dev/null -w "%{http_code}\n" https://trylepton.app/
     curl -LO https://github.com/danieljaouen/lepton.iso/releases/latest/download/lepton.iso
+    curl -C - -LO https://example.com/large-file.zim
     curl -sL https://example.com/file.tar.gz | tar xz
     curl -X PUT -H "Content-Type: application/json" -d '{"on":true}' http://127.0.0.1:8080/api
     curl -m 5 -o sample.bin -H "Icy-MetaData: 1" http://radio.example/stream

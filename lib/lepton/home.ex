@@ -455,6 +455,8 @@ defmodule Lepton.Home do
       true ->
         save_keys_copy(user)
         wait_trim(name)
+        # (Wikipedia, served from a file in it)
+        Lepton.Wikipedia.release(home_of(user))
         Sys.sync()
 
         case Sys.umount(home_of(user)) do

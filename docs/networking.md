@@ -38,7 +38,9 @@ clients do, and for registries that have dropped WHOIS (`.app`, `.dev`
 and others) asks RDAP, its successor, instead. `dhclient` re-runs DHCP on an interface. `curl` fetches
 over HTTP and HTTPS and can save to a file with `-o` (or `-O`, named after
 the URL: `curl -LO URL`); `wget` (also `fetch`) saves to a file by default.
-Downloads are written as they arrive, and binary output isn't printed on
+Downloads are written as they arrive, saying how far they are when they
+take more than a moment, and one that was cut off goes on where it ended
+with `wget -c URL` (or `curl -C - -LO URL`). Binary output isn't printed on
 a terminal (save it, or pipe it: `curl -sL URL | tar xz`).
 
 `ss` lists the sockets: what's listening, what's connected, and which

@@ -39,6 +39,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Text Editor", :editor, [command: "le", title: "Text Editor"]},
     {"Typst Editor", :typst, [command: "le --typst", title: "Typst Editor"]},
     {"Reader", :reader, [reader: true, title: "Reader"]},
+    {"Wikipedia", :wikipedia, [wikipedia: true, title: "Wikipedia"]},
     {"System Monitor", :monitor, [command: "top", title: "System Monitor"]},
     {"Media Player", :media, [command: "play", title: "Media Player"]},
     {"Radio", :radio, [command: "radio", title: "Radio"]},
@@ -1838,6 +1839,16 @@ defmodule Lepton.Photon.WM.Classic do
       |> Canvas.fill(x + 2 * s, y + (4 + 2 * i) * s, 5 * s, max(s - 1, 1), grey)
       |> Canvas.fill(x + 9 * s + 1, y + (4 + 2 * i) * s, 5 * s - 1, max(s - 1, 1), grey)
     end)
+  end
+
+  # A page of an encyclopedia: a W, with its serifs.
+  defp icon(c, x, y, :wikipedia, size) do
+    s = div(size, 16)
+    ink = Render.rgb("#000000")
+
+    c = c |> Canvas.fill(x + s, y, 14 * s, 15 * s, Render.rgb(@shadow)) |> Canvas.fill(x + 2 * s, y + s, 12 * s, 13 * s, Render.rgb(@white))
+    strokes = [{3, 4, 3}, {7, 4, 3}, {11, 4, 2}, {4, 5, 1}, {8, 5, 1}, {11, 5, 1}, {4, 6, 2}, {7, 6, 2}, {11, 6, 1}, {5, 7, 1}, {7, 7, 1}, {9, 7, 2}, {5, 8, 2}, {9, 8, 2}, {6, 9, 1}, {9, 9, 1}]
+    Enum.reduce(strokes, c, fn {dx, dy, w}, c -> Canvas.fill(c, x + dx * s, y + dy * s, w * s, s, ink) end)
   end
 
   defp icon(c, x, y, :monero, size), do: Lepton.Monero.UI.logo(c, x, y, max(div(size, 16), 1))

@@ -263,6 +263,9 @@ defmodule Lepton.Media do
     Sys.shim("sync", [])
 
     Enum.reduce_while(hits, {:ok, st}, fn {dev, m}, {:ok, st} ->
+      # (Wikipedia is read from it: let go of)
+      Lepton.Wikipedia.release(m.dir)
+
       case Sys.umount(m.dir) do
         :ok ->
           File.rmdir(m.dir)
@@ -308,6 +311,9 @@ defmodule Lepton.Media do
     st.mounts
     |> Enum.filter(fn {dev, _} -> dev == disk or disk_of(dev) == disk end)
     |> Enum.reduce_while({:ok, st}, fn {dev, m}, {:ok, st} ->
+      # (Wikipedia is read from it: let go of)
+      Lepton.Wikipedia.release(m.dir)
+
       case Sys.umount(m.dir) do
         :ok ->
           File.rmdir(m.dir)

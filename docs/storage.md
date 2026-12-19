@@ -30,7 +30,8 @@ contents).
 **Filesystems**: FAT (FAT12, FAT16, FAT32: most sticks and SD cards),
 exFAT (large SD cards), NTFS (Windows drives), ext2/3/4 (Linux drives) and
 ISO 9660 (CD images written to a stick). FAT, exFAT and NTFS have no
-owners or permissions, so every user can read and write them. A
+owners or permissions, so every user can read and write them; on ext4,
+your own folders, and those everyone may write. A
 filesystem the kernel won't write, such as an NTFS drive that Windows
 left hibernated, is mounted read-only. A Mac's own formats, APFS and
 HFS+ (Mac OS Extended), aren't mounted: Linux can't read them here. To
@@ -65,7 +66,7 @@ eject sdb             # by device: every partition of the drive
 ```
 
 `eject` fails while a program has a file on the drive open; close it
-first. A drive pulled out without ejecting is unmounted anyway, and its
+first ([Wikipedia](wikipedia.html), read from it, is stopped for you). A drive pulled out without ejecting is unmounted anyway, and its
 folder disappears.
 
 `poweroff` and `reboot` unmount the drives (and sshfs mounts) themselves,

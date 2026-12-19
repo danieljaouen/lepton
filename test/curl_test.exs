@@ -32,8 +32,16 @@ defmodule Lepton.CurlTest do
     # /slow: never answers (curl -m)
     if path == "/slow", do: Process.sleep(:infinity)
 
+    from = with [_, n] <- Regex.run(~r/^range: bytes=(\d+)-\r$/im, req), do: String.to_integer(n), else: (_ -> nil)
+    size = byte_size(@iso)
+
     resp =
       case path do
+        # /resume: a file that can be gone on with (/norange: one that can't; /cut: the connection ends early)
+        "/resume" when from == nil -> "HTTP/1.1 200 OK\r\ncontent-length: #{size}\r\n"
+        "/resume" when from >= size -> "HTTP/1.1 416 Range Not Satisfiable\r\ncontent-range: bytes */#{size}\r\ncontent-length: 4\r\n"
+        "/resume" -> "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes #{from}-#{size - 1}/#{size}\r\ncontent-length: #{size - from}\r\n"
+        p when p in ["/norange", "/cut"] -> "HTTP/1.1 200 OK\r\ncontent-length: #{size}\r\n"
         "/latest/lepton.iso" -> "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:#{port}/files/lepton.iso\r\ncontent-length: 0\r\n"
         "/files/lepton.iso" -> "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: #{byte_size(@iso)}\r\n"
         "/text" -> "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n"
@@ -45,6 +53,11 @@ defmodule Lepton.CurlTest do
     body =
       case path do
         "/files/lepton.iso" -> @iso
+        "/resume" when from == nil -> @iso
+        "/resume" when from >= size -> "full"
+        "/resume" -> binary_part(@iso, from, size - from)
+        "/norange" -> @iso
+        "/cut" -> binary_part(@iso, 0, 100_000)
         "/text" -> "hello\n"
         "/echo" -> req
         "/latest/lepton.iso" -> ""
@@ -106,6 +119,67 @@ defmodule Lepton.CurlTest do
     assert File.read!(Path.join(dir, "missing")) == "not found\n"
     # -O with nothing to name the file after
     assert {_, 23} = sh("curl -O http://127.0.0.1:#{port}/", cwd: dir)
+  end
+
+  test "curl -o replaces the file; -C - and wget -c go on where it ends" do
+    port = server()
+    dir = tmp_dir("curl")
+    url = "http://127.0.0.1:#{port}"
+    file = Path.join(dir, "f")
+
+    for _ <- 1..2 do
+      assert {_, 0} = sh("curl -s -o f #{url}/text", cwd: dir)
+      assert File.read!(file) == "hello\n"
+    end
+
+    # Through a redirection or a pipe: as it comes, all of it.
+    assert {_, 0} = sh("curl -s #{url}/resume > g", cwd: dir)
+    assert File.read!(Path.join(dir, "g")) == @iso
+
+    # The rest of one cut short; then there's nothing left to get.
+    File.write!(file, binary_part(@iso, 0, 1000))
+    assert {out, 0} = sh(~s(curl -C - -o f -w "%{http_code} %{size_download}" #{url}/resume), cwd: dir)
+    assert out =~ "206 #{byte_size(@iso) - 1000}"
+    assert File.read!(file) == @iso
+    {:ok, err} = StringIO.open("")
+    assert {_, 0} = sh("curl -C - -o f #{url}/resume", cwd: dir, stderr: err)
+    assert StringIO.flush(err) =~ "f is complete already"
+    assert File.read!(file) == @iso
+
+    # A server that can't, or has no such file: what's there stays.
+    File.write!(file, binary_part(@iso, 0, 1000))
+    assert {_, 33} = sh("curl -C - -o f #{url}/norange", cwd: dir)
+    assert {_, 22} = sh("curl -C - -o f #{url}/missing", cwd: dir)
+    assert File.read!(file) == binary_part(@iso, 0, 1000)
+
+    # wget -c, and a file that isn't there yet.
+    File.write!(Path.join(dir, "resume"), binary_part(@iso, 0, 5))
+    assert {_, 0} = sh("wget -c -q #{url}/resume", cwd: dir)
+    assert File.read!(Path.join(dir, "resume")) == @iso
+    assert {_, 0} = sh("curl -s --continue-at - -o new #{url}/resume", cwd: dir)
+    assert File.read!(Path.join(dir, "new")) == @iso
+
+    # A connection that ends early isn't a whole file.
+    assert {_, 18} = sh("curl -s -o cut #{url}/cut", cwd: dir)
+    assert File.stat!(Path.join(dir, "cut")).size == 100_000
+    assert {_, 23} = sh("curl -s -o . #{url}/text", cwd: dir)
+    assert {_, 2} = sh("curl -s -C x -o f #{url}/text", cwd: dir)
+  end
+
+  test "how a long download goes" do
+    line = &Lepton.Commands.Network.progress_line/4
+    assert line.(0, 1_270_000_000, 127_000_000_000, 140_000) == "1.3 GB of 127.0 GB (1%), 9.1 MB/s, 3 h 51 min left"
+    assert line.(1_000_000, 1_000_000, 2_000_000, 1000) == "2.0 MB of 3.0 MB (66%), 1.0 MB/s, 1 s left"
+    assert line.(0, 5000, nil, 1000) == "5 kB, 5 kB/s"
+  end
+
+  test "curl writes where its user may, only" do
+    port = server()
+    {:ok, err} = StringIO.open("")
+    ctx = %Lepton.Ctx{cwd: "/", stdout: err, stderr: err, user: "nobody-here"}
+    assert Lepton.Commands.Network.cmd_curl(["-s", "-o", "/etc/lepton-curl-test", "http://127.0.0.1:#{port}/text"], ctx) == 23
+    refute File.exists?("/etc/lepton-curl-test")
+    assert StringIO.flush(err) =~ "permission denied"
   end
 
   test "curl -w prints the status and size after the transfer; --output FILE as --output=FILE" do

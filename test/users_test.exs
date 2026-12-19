@@ -72,6 +72,22 @@ defmodule Lepton.UsersTest do
     assert File.read!(Path.join(etc, "group")) == "root:x:0:\nsudo:x:27:alice\npostgres:x:70:\ntor:x:75:\nwww-data:x:82:\nalice:x:1000:\n"
   end
 
+  @tag :native
+  test "users write on a drive without owners (exFAT), and in their own folders on one that has them", %{alice: alice} do
+    ctx = Users.as(%Ctx{env: %{}}, alice)
+    drive = "/media/lepton-test-#{System.unique_integer([:positive])}"
+    on_exit(fn -> File.rm_rf!(drive) end)
+    for d <- ["open/in", "closed", "hers"], do: File.mkdir_p!(Path.join(drive, d))
+    for {d, mode} <- [{"", 0o755}, {"open", 0o777}, {"open/in", 0o777}, {"closed", 0o755}, {"hers", 0o755}], do: File.chmod!(Path.join(drive, d), mode)
+    File.chown!(Path.join(drive, "hers"), alice.uid)
+    File.ln_s!("/etc", Path.join(drive, "open/etc"))
+    File.ln_s!("/etc/not-there", Path.join(drive, "open/dangling"))
+
+    for p <- ["open/new", "open/in/a/b/new", "hers/new", "hers"], do: assert(Users.check_write(ctx, Path.join(drive, p)) == :ok)
+    for p <- ["new", "closed/new", "closed", "open/etc/hosts", "open/etc/new", "open/dangling"], do: assert(Users.check_write(ctx, Path.join(drive, p)) == {:error, :eacces}, p)
+    for p <- ["/media", "/media/new", "/media/../etc/hosts"], do: assert(Users.check_write(ctx, Path.expand(p)) == {:error, :eacces}, p)
+  end
+
   test "users write in their home and the temp directories, not elsewhere; root writes anywhere", %{alice: alice} do
     ctx = Users.as(%Ctx{env: %{}}, alice)
     assert ctx.user == "alice" and ctx.env["HOME"] == "/home/alice" and ctx.env["USER"] == "alice"

@@ -319,7 +319,23 @@ defmodule Lepton.Users do
       user && Lepton.Home.locked?(user.name) && (path == user.home or String.starts_with?(path, user.home <> "/")) -> {:error, :eacces}
       Enum.any?(allowed, &(path == &1 or String.starts_with?(path, &1 <> "/"))) -> :ok
       owner(path) != nil and user != nil and owner(path) == user.uid -> :ok
+      user != nil and String.starts_with?(path, "/media/") and drive_writable?(path, user) -> :ok
       true -> {:error, :eacces}
+    end
+  end
+
+  # On a drive: what's there already, or the folder it would go in, is the
+  # user's or everyone's to write (FAT, exFAT and NTFS have no owners: all
+  # of it is). Not the folder drives are mounted in, nor through a link
+  # that leads off the drive to what isn't the user's.
+  defp drive_writable?(path, user) do
+    import Bitwise
+
+    case File.stat(path) do
+      {:ok, s} -> path != "/media" and (s.uid == user.uid or (s.mode &&& 0o002) != 0)
+      # (a link to nothing would make its target)
+      {:error, :enoent} -> not match?({:ok, _}, File.lstat(path)) and Path.dirname(path) not in ["/media", "/"] and drive_writable?(Path.dirname(path), user)
+      _ -> false
     end
   end
 

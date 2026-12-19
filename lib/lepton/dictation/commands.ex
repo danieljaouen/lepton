@@ -165,6 +165,9 @@ defmodule Lepton.Dictation.Commands do
     "p d f reader" => "Reader",
     "pdf viewer" => "Reader",
     "kindle" => "Reader",
+    "offline wikipedia" => "Wikipedia",
+    "encyclopedia" => "Wikipedia",
+    "kiwix" => "Wikipedia",
     "monero wallet" => "Monero",
     "x m r" => "Monero",
     "xmr" => "Monero"

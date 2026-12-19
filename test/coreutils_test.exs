@@ -391,6 +391,30 @@ defmodule Lepton.CoreutilsTest do
     assert {"file.txt\n", 0} = sh("basename /a/b/file.txt")
   end
 
+  test "checksums of a large file (read a piece at a time), wc -c and stat -c", %{dir: dir} do
+    data = :binary.copy("0123456789abcde\n", 200_000)
+    File.write!(Path.join(dir, "big"), data)
+    hex = fn algo -> Base.encode16(:crypto.hash(algo, data), case: :lower) end
+    for {cmd, algo} <- [{"md5sum", :md5}, {"sha1sum", :sha}, {"sha256sum", :sha256}, {"sha512sum", :sha512}, {"shasum -a 256", :sha256}] do
+      assert {out, 0} = sh("#{cmd} big", cwd: dir)
+      assert out == hex.(algo) <> "  big\n"
+    end
+
+    assert {out, 0} = sh("cat big | sha256sum", cwd: dir)
+    assert out == hex.(:sha256) <> "  -\n"
+    assert {"big: OK\n", 0} = sh("sha256sum big > sums; shasum -c sums", cwd: dir)
+    assert {"", 1} = sh("sha256sum d 2>/dev/null", cwd: dir)
+    assert {"", 1} = sh("sha256sum missing 2>/dev/null", cwd: dir)
+
+    assert {"3200000 big\n", 0} = sh("wc -c big", cwd: dir)
+    assert {"3200000\n", 0} = sh("wc -c < big", cwd: dir)
+    assert {"3200000 big regular file 100%\n", 0} = sh("stat -c '%s %n %F 100%%' big", cwd: dir)
+    File.chmod!(Path.join(dir, "big"), 0o640)
+    assert {"640 -rw-r-----\n", 0} = sh("stat -c '%a %A' big", cwd: dir)
+    File.ln_s!("big", Path.join(dir, "link"))
+    assert {"symbolic link\nregular file\n", 0} = sh("stat -c %F link; stat -L -c %F link", cwd: dir)
+  end
+
   test "checksums and base64" do
     assert {"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  -\n", 0} = sh("echo hello | sha256sum")
     assert {"aGVsbG8K\n", 0} = sh("echo hello | base64")

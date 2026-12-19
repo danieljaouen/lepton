@@ -97,6 +97,8 @@ ffmpeg`); until then, subtitles use another app's fonts (Firefox's).
 books and PDFs (about 11 MB to download, 25 MB installed).
 `monero` is the [Monero](monero.html) window's wallet and miner:
 Monero, XMRig and qrencode (about 31 MB to download, 78 MB installed).
+`kiwix-tools`, one of Alpine's packages, reads
+[Wikipedia](wikipedia.html) from a file, offline.
 `typst` is [Typst](typst.html), the typesetting system, which you run
 with `typst` (about 18 MB). `snes` is the [SNES emulator](snes.html)'s:
 bsnes, as a libretro core, and the Tiny C Compiler, which builds the

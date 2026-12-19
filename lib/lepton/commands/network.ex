@@ -599,9 +599,9 @@ defmodule Lepton.Commands.Network do
   defp pad_even(b) when rem(byte_size(b), 2) == 1, do: b <> <<0>>
   defp pad_even(b), do: b
 
-  defcmd "curl", "transfer a URL (HTTP/HTTPS)", usage: "curl [-L] [-o FILE | -O] [-I] [-s] [-k] [-d DATA] [-H HEADER]... [-X METHOD] [-m SECONDS] [-x PROXY] [-w FORMAT] URL" do
+  defcmd "curl", "transfer a URL (HTTP/HTTPS)", usage: "curl [-L] [-o FILE | -O] [-C -] [-I] [-s] [-k] [-d DATA] [-H HEADER]... [-X METHOD] [-m SECONDS] [-x PROXY] [-w FORMAT] URL" do
     args = curl_long_values(args)
-    {opts, urls} = getopt(args, "o:OIsLkX:H:d:x:m:w:")
+    {opts, urls} = getopt(args, "o:OIsLkX:H:d:x:m:w:C:")
 
     opts =
       opts
@@ -612,6 +612,7 @@ defmodule Lepton.Commands.Network do
       |> Map.put("X", opts["X"] || opts["request"])
       |> Map.put("d", opts["d"] || opts["data"])
       |> Map.put("w", opts["w"] || opts["write-out"])
+      |> Map.put("C", opts["C"] || opts["continue-at"])
 
     case urls do
       [url | _] ->
@@ -624,8 +625,8 @@ defmodule Lepton.Commands.Network do
     end
   end
 
-  defcmd "wget", "download a URL to a file (HTTP/HTTPS)", aliases: ["fetch"], usage: "wget [-O FILE] [-q] [-k] URL..." do
-    {opts, urls} = getopt(args, "O:o:qk")
+  defcmd "wget", "download a URL to a file (HTTP/HTTPS)", aliases: ["fetch"], usage: "wget [-c] [-O FILE] [-q] [-k] URL..." do
+    {opts, urls} = getopt(args, "O:o:qkc")
 
     case urls do
       [] ->
@@ -645,13 +646,13 @@ defmodule Lepton.Commands.Network do
               file -> file
             end
 
-          curl_opts = %{"s" => opts["q"] || opts["quiet"], "k" => opts["k"] || opts["no-check-certificate"], "o" => if(dest == nil, do: "-"), "L" => true}
+          curl_opts = %{"s" => opts["q"] || opts["quiet"], "k" => opts["k"] || opts["no-check-certificate"], "o" => if(dest == nil, do: "-"), "L" => true, "C" => if(opts["c"] || opts["continue"], do: "-")}
           max(status, curl(url, dest, curl_opts, ctx))
         end)
     end
   end
 
-  @curl_long_values ~w(output header request max-time proxy noproxy data write-out)
+  @curl_long_values ~w(output header request max-time proxy noproxy data write-out continue-at)
 
   @doc false
   # `--output FILE` as `--output=FILE` (curl takes both).
@@ -716,6 +717,44 @@ defmodule Lepton.Commands.Network do
   end
 
   defp curl(url, dest, opts, ctx) do
+    path = dest && Ctx.path(ctx, dest)
+
+    cond do
+      path && File.dir?(path) ->
+        IO.err(ctx, "curl: (23) #{dest} is a folder")
+        23
+
+      path && Lepton.Users.check_write(ctx, path) != :ok ->
+        IO.err(ctx, "curl: (23) can't write #{dest}: permission denied")
+        23
+
+      true ->
+        case resume_at(opts["C"], path) do
+          {:ok, from} -> curl(url, dest, path, from, opts, ctx)
+          {:error, why} -> IO.err(ctx, "curl: #{why}"); 2
+        end
+    end
+  end
+
+  # -C -: from where the file ends; -C N: from byte N. (nil: from the start)
+  defp resume_at(nil, _path), do: {:ok, nil}
+
+  defp resume_at("-", path) when is_binary(path) do
+    case File.stat(path) do
+      {:ok, %{type: :regular, size: n}} when n > 0 -> {:ok, n}
+      _ -> {:ok, nil}
+    end
+  end
+
+  defp resume_at(c, _path) do
+    case Integer.parse(c) do
+      {0, ""} -> {:ok, nil}
+      {n, ""} when n > 0 -> {:ok, n}
+      _ -> {:error, "-C takes - (go on where the file ends; give it with -o or -O) or a number of bytes"}
+    end
+  end
+
+  defp curl(url, dest, path, from, opts, ctx) do
     :inets.start()
     :ssl.start()
     ssl = if opts["k"], do: Lepton.Git.Remote.ssl_opts(insecure: true), else: Lepton.Git.Remote.ssl_opts([])
@@ -729,6 +768,7 @@ defmodule Lepton.Commands.Network do
 
     # -H: the request's headers (a User-Agent or Content-Type of yours wins).
     own = for {k, v} <- opts["H"] || [], do: {String.downcase(k), v}
+    own = if from, do: [{"range", "bytes=#{from}-"} | List.keydelete(own, "range", 0)], else: own
     type = Enum.find_value(own, ~c"application/x-www-form-urlencoded", fn {k, v} -> if k == "content-type", do: String.to_charlist(v) end)
     headers = for({k, v} <- own, k != "content-type", do: {String.to_charlist(k), String.to_charlist(v)})
     headers = if List.keymember?(headers, ~c"user-agent", 0), do: headers, else: [{~c"user-agent", ~c"curl/8.0 (lepton)"} | headers]
@@ -742,32 +782,50 @@ defmodule Lepton.Commands.Network do
         true -> ctx.env
       end
 
-    # A file is written as it arrives (an ISO needn't fit in memory); a
-    # download takes as long as it takes (no overall time limit), unless
-    # -m says how long (a radio stream never ends).
-    path = dest && Ctx.path(ctx, dest)
-    stream = if path && method != :head, do: [stream: String.to_charlist(path)], else: []
+    # Written as it arrives, to a file or a pipe (neither an ISO nor
+    # Wikipedia need fit in memory); a download takes as long as it
+    # takes, unless -m says how long (a radio stream never ends).
     # Redirects are followed with -L only, as curl (wget always follows them).
-    http = [ssl: ssl, timeout: curl_timeout(opts["m"]), connect_timeout: 30_000, autoredirect: opts["L"] == true || opts["location"] == true]
+    http = [ssl: ssl, connect_timeout: 30_000, autoredirect: opts["L"] == true || opts["location"] == true]
+    profile = Lepton.Proxy.httpc_profile(url, env)
+    sink = %{ctx: ctx, path: path, dest: dest, from: from, plain: opts["o"] == "-", quiet: opts["s"]}
 
-    result = fn -> :httpc.request(method, req, http, [body_format: :binary] ++ stream, Lepton.Proxy.httpc_profile(url, env)) end
-    result = if path, do: Lepton.Users.own_new(ctx, path, result), else: result.()
+    result =
+      if method == :head do
+        :httpc.request(method, req, [timeout: curl_timeout(opts["m"])] ++ http, [body_format: :binary], profile)
+      else
+        fetch = fn -> curl_fetch(method, req, http, profile, curl_timeout(opts["m"]), sink) end
+        if path, do: Lepton.Users.own_new(ctx, path, fetch), else: fetch.()
+      end
 
     info = %{"url_effective" => url, "http_code" => "000", "size_download" => 0, "content_type" => ""}
 
     case result do
-      {:ok, :saved_to_file} ->
-        # (httpc streams 200s only to the file)
-        size = File.stat!(path).size
-        unless opts["s"], do: IO.err(ctx, "saved #{size} bytes to #{dest}")
-        write_out(ctx, opts, %{info | "http_code" => 200, "size_download" => size})
+      {:streamed, code, n, hdrs} ->
+        size = if path, do: (from || 0) + n
+        if size && !opts["s"], do: IO.err(ctx, "saved #{size} bytes to #{dest}")
+        write_out(ctx, opts, %{info | "http_code" => code, "size_download" => n, "content_type" => content_type(hdrs)})
         0
 
       {:ok, {{_, code, reason}, hdrs, body}} ->
         status = if code < 400, do: 0, else: 22
-        type = Enum.find_value(hdrs, "", fn {k, v} -> if String.downcase(to_string(k)) == "content-type", do: to_string(v) end)
-        info = %{info | "http_code" => code, "size_download" => byte_size(body), "content_type" => type}
-        out = curl_result(ctx, opts, path, dest, code, reason, hdrs, body, status)
+        info = %{info | "http_code" => code, "size_download" => byte_size(body), "content_type" => content_type(hdrs)}
+
+        out =
+          cond do
+            # (a file being gone on with keeps what it has: the answer isn't the rest of it)
+            from && code == 416 && complete?(hdrs, from) ->
+              unless opts["s"], do: IO.err(ctx, "#{dest || url} is complete already (#{from} bytes)")
+              0
+
+            from && code >= 400 ->
+              IO.err(ctx, "curl: (22) the server answered #{code} #{reason}#{if path, do: "; #{dest} is as it was"}")
+              22
+
+            true ->
+              curl_result(ctx, opts, path, dest, code, reason, hdrs, body, status)
+          end
+
         write_out(ctx, opts, info)
         out
 
@@ -778,6 +836,169 @@ defmodule Lepton.Commands.Network do
         code
     end
   end
+
+  defp content_type(hdrs), do: header(hdrs, "content-type") || ""
+  defp header(hdrs, name), do: Enum.find_value(hdrs, fn {k, v} -> if String.downcase(to_string(k)) == name, do: to_string(v) end)
+
+  # (416: "bytes */SIZE" says how long the file is)
+  defp complete?(hdrs, from), do: header(hdrs, "content-range") == "bytes */#{from}"
+
+  # A request whose 200 (or 206: the rest of a file) is written as it
+  # comes, a piece at a time, so a slow disk or pipe holds the server up
+  # rather than filling memory: `{:streamed, code, bytes, headers}`.
+  # Another answer, as :httpc.request gives it.
+  defp curl_fetch(method, req, http, profile, timeout, sink) do
+    case :httpc.request(method, req, http, [sync: false, stream: {:self, :once}, body_format: :binary], profile) do
+      {:ok, ref} ->
+        # (stopped, by Ctrl-C or a closed pipe: the connection ends too)
+        me = self()
+        watch = spawn(fn ->
+          mon = Process.monitor(me)
+          receive do
+            :done -> :ok
+            {:DOWN, ^mon, _, _, _} -> :httpc.cancel_request(ref, profile)
+          end
+        end)
+
+        deadline = if timeout == :infinity, do: :infinity, else: now_ms() + timeout
+
+        case curl_head(ref, deadline, sink) do
+          {:ok, st} ->
+            result = curl_body(ref, deadline, st)
+            if st.file, do: :file.close(st.file)
+            if match?({:streamed, _, _, _}, result), do: send(watch, :done), else: cancel(ref, profile, watch)
+            result
+
+          {:error, _} = e ->
+            cancel(ref, profile, watch)
+            e
+
+          {:answer, answer} ->
+            send(watch, :done)
+            {:ok, answer}
+        end
+
+      {:error, _} = e ->
+        e
+    end
+  end
+
+  defp cancel(ref, profile, watch) do
+    :httpc.cancel_request(ref, profile)
+    send(watch, :done)
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
+  defp left(:infinity), do: :infinity
+  defp left(deadline), do: max(deadline - now_ms(), 0)
+
+  # The answer's start: where its body goes.
+  defp curl_head(ref, deadline, sink) do
+    receive do
+      {:http, {^ref, :stream_start, hdrs, pid}} ->
+        range = header(hdrs, "content-range")
+        st = Map.merge(sink, %{hdrs: hdrs, pid: pid, n: 0, file: nil, code: if(range, do: 206, else: 200), size: content_length(hdrs), started: now_ms(), shown: nil})
+
+        cond do
+          sink.from && !(range && String.starts_with?(range, "bytes #{sink.from}-")) -> {:error, :no_ranges}
+          sink.path == nil -> {:ok, st}
+          true -> open_sink(st)
+        end
+
+      {:http, {^ref, {:error, reason}}} -> {:error, reason}
+      {:http, {^ref, {status, hdrs, body}}} -> {:answer, {status, hdrs, body}}
+    after
+      left(deadline) -> {:error, :timeout}
+    end
+  end
+
+  defp open_sink(st) do
+    case :file.open(String.to_charlist(st.path), [:raw, :binary, if(st.from, do: :append, else: :write)]) do
+      {:ok, f} -> {:ok, %{st | file: f}}
+      {:error, why} -> {:error, {:write, st.dest, why}}
+    end
+  end
+
+  defp content_length(hdrs) do
+    case Integer.parse(header(hdrs, "content-length") || "") do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp curl_body(ref, deadline, st) do
+    :httpc.stream_next(st.pid)
+
+    receive do
+      {:http, {^ref, :stream, data}} ->
+        case put_body(st, data) do
+          :ok -> curl_body(ref, deadline, curl_progress(%{st | n: st.n + byte_size(data)}))
+          {:error, _} = e -> end_progress(st); e
+        end
+
+      {:http, {^ref, :stream_end, _}} ->
+        end_progress(st)
+        # (cut short: not to be taken for the whole)
+        if st.size && st.n < st.size, do: {:error, {:partial, st.size - st.n}}, else: {:streamed, st.code, st.n, st.hdrs}
+
+      {:http, {^ref, {:error, reason}}} ->
+        end_progress(st)
+        {:error, if(reason in [:socket_closed_remotely, :session_remotely_closed, {:shutdown, :server_closed}] && st.size, do: {:partial, st.size - st.n}, else: reason)}
+    after
+      left(deadline) -> end_progress(st); {:error, :timeout}
+    end
+  end
+
+  defp put_body(%{file: f} = st, data) when f != nil do
+    case :file.write(f, data) do
+      :ok -> :ok
+      {:error, why} -> {:error, {:write, st.dest, why}}
+    end
+  end
+
+  # (binary on the terminal would garble it, or end a tmux session: as curl, refuse)
+  defp put_body(st, data) do
+    if st.n == 0 and not st.plain and Lepton.TTY.tty?(st.ctx.stdout) and binary?(data, true), do: {:error, :binary}, else: IO.write(st.ctx, data)
+  end
+
+  # A download to a file says how it goes, on a terminal, once it has
+  # taken a second: "1.2 GB of 118.7 GB (1%), 9.1 MB/s, 3 h 35 min left".
+  defp curl_progress(%{file: f, quiet: q, ctx: %{tty: tty}} = st) when f == nil or q == true or tty == nil, do: st
+
+  defp curl_progress(st) do
+    now = now_ms()
+
+    if now - (st.shown || st.started + 500) >= 500 do
+      IO.write(st.ctx.stderr, "\r\e[K" <> progress_line(st.from || 0, st.n, st.size, now - st.started))
+      %{st | shown: now}
+    else
+      st
+    end
+  end
+
+  defp end_progress(st), do: if(st.shown, do: IO.write(st.ctx.stderr, "\r\e[K"))
+
+  @doc false
+  def progress_line(from, n, size, ms) do
+    rate = n * 1000 / max(ms, 1)
+    have = from + n
+
+    if size do
+      all = from + size
+      left = if rate > 0, do: ", #{time_left(round((size - n) / rate))} left"
+      "#{gb(have)} of #{gb(all)} (#{div(have * 100, max(all, 1))}%), #{gb(rate)}/s#{left}"
+    else
+      "#{gb(have)}, #{gb(rate)}/s"
+    end
+  end
+
+  defp gb(n) when n >= 1.0e9, do: "#{:erlang.float_to_binary(n / 1.0e9, decimals: 1)} GB"
+  defp gb(n) when n >= 1.0e6, do: "#{:erlang.float_to_binary(n / 1.0e6, decimals: 1)} MB"
+  defp gb(n), do: "#{round(n / 1000)} kB"
+
+  defp time_left(s) when s >= 3600, do: "#{div(s, 3600)} h #{div(rem(s, 3600), 60)} min"
+  defp time_left(s) when s >= 60, do: "#{div(s, 60)} min"
+  defp time_left(s), do: "#{s} s"
 
   defp curl_result(ctx, opts, path, dest, code, reason, hdrs, body, status) do
     cond do
@@ -838,6 +1059,10 @@ defmodule Lepton.Commands.Network do
 
   def curl_error(:timeout), do: {28, "Operation timed out"}
   def curl_error(:socket_closed_remotely), do: {52, "Empty reply from server"}
+  def curl_error(:no_ranges), do: {33, "the server can't send the rest of a file, only the whole (without -C, it starts again)"}
+  def curl_error({:partial, left}), do: {18, "the connection ended with #{left} bytes to come (go on with -C -, or wget -c)"}
+  def curl_error({:write, dest, why}), do: {23, "can't write #{dest}: #{:file.format_error(why)}"}
+  def curl_error(:binary), do: {23, "binary output can mess up your terminal: save it with -o FILE (or -O), or use \"-o -\" to print it anyway"}
   def curl_error(other), do: {56, "Failure receiving data: #{inspect(other)}"}
 
   # Our own check of the server's certificate failed (we sent the alert),
@@ -854,9 +1079,10 @@ defmodule Lepton.Commands.Network do
 
   @doc false
   # Binary, not text: a NUL byte, or not UTF-8, in its first 64 KiB.
-  def binary?(body) do
+  # (`cut`: more comes after it)
+  def binary?(body, cut \\ false) do
     head = binary_part(body, 0, min(byte_size(body), 65_536))
-    head = if byte_size(body) > 65_536, do: trim_partial(head), else: head
+    head = if cut or byte_size(body) > 65_536, do: trim_partial(head), else: head
     String.contains?(head, <<0>>) or not String.valid?(head)
   end
 

@@ -1336,7 +1336,7 @@ defmodule Lepton.PhotonTest do
 
     # The Start menu: Firefox first, then Firefox (Tor), Terminal; Ctrl+Esc opens it too.
     # (its items 20 pixels high: at 24, it wouldn't fit on this short screen)
-    menu_top = 480 - 28 - 414 + 2
+    menu_top = 480 - 28 - 434 + 2
     click.(20, 470)
     Photon.sync(ph)
     assert pixel_at(out, 100, 480 - 28 - 20) == Render.rgb("#c0c0c0")
@@ -1357,37 +1357,41 @@ defmodule Lepton.PhotonTest do
     click.(20, 470)
     click.(80, menu_top + 3 + 5 * 20 + 10)
     assert_receive {:spawned, [app_id: "lepton.reader", reader: true, title: "Reader"]}, 1000
-    # The Media Player, the eighth: play's folder view in a terminal window
+    # Wikipedia, the seventh: from a drive, in Firefox
     click.(20, 470)
-    click.(80, menu_top + 3 + 7 * 20 + 10)
+    click.(80, menu_top + 3 + 6 * 20 + 10)
+    assert_receive {:spawned, [app_id: _, wikipedia: true, title: "Wikipedia"]}, 1000
+    # The Media Player, the ninth: play's folder view in a terminal window
+    click.(20, 470)
+    click.(80, menu_top + 3 + 8 * 20 + 10)
     assert_receive {:spawned, [app_id: _, command: "play", title: "Media Player"]}, 1000
-    # Camera, the tenth: the camera's window
+    # Camera, the eleventh: the camera's window
     click.(20, 470)
-    click.(80, menu_top + 3 + 9 * 20 + 10)
+    click.(80, menu_top + 3 + 10 * 20 + 10)
     assert_receive {:spawned, [app_id: "lepton.camera", camera: true, title: "Camera"]}, 1000
-    # IRC, the twelfth: irc in a terminal window
-    click.(20, 470)
-    click.(80, menu_top + 3 + 11 * 20 + 10)
-    assert_receive {:spawned, [app_id: _, command: "irc", title: "IRC"]}, 1000
-    # SNES, the thirteenth: the game chooser in a terminal window
+    # IRC, the thirteenth: irc in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 12 * 20 + 10)
-    assert_receive {:spawned, [app_id: _, command: "snes", title: "SNES"]}, 1000
-    # Burn ISO, the fourteenth: burn in a terminal window
+    assert_receive {:spawned, [app_id: _, command: "irc", title: "IRC"]}, 1000
+    # SNES, the fourteenth: the game chooser in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 13 * 20 + 10)
-    assert_receive {:spawned, [app_id: _, command: "burn", title: "Burn ISO"]}, 1000
-    # Printers, the fifteenth: the chooser in a terminal window
+    assert_receive {:spawned, [app_id: _, command: "snes", title: "SNES"]}, 1000
+    # Burn ISO, the fifteenth: burn in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 14 * 20 + 10)
-    assert_receive {:spawned, [app_id: _, command: "printers" <> _, title: "Printers"]}, 1000
-    # Passwords, the sixteenth: the password manager's window
+    assert_receive {:spawned, [app_id: _, command: "burn", title: "Burn ISO"]}, 1000
+    # Printers, the sixteenth: the chooser in a terminal window
     click.(20, 470)
     click.(80, menu_top + 3 + 15 * 20 + 10)
-    assert_receive {:spawned, [app_id: _, vault: true, title: "Passwords"]}, 1000
-    # Monero, the seventeenth: the wallet's window
+    assert_receive {:spawned, [app_id: _, command: "printers" <> _, title: "Printers"]}, 1000
+    # Passwords, the seventeenth: the password manager's window
     click.(20, 470)
     click.(80, menu_top + 3 + 16 * 20 + 10)
+    assert_receive {:spawned, [app_id: _, vault: true, title: "Passwords"]}, 1000
+    # Monero, the eighteenth: the wallet's window
+    click.(20, 470)
+    click.(80, menu_top + 3 + 17 * 20 + 10)
     assert_receive {:spawned, [app_id: "lepton.monero", monero: true, title: "Monero"]}, 1000
     for {k, down} <- [{29, true}, {1, true}, {1, false}, {29, false}], do: Photon.input(ph, {:key, k, down})
     Photon.sync(ph)

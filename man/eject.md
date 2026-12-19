@@ -9,7 +9,8 @@ All the mounted partitions of the drive are unmounted, and it isn't
 mounted again until it is plugged in again. A USB disk is also detached
 from the system; a card reader (removable media: an SD slot, a USB
 stick) is not, so a card taken out and put back, or another card, is
-mounted again at once.
+mounted again at once. Wikipedia, if it's read from the drive
+(wikipedia(1)), is stopped first.
 
 A virtual machine's shared folder (UTM's Shared Directory, mounted at
 `/media/share`) is unmounted too, named by its mount point or its tag

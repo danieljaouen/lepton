@@ -388,6 +388,14 @@ defmodule Lepton.Commands.Text do
   # Blanks between words (as bytes: binary input splits too).
   @blanks [" ", "\t", "\n", "\r", "\v", "\f"]
 
+  # wc -c FILE: its size, without reading it.
+  defp wc_size(ctx, f, which) do
+    with true <- f != "-" and Enum.filter(~w(l w c m), &which[&1]) == ["c"],
+         {:ok, %{type: :regular, size: n}} when n > 0 <- File.stat(Ctx.path(ctx, f)),
+         do: {:size, n},
+         else: (_ -> nil)
+  end
+
   defcmd "wc", "print newline, word, and byte counts", usage: "wc [-lwcm] [FILE...]" do
     {opts, files} = getopt(args, "lwcm")
     which = if Enum.any?(~w(l w c m), &opts[&1]), do: opts, else: %{"l" => true, "w" => true, "c" => true}
@@ -395,7 +403,10 @@ defmodule Lepton.Commands.Text do
     totals =
       Enum.map(if(files == [], do: ["-"], else: files), fn f ->
         counts =
-          case Core.open_input(ctx, f) do
+          case (wc_size(ctx, f, which) || Core.open_input(ctx, f)) do
+            {:size, n} ->
+              {0, 0, n, 0}
+
             {:ok, dev, close} ->
               c = Enum.reduce(IO.lines(dev), {0, 0, 0, 0}, fn line, {l, w, b, m} ->
                 # (bytes, not text: a binary file counts too, its stray bytes as characters)
@@ -892,11 +903,9 @@ defmodule Lepton.Commands.Text do
     files = if args == [], do: ["-"], else: args
 
     Enum.reduce(files, 0, fn f, status ->
-      data = if f == "-", do: {:ok, IO.read_all(ctx.stdin)}, else: File.read(Ctx.path(ctx, f))
-
-      case data do
-        {:ok, bin} ->
-          IO.puts(ctx, Base.encode16(:crypto.hash(algo, bin), case: :lower) <> "  " <> f)
+      case digest_of(ctx, f, algo) do
+        {:ok, hash} ->
+          IO.puts(ctx, Base.encode16(hash, case: :lower) <> "  " <> f)
           status
 
         {:error, r} ->
@@ -904,6 +913,39 @@ defmodule Lepton.Commands.Text do
           1
       end
     end)
+  end
+
+  # (a piece at a time: a file may be larger than memory)
+  defp digest_of(ctx, "-", algo), do: {:ok, digest_loop(:crypto.hash_init(algo), fn -> IO.read_chars(ctx.stdin, 65_536) end)}
+
+  defp digest_of(ctx, file, algo) do
+    path = Ctx.path(ctx, file)
+
+    with :ok <- if(File.dir?(path), do: {:error, :eisdir}, else: Lepton.Users.check_read(ctx, path)),
+         {:ok, fd} <- :file.open(String.to_charlist(path), [:read, :raw, :binary]) do
+      try do
+        {:ok, digest_loop(:crypto.hash_init(algo), fn -> read_piece(fd) end)}
+      catch
+        {:error, _} = e -> e
+      after
+        :file.close(fd)
+      end
+    end
+  end
+
+  defp read_piece(fd) do
+    case :file.read(fd, 1_048_576) do
+      {:ok, data} -> data
+      :eof -> :eof
+      {:error, _} = e -> throw(e)
+    end
+  end
+
+  defp digest_loop(hash, read) do
+    case read.() do
+      data when is_binary(data) -> digest_loop(:crypto.hash_update(hash, data), read)
+      _ -> :crypto.hash_final(hash)
+    end
   end
 
   defcmd "gpg", "OpenPGP encryption and signing, as GnuPG: keys (make, list, import, export), encrypt, decrypt, sign, verify",
@@ -949,9 +991,9 @@ defmodule Lepton.Commands.Text do
         algo = @shasum_algos[o.algo]
 
         Enum.reduce(files, 0, fn f, status ->
-          case shasum_read(ctx, f) do
-            {:ok, bin} ->
-              hex = Base.encode16(:crypto.hash(algo, bin), case: :lower)
+          case digest_of(ctx, f, algo) do
+            {:ok, hash} ->
+              hex = Base.encode16(hash, case: :lower)
               IO.puts(ctx, if(o.tag, do: "#{shasum_tag(o.algo)} (#{f}) = #{hex}", else: hex <> " " <> o.mode <> f))
               status
 
@@ -999,8 +1041,8 @@ defmodule Lepton.Commands.Text do
         case shasum_parse(line) do
           {:ok, algo, hex, file} ->
             ok =
-              case shasum_read(ctx, file) do
-                {:ok, bin} -> Base.encode16(:crypto.hash(algo, bin), case: :lower) == String.downcase(hex)
+              case digest_of(ctx, file, algo) do
+                {:ok, hash} -> Base.encode16(hash, case: :lower) == String.downcase(hex)
                 {:error, _} -> :missing
               end
 

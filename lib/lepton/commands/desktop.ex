@@ -214,6 +214,11 @@ defmodule Lepton.Commands.Desktop do
     monero(args, ctx)
   end
 
+  defcmd "wikipedia", "read Wikipedia offline, in Firefox, from a ZIM file on a drive or in your home (needs the kiwix-tools app)",
+    usage: "wikipedia [open] | list | stop" do
+    wikipedia(args, ctx)
+  end
+
   defcmd "reader", "read books (EPUB) and PDFs in a window on the desktop: your library, or FILE (needs the mupdf app)",
     usage: "reader [FILE...]" do
     reader(args, ctx)
@@ -581,6 +586,59 @@ defmodule Lepton.Commands.Desktop do
 
   defp monero(_, ctx) do
     IO.err(ctx, "usage: monero")
+    2
+  end
+
+  defp wikipedia(a, ctx) when a in [[], ["open"]] do
+    books = Lepton.Wikipedia.books(Lepton.Ctx.home(ctx))
+
+    cond do
+      not Lepton.Wikipedia.installed?() and Apps.offer_install(ctx, "kiwix-tools", "Kiwix reads Wikipedia from its file") != :installed ->
+        1
+
+      books.ready == [] ->
+        for b <- books.partial, do: IO.err(ctx, "wikipedia: #{b.path} isn't complete (still downloading, or the download was cut short)")
+        if books.partial == [], do: IO.err(ctx, "wikipedia: no ZIM file on a drive or in your home")
+        IO.puts(ctx, Lepton.Wikipedia.how_to_get(Lepton.Wikipedia.suggested_dir(Lepton.Ctx.home(ctx))))
+        1
+
+      true ->
+        with {:ok, url, page} <- Lepton.Wikipedia.serve(Enum.map(books.ready, & &1.path), ctx.user) do
+          case session_env(ctx) do
+            {:ok, _} ->
+              IO.puts(ctx, "Wikipedia is at #{url}")
+              Lepton.Commands.invoke(elem(Lepton.Commands.lookup("firefox"), 1), [url], ctx)
+
+            # (no desktop: the text browser shows it)
+            _ ->
+              IO.puts(ctx, "Wikipedia is at #{url} (on the desktop, this opens it in Firefox). Here: www #{page}")
+              0
+          end
+        else
+          {:error, why} -> IO.err(ctx, "wikipedia: #{why}"); 1
+        end
+    end
+  end
+
+  defp wikipedia(["list"], ctx) do
+    books = Lepton.Wikipedia.books(Lepton.Ctx.home(ctx))
+    for b <- books.ready, do: IO.puts(ctx, "#{b.path}  #{Lepton.Wikipedia.size(b.size)}")
+    for b <- books.partial, do: IO.puts(ctx, "#{b.path}  #{Lepton.Wikipedia.size(b.size)}  (not complete)")
+    if books.ready == [] and books.partial == [], do: IO.err(ctx, "wikipedia: no ZIM file on a drive or in your home")
+    if books.ready == [], do: 1, else: 0
+  end
+
+  defp wikipedia(["stop"], ctx) do
+    case Lepton.Wikipedia.stop(ctx.user) do
+      :ok -> IO.puts(ctx, "Stopped.")
+      :not_running -> IO.puts(ctx, "Wikipedia isn't running.")
+    end
+
+    0
+  end
+
+  defp wikipedia(_, ctx) do
+    IO.err(ctx, "usage: wikipedia [open] | list | stop")
     2
   end
 
@@ -1207,6 +1265,19 @@ defmodule Lepton.Commands.Desktop do
       opts[:monero] ->
         install = if Users.root?(ctx), do: "app install monero", else: "sudo app install monero"
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "#{install} && monero || read -p 'Press Enter to close this window. ' answer", title: "Installing Monero")
+
+      # (the page in Firefox; what's missing, or went wrong, in a terminal)
+      opts[:wikipedia] ->
+        books = Lepton.Wikipedia.installed?() && Apps.installed?("firefox") && Lepton.Wikipedia.books(env["HOME"] || "/").ready
+
+        with [_ | _] <- books,
+             {:ok, url, _} <- Lepton.Wikipedia.serve(Enum.map(books, & &1.path), ctx.user),
+             {:ok, quiet} <- StringIO.open(""),
+             0 <- Lepton.Commands.invoke(elem(Lepton.Commands.lookup("firefox"), 1), [url], %{ctx | env: env, stdout: quiet, stderr: quiet}) do
+          :ok
+        else
+          _ -> Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "wikipedia && sleep 2 || read -p 'Press Enter to close this window. ' answer", title: "Wikipedia")
+        end
 
       args = opts[:bluetooth] ->
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: bluetooth_command(args, Users.root?(ctx)), title: opts[:title] || "Bluetooth")

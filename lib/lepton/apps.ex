@@ -294,10 +294,11 @@ defmodule Lepton.Apps do
   """
   def offer_install(ctx, name, what) do
     tty = ctx.tty
-    title = get(name).title
+    # (a package of Alpine's has no definition until it's installed)
+    %{title: title, summary: summary} = get(name) || %{title: name, summary: "from Alpine's packages"}
 
     if tty && is_pid(tty) && Process.alive?(tty) do
-      Lepton.IO.puts(ctx, "#{what}, and #{title} isn't installed yet (#{get(name).summary}).")
+      Lepton.IO.puts(ctx, "#{what}, and #{title} isn't installed yet (#{summary}).")
       Lepton.TTY.set_mode(tty, :raw)
       Lepton.TTY.write(tty, "Install it now? (y/n) ")
       key = Lepton.TTY.read_key(tty)

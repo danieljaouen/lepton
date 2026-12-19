@@ -282,7 +282,7 @@ Photon with a different window manager, styled after Windows 95:
   [dictation](speech.html): grey off, red listening) and a clock
 - the **Start** menu (click Start, or Ctrl+Esc): [Firefox](apps.html),
   [Firefox (Tor)](tor.html#firefox-through-tor),
-  Terminal, Text Editor, [Typst Editor](typst.html), [Reader](reader.html), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html),
+  Terminal, Text Editor, [Typst Editor](typst.html), [Reader](reader.html), [Wikipedia](wikipedia.html) (offline, from a drive), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html),
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
   manager), [Monero](monero.html) (a wallet, and mining), [Settings](keyboard.html#settings) (pointer speed, scrolling,
