@@ -211,18 +211,16 @@ defmodule Lepton.Git do
   defp expand_sha(repo, prefix) when byte_size(prefix) == 40, do: if(Object.exists?(repo, prefix), do: prefix)
 
   defp expand_sha(repo, prefix) do
-    dir = Path.join([repo.git_dir, "objects", String.slice(prefix, 0, 2)])
-    rest = String.slice(prefix, 2..-1//1)
+    case Object.matching(repo, prefix) do
+      [one] ->
+        one
 
-    case File.ls(dir) do
-      {:ok, names} ->
-        case Enum.filter(names, &String.starts_with?(&1, rest)) do
-          [one] -> String.slice(prefix, 0, 2) <> one
+      # (several objects: the commit, if only one of them is)
+      several ->
+        case Enum.filter(several, &match?({:ok, {:commit, _}}, Object.read(repo, &1))) do
+          [one] -> one
           _ -> nil
         end
-
-      _ ->
-        nil
     end
   end
 
@@ -674,17 +672,31 @@ defmodule Lepton.Git do
     end
   end
 
-  # Newest-first traversal (by commit time) across merges.
-  defp walk_log(_repo, [], _seen, _n, acc), do: Enum.reverse(acc)
-  defp walk_log(_repo, _queue, _seen, 0, acc), do: Enum.reverse(acc)
+  @doc """
+  The newest `n` commits reachable from any of `from` but none of `without`
+  (`git log A..B`: from B, without A), newest first.
+  """
+  def log_between(repo, n, from, []), do: walk_log(repo, Enum.uniq(from), MapSet.new(), n, [])
 
-  defp walk_log(repo, queue, seen, n, acc) do
+  def log_between(repo, n, from, without) do
+    {own, _} = commits_apart(repo, Enum.uniq(from), without)
+    own = MapSet.new(own)
+    walk_log(repo, from |> Enum.uniq() |> Enum.filter(&(&1 in own)), MapSet.new(), n, [], own)
+  end
+
+  # Newest-first traversal (by commit time) across merges; with `within`,
+  # only those commits.
+  defp walk_log(repo, queue, seen, n, acc, within \\ nil)
+  defp walk_log(_repo, [], _seen, _n, acc, _within), do: Enum.reverse(acc)
+  defp walk_log(_repo, _queue, _seen, 0, acc, _within), do: Enum.reverse(acc)
+
+  defp walk_log(repo, queue, seen, n, acc, within) do
     commits = Enum.map(queue, &read_commit(repo, &1))
     newest = Enum.max_by(commits, & &1.time)
     rest = Enum.reject(queue, &(&1 == newest.sha))
     seen = MapSet.put(seen, newest.sha)
-    parents = Enum.reject(newest.parents, &(MapSet.member?(seen, &1) or &1 in rest))
-    walk_log(repo, rest ++ parents, seen, n - 1, [newest | acc])
+    parents = Enum.reject(newest.parents, &(MapSet.member?(seen, &1) or &1 in rest or (within != nil and &1 not in within)))
+    walk_log(repo, rest ++ parents, seen, n - 1, [newest | acc], within)
   end
 
   def ahead_behind(repo) do

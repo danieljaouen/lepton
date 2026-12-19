@@ -225,6 +225,45 @@ defmodule Lepton.Commands.Dev do
   defp log_args([arg | rest]), do: [arg | log_args(rest)]
   defp log_args([]), do: []
 
+  # What `git log`'s revisions name: {the commits to start from, those whose
+  # history is left out}. REV, ^REV, A..B (B without A) and A...B (either,
+  # but not both); a side left out is HEAD.
+  defp log_revs(repo, revs) do
+    {from, without} =
+      Enum.reduce(revs, {[], []}, fn rev, {from, without} ->
+        case {rev, String.split(rev, "...", parts: 2), String.split(rev, "..", parts: 2)} do
+          {"^" <> r, _, _} ->
+            {from, [known_rev!(repo, r, rev) | without]}
+
+          {_, [a, b], _} ->
+            {a, b} = {known_rev!(repo, a, rev), known_rev!(repo, b, rev)}
+            {left, right} = Git.commits_apart(repo, [a], [b])
+            own = MapSet.new(left ++ right)
+            shared = for sha <- [a, b | left ++ right], p <- [sha | Git.read_commit(repo, sha).parents], p not in own, do: p
+            {from ++ [a, b], Enum.uniq(shared) ++ without}
+
+          {_, _, [a, b]} ->
+            {from ++ [known_rev!(repo, b, rev)], [known_rev!(repo, a, rev) | without]}
+
+          _ ->
+            {from ++ [known_rev!(repo, rev, rev)], without}
+        end
+      end)
+
+    # (only ^REVs: from HEAD, as git)
+    {if(from == [] and without != [], do: [known_rev!(repo, "HEAD", "HEAD")], else: from), without}
+  end
+
+  # The commit REV names, or the error git gives (about `said`, what was typed).
+  defp known_rev!(repo, rev, said) do
+    Git.rev_parse(repo, if(rev == "", do: "HEAD", else: rev)) ||
+      raise "ambiguous argument '#{said}': unknown revision or path not in the working tree."
+  end
+
+  # Where `git branch NAME [START]` and `checkout -b NAME [START]` start: nil is HEAD.
+  defp start_rev!(_repo, []), do: nil
+  defp start_rev!(repo, [rev | _]), do: Git.rev_parse(repo, rev) || raise("not a valid object name: '#{rev}'")
+
   @doc false
   # The commits `git log` shows, as git picks them: `--grep` (the message),
   # `--author` (name or email),
@@ -404,17 +443,14 @@ defmodule Lepton.Commands.Dev do
     # (with a filter, -n counts the commits that pass it)
     want = n
     n = if filter, do: 1_000_000, else: n
-    start = case revs do
-      [rev | _] -> Git.rev_parse(repo, rev)
-      [] -> nil
-    end
+    {from, without} = log_revs(repo, revs)
 
     commits =
       if opts["all"] do
         tips = (Git.branches(repo) |> Enum.map(&Git.resolve_ref(repo, "refs/heads/" <> &1))) ++ (Git.remote_branches(repo) |> Enum.map(&Git.resolve_ref(repo, "refs/remotes/" <> &1)))
         tips |> Enum.reject(&is_nil/1) |> Enum.flat_map(&Git.log(repo, n, &1)) |> Enum.uniq_by(& &1.sha) |> Enum.sort_by(& &1.time, :desc) |> Enum.take(n)
       else
-        Git.log(repo, n, start)
+        if revs == [], do: Git.log(repo, n), else: Git.log_between(repo, n, from, without)
       end
 
     commits = if filter, do: commits |> Enum.filter(filter) |> Enum.take(want), else: commits
@@ -498,7 +534,7 @@ defmodule Lepton.Commands.Dev do
         end)
 
       names != [] ->
-        case Git.create_branch(repo, hd(names), if(length(names) > 1, do: Git.rev_parse(repo, Enum.at(names, 1)))) do
+        case Git.create_branch(repo, hd(names), start_rev!(repo, tl(names))) do
           :ok -> 0
           {:error, e} -> IO.err(ctx, "fatal: #{e}"); 128
         end
@@ -517,7 +553,7 @@ defmodule Lepton.Commands.Dev do
 
     cond do
       new = opts["b"] || opts["c"] ->
-        with :ok <- Git.create_branch(repo, new, if(args != [], do: Git.rev_parse(repo, hd(args)))),
+        with :ok <- Git.create_branch(repo, new, start_rev!(repo, args)),
              :ok <- Git.checkout(repo, new) do
           IO.puts(ctx, "Switched to a new branch '#{new}'")
           0
@@ -727,7 +763,7 @@ defmodule Lepton.Commands.Dev do
 
     case rest do
       [] -> for t <- Path.wildcard(Path.join(repo.git_dir, "refs/tags/*")), do: IO.puts(ctx, Path.basename(t))
-      [name | rev] -> Git.update_ref(repo, "refs/tags/" <> name, Git.rev_parse(repo, List.first(rev) || "HEAD"))
+      [name | rev] -> Git.update_ref(repo, "refs/tags/" <> name, start_rev!(repo, if(rev == [], do: ["HEAD"], else: rev)))
     end
 
     0

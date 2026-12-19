@@ -94,6 +94,34 @@ defmodule Lepton.Git.Object do
     end
   end
 
+  @doc """
+  The objects whose SHA starts with `prefix` (four hex digits or more),
+  loose or in a pack: git packs loose ones away as a repository grows.
+  """
+  def matching(repo, <<first::binary-size(2), rest::binary>> = prefix) do
+    loose =
+      case File.ls(Path.join([repo.git_dir, "objects", first])) do
+        {:ok, names} -> for n <- names, byte_size(n) == 38, String.starts_with?(n, rest), do: first <> n
+        _ -> []
+      end
+
+    packed = Path.join([repo.git_dir, "objects", "pack", "*.idx"]) |> Path.wildcard() |> Enum.flat_map(&idx_matching(&1, prefix))
+    Enum.uniq(loose ++ packed)
+  end
+
+  # (an .idx lists its names in order, and where each first byte's start)
+  defp idx_matching(path, <<first::binary-size(2), _::binary>> = prefix) do
+    <<0xFF, "tOc", 2::32, fanout::binary-size(1024), names::binary>> = File.read!(path)
+    b = String.to_integer(first, 16)
+    hi = :binary.part(fanout, b * 4, 4) |> :binary.decode_unsigned()
+    lo = if b == 0, do: 0, else: :binary.part(fanout, (b - 1) * 4, 4) |> :binary.decode_unsigned()
+
+    for <<name::binary-size(20) <- :binary.part(names, lo * 20, (hi - lo) * 20)>>,
+        sha = Base.encode16(name, case: :lower),
+        String.starts_with?(sha, prefix),
+        do: sha
+  end
+
   defp loose_path(repo, sha), do: Path.join([repo.git_dir, "objects", String.slice(sha, 0, 2), String.slice(sha, 2..-1//1)])
 
   # -- parsing -----------------------------------------------------------------------

@@ -51,8 +51,10 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   message. Several `-m`s are paragraphs: a subject, then a body. `-q`:
   quietly.
 - `log [-n N] [-p] [--stat] [--oneline] [--graph] [--all] [--pretty=FORMAT]
-  [--grep=PATTERN] [--author=PATTERN] [-i] [-S STRING] [-G REGEX] [REV] [--] [PATH...]`:
-  show the history. `--grep`: only commits whose message matches;
+  [--grep=PATTERN] [--author=PATTERN] [-i] [-S STRING] [-G REGEX] [REV...] [--] [PATH...]`:
+  show the history, from HEAD or from each REV. `A..B`: what B has that A
+  does not (a side left out is HEAD); `A...B`: what only one of them has;
+  `^A`: leave out A and what came before it. `--grep`: only commits whose message matches;
   `--author`: whose author (name or email) does; `-i`: either, ignoring
   case; `-S`: commits that add or remove STRING; `-G`: commits with a
   changed line matching REGEX; PATHs (files or folders): commits that

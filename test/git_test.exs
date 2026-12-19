@@ -319,6 +319,61 @@ defmodule Lepton.GitTest do
     assert {"four\nthree\ntwo\none\n", 0} = log.("-- .", dir)
   end
 
+  test "git log REV: a short hash, loose or packed; A..B, A...B, ^A, several; one that is not there is an error, not HEAD" do
+    dir = tmp_dir("gitlogrev")
+    assert {_, 0} = sh("git init -q -b main && git commit -q --allow-empty -m one && git commit -q --allow-empty -m two", cwd: dir)
+    assert {_, 0} = sh("git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main && git commit -q --allow-empty -m three", cwd: dir)
+    repo = Repo.open(dir)
+    log = fn args -> sh("git log --pretty=format:%s " <> args <> " 2>&1", cwd: dir) end
+    first = Git.rev_parse(repo, "main~2")
+    short = String.slice(first, 0, 7)
+    assert {"one\n", 0} = log.("-1 #{short}")
+
+    # Packed, as git does in time: the same (a pack and index of the one object).
+    {:commit, content} = Object.read!(repo, first)
+    pack = Path.join(repo.git_dir, "objects/pack/pack-test")
+    name = Base.decode16!(first, case: :lower)
+    fanout = for b <- 0..255, into: <<>>, do: <<if(b >= :binary.first(name), do: 1, else: 0)::32>>
+    File.write!(pack <> ".pack", Pack.encode([{:commit, content}]))
+    File.write!(pack <> ".idx", [<<0xFF, "tOc", 2::32>>, fanout, name, <<0::32, 12::32>>, <<0::320>>])
+    # (in both places, it is still the one object)
+    assert Object.matching(repo, short) == [first]
+    File.rm!(Path.join([repo.git_dir, "objects", String.slice(first, 0, 2), String.slice(first, 2..-1//1)]))
+    assert Object.matching(repo, short) == [first]
+    assert Object.matching(repo, String.slice(first, 0, 6) <> "zz") == []
+    assert {"one\n", 0} = log.("-1 #{short}")
+    assert {"two\n", 0} = log.("-1 main~1")
+    assert {out, 0} = sh("git show #{short}", cwd: dir)
+    assert out =~ first
+
+    # Ranges, and several revisions.
+    assert {"three\ntwo\n", 0} = log.("#{short}..main")
+    assert {"three\n", 0} = log.("-n 1 #{short}..")
+    assert {"three\n", 0} = log.("side..main")
+    assert {"side\n", 0} = log.("main..side")
+    assert {"side\n", 0} = log.("side ^main")
+    assert {"", 0} = log.("main..main")
+    assert {out, 0} = log.("main...side")
+    assert out |> String.split("\n", trim: true) |> Enum.sort() == ["side", "three"]
+    assert {out, 0} = log.("main side")
+    assert out |> String.split("\n", trim: true) |> Enum.sort() == ["one", "side", "three", "two"]
+
+    # One that is not there: an error, from the commands that used HEAD instead too.
+    for rev <- ["nosuch", "nosuch..main", "main...nosuch", "^nosuch", "0000000"] do
+      assert {out, code} = log.("-1 " <> rev)
+      assert code != 0 and out =~ "ambiguous argument" and out =~ rev
+    end
+
+    for cmd <- ["git branch new nosuch", "git checkout -b new nosuch", "git tag new nosuch"] do
+      assert {out, code} = sh(cmd <> " 2>&1", cwd: dir)
+      assert code != 0 and out =~ "not a valid object name: 'nosuch'"
+    end
+
+    assert Git.branches(repo) == ["main", "side"]
+    assert {_, 0} = sh("git branch new #{short} && git tag v1 #{short}", cwd: dir)
+    assert Git.rev_parse(repo, "new") == first and Git.rev_parse(repo, "v1") == first
+  end
+
   test "git log picks commits: --grep, --author, -i, -S, -G; -n counts the ones it picks" do
     dir = tmp_dir("gitlogfilter")
     assert {_, 0} = sh("git init -q && echo apple > f && git add f && git commit -qm 'Add the apple'", cwd: dir)
