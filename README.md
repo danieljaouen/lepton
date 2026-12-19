@@ -247,9 +247,9 @@ about as long as on the Mac; see docs/building.md.
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
-Current results: 1052 tests, 0 failures inside the VM (run from the live
+Current results: 1053 tests, 0 failures inside the VM (run from the live
 ISO; the 34 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 1027 tests plus 59 excluded (native/network) on the host.
+host-only), and 1028 tests plus 59 excluded (native/network) on the host.
 
 ## Official package updates
 

@@ -123,6 +123,13 @@ defmodule Lepton.SystemTest do
     assert {:ok, _} = :inet.getaddr(~c"github.com", :inet)
   end
 
+  test "/var/log/messages: a line a message, plain and in UTC" do
+    {formatter, config} = Lepton.Init.log_formatter()
+    time = DateTime.to_unix(~U[2026-12-19 18:03:52.927Z], :microsecond)
+    event = %{level: :error, msg: {:string, "kernel: no"}, meta: %{time: time, pid: self(), gl: self()}}
+    assert IO.iodata_to_binary(formatter.format(event, config)) == "18:03:52.927 [error] kernel: no\n"
+  end
+
   # The logs of the last five boots stay (one wasn't enough to find what a
   # boot a few restarts back had said).
   test "boot logs: the last five boots' kept, each with its second part; the oldest goes" do

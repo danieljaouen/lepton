@@ -67,12 +67,14 @@ defmodule Lepton.Init do
       mac = Lepton.Asahi.mac?()
       # On a Mac, until its display driver runs, only the kernel's early
       # console is on the screen: what Lepton says goes to the kernel log
-      # too, and the log stays loud enough to show it (quiet_console/0).
+      # too, and the log stays loud enough to show it, and the kernel's
+      # errors, but not its warnings: a Mac's drivers always have some, and
+      # `dmesg` and a verbose boot show them (quiet_console/0).
       if mac, do: :persistent_term.put({__MODULE__, :kmsg}, true)
       cond do
         not mac -> File.write("/proc/sys/kernel/printk", "1 4 1 7")
         verbose?() -> :ok
-        true -> File.write("/proc/sys/kernel/printk", "6 4 1 7")
+        true -> File.write("/proc/sys/kernel/printk", "4 4 1 7")
       end
       Sys.set_hostname(hostname())
       configure_logger()
@@ -262,8 +264,17 @@ defmodule Lepton.Init do
   defp log_to_file do
     :logger.add_handler(:lepton_file, :logger_std_h, %{
       config: %{file: ~c"/var/log/messages", max_no_bytes: 4 * 1024 * 1024, max_no_files: 1},
-      formatter: Logger.default_formatter()
+      formatter: log_formatter()
     })
+  end
+
+  @doc """
+  How `/var/log/messages` is written: a line a message, without colours,
+  and in UTC throughout. (The time zone is only known some way into the
+  boot, so local times would jump part way through the log.)
+  """
+  def log_formatter do
+    Logger.default_formatter(format: "$time $metadata[$level] $message\n", colors: [enabled: false], utc_log: true)
   end
 
   # An installed system keeps /var/log on its data partition, so what led up
@@ -358,9 +369,10 @@ defmodule Lepton.Init do
 
   # Write to the kernel console directly (before any session exists). On a
   # Mac before its display driver runs, to the kernel log as well: the
-  # kernel's early console, all there is on the screen then, shows it.
+  # kernel's early console, all there is on the screen then, shows it. (As
+  # an error, <3>: the console shows nothing less severe; see boot/0.)
   def say(msg) do
-    if :persistent_term.get({__MODULE__, :kmsg}, false), do: File.write("/dev/kmsg", "<5>lepton: " <> msg)
+    if :persistent_term.get({__MODULE__, :kmsg}, false), do: File.write("/dev/kmsg", "<3>lepton: " <> msg)
 
     case :file.open("/dev/console", [:write, :raw, :binary]) do
       {:ok, fd} ->
