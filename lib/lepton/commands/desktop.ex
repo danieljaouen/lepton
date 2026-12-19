@@ -210,6 +210,10 @@ defmodule Lepton.Commands.Desktop do
     open(args, ctx)
   end
 
+  defcmd "monero", "send, receive and mine Monero (XMR) in a window on the desktop (needs the monero app)", usage: "monero" do
+    monero(args, ctx)
+  end
+
   defcmd "reader", "read books (EPUB) and PDFs in a window on the desktop: your library, or FILE (needs the mupdf app)",
     usage: "reader [FILE...]" do
     reader(args, ctx)
@@ -554,6 +558,30 @@ defmodule Lepton.Commands.Desktop do
           end
         end)
     end
+  end
+
+  defp monero([], ctx) do
+    cond do
+      match?({:error, _}, session_env(ctx)) ->
+        IO.err(ctx, "monero: Monero is a window on the desktop (start it with: photon)")
+        1
+
+      not Lepton.Monero.installed?() and Apps.offer_install(ctx, "monero", "The wallet and the miner are Monero's own and XMRig") != :installed ->
+        1
+
+      true ->
+        {:ok, env} = session_env(ctx)
+
+        case Lepton.Monero.Window.start(env: Map.put_new(env, "HOME", Lepton.Ctx.home(ctx)), user: ctx.user) do
+          {:ok, _} -> 0
+          {:error, reason} -> IO.err(ctx, "monero: can't open the window: #{inspect(reason)}"); 1
+        end
+    end
+  end
+
+  defp monero(_, ctx) do
+    IO.err(ctx, "usage: monero")
+    2
   end
 
   # A SNES game: the emulator, from a terminal window of its own on the
@@ -1173,6 +1201,13 @@ defmodule Lepton.Commands.Desktop do
         install = if Users.root?(ctx), do: "app install mupdf", else: "sudo app install mupdf"
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "#{install} && reader || read -p 'Press Enter to close this window. ' answer", title: "Installing the Reader")
 
+      opts[:monero] && Lepton.Monero.installed?() ->
+        Lepton.Monero.Window.start(env: env, user: ctx.user)
+
+      opts[:monero] ->
+        install = if Users.root?(ctx), do: "app install monero", else: "sudo app install monero"
+        Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "#{install} && monero || read -p 'Press Enter to close this window. ' answer", title: "Installing Monero")
+
       args = opts[:bluetooth] ->
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: bluetooth_command(args, Users.root?(ctx)), title: opts[:title] || "Bluetooth")
 
@@ -1326,7 +1361,7 @@ defmodule Lepton.Commands.Desktop do
       Photon.expect(photon, Enum.map(wins, &elem(&1, 1)))
 
       wins
-      |> Enum.uniq_by(fn {o, _} -> if o[:app] || o[:vault] || o[:camera] || o[:tor_firefox], do: o[:app_id], else: make_ref() end)
+      |> Enum.uniq_by(fn {o, _} -> if o[:app] || o[:vault] || o[:camera] || o[:monero] || o[:tor_firefox], do: o[:app_id], else: make_ref() end)
       |> Enum.each(fn {o, _} -> open.(o) end)
 
       length(wins)

@@ -164,7 +164,10 @@ defmodule Lepton.Dictation.Commands do
     "pdf reader" => "Reader",
     "p d f reader" => "Reader",
     "pdf viewer" => "Reader",
-    "kindle" => "Reader"
+    "kindle" => "Reader",
+    "monero wallet" => "Monero",
+    "x m r" => "Monero",
+    "xmr" => "Monero"
   }
 
   @doc """

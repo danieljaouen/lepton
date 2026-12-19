@@ -1336,7 +1336,7 @@ defmodule Lepton.PhotonTest do
 
     # The Start menu: Firefox first, then Firefox (Tor), Terminal; Ctrl+Esc opens it too.
     # (its items 20 pixels high: at 24, it wouldn't fit on this short screen)
-    menu_top = 480 - 28 - 394 + 2
+    menu_top = 480 - 28 - 414 + 2
     click.(20, 470)
     Photon.sync(ph)
     assert pixel_at(out, 100, 480 - 28 - 20) == Render.rgb("#c0c0c0")
@@ -1385,6 +1385,10 @@ defmodule Lepton.PhotonTest do
     click.(20, 470)
     click.(80, menu_top + 3 + 15 * 20 + 10)
     assert_receive {:spawned, [app_id: _, vault: true, title: "Passwords"]}, 1000
+    # Monero, the seventeenth: the wallet's window
+    click.(20, 470)
+    click.(80, menu_top + 3 + 16 * 20 + 10)
+    assert_receive {:spawned, [app_id: "lepton.monero", monero: true, title: "Monero"]}, 1000
     for {k, down} <- [{29, true}, {1, true}, {1, false}, {29, false}], do: Photon.input(ph, {:key, k, down})
     Photon.sync(ph)
     assert pixel_at(out, 100, 480 - 28 - 20) == Render.rgb("#c0c0c0")
@@ -1420,8 +1424,10 @@ defmodule Lepton.PhotonTest do
     assert_receive {:spawned, [app_id: _, command: "burn", title: "Burn ISO"]}, 1000
     assert double.(258, 12 + 2 * 76 + 20)
     assert_receive {:spawned, [app_id: _, vault: true, title: "Passwords"]}, 1000
-    # ... and the Camera below that.
+    # ... Monero below that, and the Camera.
     assert double.(258, 12 + 3 * 76 + 20)
+    assert_receive {:spawned, [app_id: "lepton.monero", monero: true, title: "Monero"]}, 1000
+    assert double.(258, 12 + 4 * 76 + 20)
     assert_receive {:spawned, [app_id: _, camera: true, title: "Camera"]}, 1000
     # The Reader (the fifth, at the bottom of the first column): its window.
     assert double.(60, 12 + 4 * 76 + 20)

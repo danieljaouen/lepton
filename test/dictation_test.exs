@@ -283,6 +283,7 @@ defmodule Lepton.DictationTest do
           {"my book reader", "Reader"},
           {"the PDF viewer", "Reader"},
           {"an e-book reader", "Reader"},
+          {"my Monero wallet", "Monero"},
           {"task manager", "System Monitor"},
           {"System monitor, please", "System Monitor"},
           {"the music player", "Media Player"},

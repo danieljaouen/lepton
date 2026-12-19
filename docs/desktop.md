@@ -263,7 +263,7 @@ Photon with a different window manager, styled after Windows 95:
 - a desktop (teal, or the [wallpaper](#wallpaper-and-dark-mode) you choose) with icons for [Firefox](apps.html), the Terminal, the
   Text Editor (`le`), the [Typst Editor](typst.html), the [Reader](reader.html) (books and PDFs), the System Monitor (`top`), the
   [Media Player and Radio](media.html), [Torrents](torrents.html), [IRC](irc.html),
-  [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Passwords](passwords.html), the [Camera](camera.html) and **Install PostgreSQL** (which sets up
+  [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Passwords](passwords.html), [Monero](monero.html), the [Camera](camera.html) and **Install PostgreSQL** (which sets up
   the [database](postgresql.html) and becomes **PostgreSQL**, opening
   `psql`), **Install Tor** (which installs [Tor](tor.html), leaving it
   off, and becomes **Tor**, showing whether it's on, with **Firefox
@@ -285,7 +285,7 @@ Photon with a different window manager, styled after Windows 95:
   Terminal, Text Editor, [Typst Editor](typst.html), [Reader](reader.html), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html),
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
-  manager), [Settings](keyboard.html#settings) (pointer speed, scrolling,
+  manager), [Monero](monero.html) (a wallet, and mining), [Settings](keyboard.html#settings) (pointer speed, scrolling,
   Caps Lock, Alt and Cmd, dark mode, the wallpaper), Help and Exit Desktop
 - **search** (Ctrl+Alt+Space): type part of a name to find an app or an
   open window (letters in order are enough: `sm` finds System Monitor);

@@ -11,6 +11,8 @@ A key must support FIDO2's hmac-secret extension (every YubiKey 5 does).
 If your home is encrypted (home(1)), a key added opens it too: the home's
 key is wrapped with a secret that only that key can make.
 
+The keys also approve payments in the Monero window (monero(1)).
+
 The vault has keys of its own, which you add with `vault key add`
 (vault(1)). Firefox uses the keys plugged in for websites, without
 `security-key`: they are made the user's whose Firefox started, as are

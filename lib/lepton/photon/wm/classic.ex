@@ -49,6 +49,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Burn ISO", :burn, [command: "burn", title: "Burn ISO"]},
     {"Printers", :printer, [command: "printers; read -p 'Press Enter to close. ' x", title: "Printers"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]},
+    {"Monero", :monero, [monero: true, title: "Monero"]},
     {"Settings", :settings, [command: "settings", title: "Settings"]},
     {"Help", :help, [command: "help | less", title: "Help"]},
     :separator,
@@ -69,6 +70,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"SNES", :snes, [command: "snes", title: "SNES"]},
     {"Burn ISO", :burn, [command: "burn", title: "Burn ISO"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]},
+    {"Monero", :monero, [monero: true, title: "Monero"]},
     {"Camera", :camera, [camera: true, title: "Camera"]}
   ]
 
@@ -1837,6 +1839,8 @@ defmodule Lepton.Photon.WM.Classic do
       |> Canvas.fill(x + 9 * s + 1, y + (4 + 2 * i) * s, 5 * s - 1, max(s - 1, 1), grey)
     end)
   end
+
+  defp icon(c, x, y, :monero, size), do: Lepton.Monero.UI.logo(c, x, y, max(div(size, 16), 1))
 
   defp icon(c, x, y, :monitor, size) do
     s = div(size, 16)

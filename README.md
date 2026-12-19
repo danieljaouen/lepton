@@ -247,9 +247,9 @@ about as long as on the Mac; see docs/virtual-machines.md.
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
-Current results: 983 tests, 0 failures inside the VM (run from the live
+Current results: 994 tests, 0 failures inside the VM (run from the live
 ISO; the 32 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 957 tests plus 58 excluded (native/network) on the host.
+host-only), and 968 tests plus 58 excluded (native/network) on the host.
 
 ## Version updates
 
@@ -331,6 +331,7 @@ lib/lepton/            the operating system
   vdagent.ex                      the SPICE guest agent: UTM's shared clipboard, and its mouse (to Photon)
   httpd.ex certs.ex                the web server (files, reverse proxy, WebSockets, TLS by SNI) and certificates (local CA, ACME)
   vault.ex vault/                 the password manager: the encrypted vault, its agent, `vault`, the Passwords window
+  monero.ex monero/               the Monero window: its wallet (monero-wallet-rpc), its miner (XMRig), a node of one's own (monerod), payments approved by a security key
   ipp.ex print.ex print/          printing: IPP, mDNS discovery, text to PDF, cupsd (IPP server on :631)
   photon.ex photon/ wayland/      Photon: Wayland compositor, displays, window managers, terminal windows, protocol
   keyboard.ex hangul.ex           input sources (keyboard layouts, Korean, Japanese) and the Hangul composer

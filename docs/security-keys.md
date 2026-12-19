@@ -14,6 +14,8 @@ password:
 - to log in at a console, and to answer `sudo` and `su`;
 - to unlock your [password vault](passwords.html), in the shell and in
   the **Passwords** window;
+- to approve a payment in the [Monero](monero.html#approving-with-a-yubikey)
+  window;
 - to sign in to [websites in Firefox](#websites-in-firefox), as a
   passkey or for two-step verification.
 

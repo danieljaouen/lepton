@@ -284,6 +284,51 @@ defmodule Lepton.SecurityKeysTest do
     refute_received {:security_key, ^pid, _}
   end
 
+  test "the Monero window: a touch approves the payment on its review, once it is there; a cancel ends the wait" do
+    alias Lepton.{Monero, Photon}
+    key = SoftKey.start()
+    [dev] = plug([key])
+    {:ok, reg} = SecurityKeys.register(dev.path, SecurityKeys.rp(), "alice")
+    {:ok, _} = SecurityKeys.save("alice", "Yubico YubiKey", reg)
+    SoftKey.set(key, :wait, true)
+
+    Application.put_env(:lepton, :monero_prefix, "/nowhere")
+    on_exit(fn -> Application.delete_env(:lepton, :monero_prefix) end)
+    dir = tmp_dir("monerotouch")
+    {:ok, ph} = Photon.start(output: Photon.Output.file(Path.join(dir, "fb"), 800, 600), socket: Path.join(dir, "wayland-0"), wm: "classic")
+    {:ok, win} = Monero.Window.start(env: %{"XDG_RUNTIME_DIR" => dir, "WAYLAND_DISPLAY" => "wayland-0", "HOME" => dir}, user: "alice")
+    assert Monero.Window.ui(win).keys == 1
+    assert :sys.get_state(win).touch == nil
+
+    # The review of a payment, as the wallet (here: the test) answers.
+    review = %{address: "4abc", amount: 1, fee: 1, parts: ["hex"]}
+    me = self()
+    :sys.replace_state(win, fn st -> %{st | worker: me, ui: %{st.ui | screen: :main}} end)
+    send(win, {:done, :prepare, {:ok, review}})
+    {waiting, _} = :sys.get_state(win).touch
+    Photon.input(ph, {:key, 1, true})
+    Photon.input(ph, {:key, 1, false})
+    assert eventually(fn -> :sys.get_state(win).touch == nil end)
+    refute Process.alive?(waiting)
+    refute_received {:ask, :relay, _}
+
+    send(win, {:done, :prepare, {:ok, review}})
+    assert eventually(fn -> Monero.Window.ui(win).touch end)
+    touch_waiting()
+    assert_receive {:ask, :relay, {:relay, %{address: "4abc", parts: ["hex"]}}}, 3000
+    refute_receive {:ask, :relay, _}, 300
+    GenServer.stop(win)
+    GenServer.stop(ph)
+  end
+
+  defp eventually(f, n \\ 60) do
+    cond do
+      f.() -> true
+      n == 0 -> false
+      true -> (Process.sleep(50); eventually(f, n - 1))
+    end
+  end
+
   defp waiting_touch?(pid) do
     case Process.info(pid, :current_function) do
       {:current_function, {Lepton.SecurityKeysTest.SoftKey, :wait_touch, 0}} -> true

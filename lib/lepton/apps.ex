@@ -172,6 +172,17 @@ defmodule Lepton.Apps do
       exe: nil,
       gtk: false
     },
+    # Monero's own wallet, the XMRig miner, and qrencode for addresses as QR
+    # codes: what the Monero window (Lepton.Monero) runs, as the user.
+    "monero" => %{
+      title: "Monero",
+      summary: "Monero's wallet and the XMRig miner, for the Monero window",
+      packages: ["monero", "xmrig", "libqrencode-tools"],
+      exclude: ~r/^(busybox.*|bash.*)$/,
+      main: "monero",
+      exe: nil,
+      gtk: false
+    },
     # Mesa, with the Asahi driver: OpenGL, OpenGL ES and Vulkan on the GPU of
     # a Mac with Apple silicon (Lepton.GPU). Programs Lepton runs (Firefox,
     # the commands below) find it once it's installed and the GPU's driver

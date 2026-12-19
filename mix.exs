@@ -1,7 +1,7 @@
 defmodule Lepton.MixProject do
   use Mix.Project
 
-  @version "1.140.2"
+  @version "1.141.0"
 
   def project do
     [
