@@ -304,6 +304,52 @@ defmodule Lepton.PhotonTest do
     refute Input.typing?(pad, 1, 0x110, 1)
   end
 
+  test "touchpad clicks: the pointer still while the pad is pressed and just after, so a double click selects the word" do
+    pad = %{kind: :touchpad, index: 0, x: {0, 1000}, y: {0, 700}, res: {10, 10}}
+    feed = fn events, acc ->
+      Enum.reduce(events, {[], acc}, fn {ms, t, c, v}, {out, acc} ->
+        {evs, acc} = Input.decode(t, c, v, pad, Map.put(acc, :time, ms))
+        {out ++ evs, acc}
+      end)
+    end
+
+    at = fn ms, x -> [{ms, 3, 0, x}, {ms, 0, 0, 0}] end
+    press = fn ms, v -> [{ms, 1, 0x110, v}, {ms, 0, 0, 0}] end
+    # A finger rests on the pad, past a tap's time: it points.
+    {[], acc} = feed.([{1000, 1, 0x14A, 1}, {1000, 1, 0x145, 1}] ++ at.(1000, 100), %{})
+    {[{:motion, _, _}], acc} = feed.(at.(1300, 101), acc)
+    # A double click, the finger rolling 2 mm (12 px) as it presses: no
+    # movement between the presses, so the second is a double click on
+    # the same word, not a drag selecting a few letters of it.
+    assert {[{:button, 0x110, true}], acc} = feed.(press.(1400, 1), acc)
+    assert {[], acc} = feed.(at.(1420, 106), acc)
+    assert {[], acc} = feed.(at.(1440, 111), acc)
+    assert {[{:button, 0x110, false}], acc} = feed.(press.(1480, 0), acc)
+    assert {[], acc} = feed.(at.(1520, 108), acc)
+    assert {[{:button, 0x110, true}], acc} = feed.(press.(1600, 1), acc)
+    assert {[], acc} = feed.(at.(1620, 113), acc)
+    assert {[{:button, 0x110, false}], acc} = feed.(press.(1680, 0), acc)
+    # Lifted and put down again in between: the same.
+    {[], acc} = feed.([{1700, 1, 0x14A, 0}, {1700, 0, 0, 0}, {1750, 1, 0x14A, 1}] ++ at.(1750, 300), acc)
+    assert {[], acc} = feed.(at.(1800, 304), acc)
+    assert {[{:button, 0x110, true}], acc} = feed.(press.(1820, 1), acc)
+    assert {[{:button, 0x110, false}], acc} = feed.(press.(1860, 0), acc)
+    # After a double click's time, it points again at once.
+    {[{:motion, dx, _}], acc} = feed.(at.(2300, 306), acc)
+    assert_in_delta dx, 1.2, 0.001
+
+    # Pressed and dragged (selecting text): held back for 3 mm, then all
+    # of it, so nothing is lost; the release doesn't hold the pointer.
+    assert {[{:button, 0x110, true}], acc} = feed.(press.(3000, 1), acc)
+    assert {[], acc} = feed.(at.(3050, 316), acc)
+    {[{:motion, dx, _}], acc} = feed.(at.(3100, 340), acc)
+    assert_in_delta dx, 20.4, 0.001
+    {[{:motion, _, _}], acc} = feed.(at.(3150, 350), acc)
+    assert {[{:button, 0x110, false}], acc} = feed.(press.(3200, 0), acc)
+    {[{:motion, dx, _}], _} = feed.(at.(3220, 352), acc)
+    assert_in_delta dx, 1.2, 0.001
+  end
+
   test "terminal windows: a drag's selection, by rows as text runs; its text, wide characters once, blanks trimmed" do
     alias Lepton.Photon.Term
     scr = Lepton.Screen.new(3, 12, history_limit: 0) |> Lepton.Screen.feed("hello world\r\n日本 ok\r\nlast")

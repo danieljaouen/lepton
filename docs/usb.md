@@ -66,7 +66,12 @@ appears.
   still does. The pointer doesn't move during a tap (a finger tapping
   wobbles a little): it starts moving once the finger has moved about
   3 mm or stayed down a fifth of a second, so a tap on a small target,
-  like a tab's ×, clicks it.
+  like a tab's ×, clicks it. Clicks are the same: while the pad is
+  pressed, and for a double click's time after (0.4 seconds), the
+  pointer stays put until the finger has moved about 3 mm, so a finger
+  rolling as it presses doesn't turn a double click on a word into a
+  drag that selects part of it. To drag, keep moving: the pointer
+  catches up at once.
   Scrolling follows `mouse scroll` (natural by default), and the
   pointer's speed `mouse speed` (or the Start menu's Settings). Laptops'
   built-in touchpads and touchscreens, which sit on an I2C bus rather

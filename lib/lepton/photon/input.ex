@@ -35,7 +35,11 @@ defmodule Lepton.Photon.Input do
   While a touch could still be a tap (down under 200 ms, moved under
   18 pixels) the pointer stays put, and the movement held back is sent
   once it can't be: a tapping finger's wobble doesn't move it off what
-  it taps.
+  it taps. So with a click (the pad pressed): while it is pressed, and
+  for 400 ms after (a double click's time), the pointer stays put until
+  the finger has moved 18 pixels. A finger pressing the pad rolls a
+  little, and that would start a drag, or put the second click of a
+  double click elsewhere (selecting a few letters instead of the word).
   Touchpads on USB, Bluetooth and I2C
   (laptops' built-in ones) all arrive the same way.
 
@@ -73,6 +77,9 @@ defmodule Lepton.Photon.Input do
   # moving no more than this many pixels (of pointer movement).
   @tap_ms 200
   @tap_px 18
+  # A click holds the pointer still the same way, while the pad is
+  # pressed and this long after (the double-click time of GTK and Photon).
+  @click_ms 400
   # Disable while typing: a tap this soon after a key press is a palm.
   @typing_ms 500
   # Modifier keys (Ctrl, Shift, Alt, Super, both sides) aren't typing.
@@ -307,6 +314,16 @@ defmodule Lepton.Photon.Input do
   # The pad pressed (a clickpad) or its button: with two fingers on it, the right button.
   def decode(@ev_key, @btn_left, value, %{kind: :touchpad}, acc) when value in [0, 1] do
     as = if value == 1, do: (if (acc[:fingers] || 1) >= 2, do: @btn_right, else: @btn_left), else: acc[:pressed_as] || @btn_left
+    # The pointer held still: from the press (`until` nil: while it is
+    # down), then for @click_ms after the release, unless it was a drag.
+    still =
+      case {value, acc[:still], acc[:time]} do
+        {1, _, _} -> %{moved: 0, until: nil}
+        {0, %{moved: m}, t} when m <= @tap_px and is_integer(t) -> %{moved: 0, until: t + @click_ms}
+        _ -> nil
+      end
+
+    acc = if still, do: Map.put(acc, :still, still), else: Map.delete(acc, :still)
     # (what a touch held back before the press is dropped: it clicks where the pointer is)
     {[{:button, as, value == 1}], acc |> Map.put(:pressed_as, as) |> Map.put(:down, value == 1) |> Map.delete(:held) |> update_tap(&%{&1 | pressed: true})}
   end
@@ -367,6 +384,7 @@ defmodule Lepton.Photon.Input do
       end
 
     acc = update_tap(acc, &%{&1 | moved: &1.moved + abs(dx) + abs(dy)})
+    acc = update_still(acc, abs(dx) + abs(dy))
 
     # One finger points; two scroll, a wheel step per @scroll_px (a finger
     # moving down is the wheel turning down: Photon makes it natural).
@@ -383,7 +401,7 @@ defmodule Lepton.Photon.Input do
       end
 
     {taps, acc} = if acc[:lifted], do: tap(acc), else: {[], acc}
-    keep = acc |> Map.take([:fingers, :tap, :pressed_as, :time, :down, :slot, :mt]) |> Map.put(:mt_last, acc[:mt] || %{})
+    keep = acc |> Map.take([:fingers, :tap, :still, :pressed_as, :time, :down, :slot, :mt]) |> Map.put(:mt_last, acc[:mt] || %{})
     keep = if held && acc[:touch] != false, do: Map.put(keep, :held, held), else: keep
     {moved ++ events ++ taps, Map.merge(keep, %{touch: Map.get(acc, :touch, true), last: if(x, do: {x, y}), scroll: scroll})}
   end
@@ -421,6 +439,11 @@ defmodule Lepton.Photon.Input do
   defp update_tap(%{tap: %{} = t} = acc, f), do: %{acc | tap: f.(t)}
   defp update_tap(acc, _f), do: acc
 
+  # A click's stillness: what the finger moved added; gone once over.
+  defp update_still(%{still: %{until: u}, time: t} = acc, _d) when is_integer(u) and is_integer(t) and t >= u, do: Map.delete(acc, :still)
+  defp update_still(%{still: %{moved: m} = s} = acc, d), do: %{acc | still: %{s | moved: m + d}}
+  defp update_still(acc, _d), do: acc
+
   # One finger points. While the touch could still be a tap (down less
   # than @tap_ms, moved no more than @tap_px) its movement is held back:
   # a finger tapping wobbles, and the pointer would slip off what it
@@ -429,8 +452,11 @@ defmodule Lepton.Photon.Input do
   defp point(acc, dx, dy) do
     {hx, hy} = acc[:held] || {0, 0}
     {dx, dy} = {hx + dx, hy + dy}
-    if holding?(acc), do: {[], {0, 0}, {dx, dy}}, else: {[{:motion, dx, dy}], {0, 0}, nil}
+    if holding?(acc) or still?(acc), do: {[], {0, 0}, {dx, dy}}, else: {[{:motion, dx, dy}], {0, 0}, nil}
   end
+
+  defp still?(%{still: %{moved: moved}}), do: moved <= @tap_px
+  defp still?(_acc), do: false
 
   defp holding?(%{tap: %{t0: t0, moved: moved, pressed: false}, time: t}) when is_integer(t0) and is_integer(t),
     do: t - t0 < @tap_ms and moved <= @tap_px
