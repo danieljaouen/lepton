@@ -22,7 +22,8 @@ model, spoken answers and microphone, and what it still needs.
 
 When the microphone gives only silence a few seconds after dictation
 turns on, dictation says so (aloud, and in a notice); `camera mic`
-tests it.
+tests it. When the microphone can't be read at all, the notice (and
+`/var/log/messages`) says why.
 
 ## SUBCOMMANDS
 

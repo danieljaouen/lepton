@@ -306,6 +306,7 @@ defmodule Lepton.SecurityKeysTest do
     :sys.replace_state(win, fn st -> %{st | worker: me, ui: %{st.ui | screen: :main}} end)
     send(win, {:done, :prepare, {:ok, review}})
     {waiting, _} = :sys.get_state(win).touch
+    assert eventually(fn -> Enum.any?(Photon.info(ph).windows, & &1.focused) end)
     Photon.input(ph, {:key, 1, true})
     Photon.input(ph, {:key, 1, false})
     assert eventually(fn -> :sys.get_state(win).touch == nil end)

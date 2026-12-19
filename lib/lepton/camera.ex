@@ -176,20 +176,24 @@ defmodule Lepton.Camera do
   # defaults, 48 kHz stereo, that it has)
   def mic_config(mic), do: snoop(mic, "")
 
+  # (its buffer is over a second: recording a video, ffmpeg reads the sound
+  # only as its pictures catch up, and what doesn't fit is lost)
   @doc false
   def snoop_key(%{card: c, device: d}), do: 5_382_000 + c * 10 + d
 
   defp snoop(mic, params) do
     """
     pcm.lepton_mic { type plug; slave.pcm "lepton_snoop" }
-    pcm.lepton_snoop { type dsnoop; ipc_key #{snoop_key(mic)}; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:#{mic.card},#{mic.device}"; #{params}period_size 1024; buffer_size 8192 } }
+    pcm.lepton_snoop { type dsnoop; ipc_key #{snoop_key(mic)}; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:#{mic.card},#{mic.device}"; #{params}period_size 1024; buffer_size 65536 } }
     """
   end
 
   @doc "How ffmpeg reads `mic` (`lepton_mic`), and the filter that makes one channel of its sound."
-  def mic_input(%{kind: :mac}), do: {~w(-f alsa -thread_queue_size 1024 -channels 3 -sample_rate 48000 -i lepton_mic), "pan=mono|c0=0.333*c0+0.333*c1+0.333*c2,volume=40dB,highpass=f=120,alimiter=limit=0.95"}
-  def mic_input(%{kind: :bluetooth}), do: {~w(-f alsa -thread_queue_size 1024 -channels 1 -sample_rate 16000 -i lepton_mic), "aresample=async=1"}
-  def mic_input(_mic), do: {~w(-f alsa -thread_queue_size 1024 -channels 2 -sample_rate 48000 -i lepton_mic), "aresample=async=1"}
+  # (how many channels is a layout, -ch_layout: ffmpeg 9 has no -channels,
+  # nor -thread_queue_size for what it reads, and stops at either)
+  def mic_input(%{kind: :mac}), do: {~w(-f alsa -ch_layout 3.0 -sample_rate 48000 -i lepton_mic), "pan=mono|c0=0.333*c0+0.333*c1+0.333*c2,volume=40dB,highpass=f=120,alimiter=limit=0.95"}
+  def mic_input(%{kind: :bluetooth}), do: {~w(-f alsa -ch_layout mono -sample_rate 16000 -i lepton_mic), "aresample=async=1"}
+  def mic_input(_mic), do: {~w(-f alsa -ch_layout stereo -sample_rate 48000 -i lepton_mic), "aresample=async=1"}
 
   @doc """
   The environment ffmpeg reads `mic` with: its libraries, and ALSA's
@@ -217,7 +221,7 @@ defmodule Lepton.Camera do
   # -- ffmpeg's arguments ------------------------------------------------------------------------------
 
   defp camera_input(node, {format, {w, h}}),
-    do: ~w(-f v4l2 -thread_queue_size 64 -timestamps mono2abs -input_format #{format} -video_size #{w}x#{h} -i) ++ [node]
+    do: ~w(-f v4l2 -timestamps mono2abs -input_format #{format} -video_size #{w}x#{h} -i) ++ [node]
 
   # The window's pictures: `w`x`h`, mirrored (as a mirror shows you, and
   # every camera app's preview), the bytes wl_shm's XRGB8888 wants.

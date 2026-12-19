@@ -58,7 +58,8 @@ following the input source.
 **The model** decides how well Whisper understands you. `base` (142 MB)
 is good for English and the major languages; `small` (466 MB) is much
 better at Korean, Japanese, Thai and the other languages, and takes
-about three times as long. Get another with
+about three times as long (on an M1, about two seconds for a sentence).
+Get another with
 `sudo dictate setup --model small`; `dictate model` lists them and
 `sudo dictate model NAME` chooses among those downloaded.
 

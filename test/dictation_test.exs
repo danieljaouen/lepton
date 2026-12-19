@@ -209,6 +209,29 @@ defmodule Lepton.DictationTest do
     end
   end
 
+  test "whisper gets the fast CPUs, and a shorter window for what's short" do
+    # (a MacBook's four efficiency and four performance cores)
+    assert Dictation.threads([493, 493, 493, 493, 1024, 1024, 1024, 1024], 8) == 4
+    assert Dictation.threads(List.duplicate(1024, 6), 6) == 6
+    assert Dictation.threads(List.duplicate(1024, 16), 16) == 8
+    # no capacities (a PC, a virtual machine); one fast core; fewer online
+    assert Dictation.threads([], 4) == 4
+    assert Dictation.threads([400, 400, 400, 1024], 4) == 4
+    assert Dictation.threads([1024, 1024, 1024, 1024], 2) == 2
+
+    assert Dictation.window(2.5) == ["-ac", "768"]
+    assert Dictation.window(10) == ["-ac", "768"]
+    assert Dictation.window(10.1) == []
+    assert Dictation.window(0) == []
+  end
+
+  test "what ffmpeg complained of first, for when the microphone can't be read" do
+    log = Path.join(tmp_dir("dictlog"), "microphone.log")
+    assert Dictation.first_error(log) == nil
+    File.write!(log, "\n[in#0 @ 0x7fff96b8f340] Inconsistent channel layout requested!\n[in#0 @ 0x7ff] Error opening input: I/O error\n")
+    assert Dictation.first_error(log) == "Inconsistent channel layout requested!"
+  end
+
   test "a microphone that gives only silence is said to: dictation doesn't listen to nothing in silence" do
     assert Dictation.silent?(VAD.tone(200, 0))
     assert Dictation.silent?(VAD.tone(200, 2))

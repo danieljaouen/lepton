@@ -96,7 +96,7 @@ defmodule Lepton.CameraTest do
       conf = Camera.mic_config(mic)
       assert conf =~ "libasound_module_pcm_bluealsa.so"
       assert conf =~ ~s(slave.pcm { type bluealsa; device "E8:EE:CC:BB:D2:F8"; profile "sco" })
-      assert {~w(-f alsa -thread_queue_size 1024 -channels 1 -sample_rate 16000 -i lepton_mic), _} = Camera.mic_input(mic)
+      assert {~w(-f alsa -ch_layout mono -sample_rate 16000 -i lepton_mic), _} = Camera.mic_input(mic)
       env = Camera.mic_env(mic, tmp("btconf"))
       assert env["ALSA_CONFIG_PATH"] =~ "camera-mic-E8EECCBBD2F8.conf"
       assert env["LD_LIBRARY_PATH"] =~ Lepton.Bluetooth.env()["LD_LIBRARY_PATH"]
@@ -118,14 +118,14 @@ defmodule Lepton.CameraTest do
       mac = Camera.mic(@mac, [])
       assert Camera.mic_config(mac) =~ ~s(pcm "hw:1,0"; format FLOAT_LE; channels 3; rate 48000)
       {input, filter} = Camera.mic_input(mac)
-      assert input == ~w(-f alsa -thread_queue_size 1024 -channels 3 -sample_rate 48000 -i lepton_mic)
+      assert input == ~w(-f alsa -ch_layout 3.0 -sample_rate 48000 -i lepton_mic)
       assert filter =~ "pan=mono|c0=0.333*c0+0.333*c1+0.333*c2,volume=40dB"
 
       usb = %{card: 2, device: 0, name: "USB", kind: :plain}
       # (shared: Firefox in a call and the Camera hear it at once)
       assert Camera.mic_config(usb) ==
                ~s(pcm.lepton_mic { type plug; slave.pcm "lepton_snoop" }\n) <>
-                 ~s(pcm.lepton_snoop { type dsnoop; ipc_key 5382020; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:2,0"; period_size 1024; buffer_size 8192 } }\n)
+                 ~s(pcm.lepton_snoop { type dsnoop; ipc_key 5382020; ipc_key_add_uid false; ipc_perm 0666; slave { pcm "hw:2,0"; period_size 1024; buffer_size 65536 } }\n)
 
       assert Camera.mic_config(mac) =~ "type dsnoop; ipc_key 5382010;"
 
@@ -151,9 +151,35 @@ defmodule Lepton.CameraTest do
   describe "ffmpeg's arguments" do
     @mode {"nv12", {1280, 720}}
 
+    # ffmpeg 9 dropped two options, and the microphone and the Camera stopped
+    # working: where ffmpeg is installed, it must take what it's given.
+    # (ALSA's `null` is the microphone: silence, for as long as it's read)
+    test "the installed ffmpeg takes them: each kind of microphone gives sound, a camera that isn't there is all that's wrong" do
+      if Lepton.FFmpeg.installed?() do
+        dir = tmp("ffargs")
+        plain = %{card: 1, device: 0, name: "USB", kind: :plain}
+        env = Camera.mic_env(plain, dir)
+        File.write!(Path.join(dir, "camera-mic-1-0.conf"), "pcm.lepton_mic { type null }\n")
+        run = fn args -> System.cmd(Lepton.FFmpeg.program("ffmpeg"), args, env: Enum.to_list(env), stderr_to_stdout: true) end
+
+        for mic <- [plain, %{plain | kind: :mac}, %{address: "E8:EE:CC:BB:D2:F8", name: "Headset", rate: 16000, kind: :bluetooth}] do
+          file = Path.join(dir, "#{mic.kind}.wav")
+          {out, status} = run.(Camera.mic_args(mic, 1, file))
+          assert status == 0, "#{mic.kind}: #{out}"
+          assert File.stat!(file).size > 10_000
+        end
+
+        for args <- [Camera.preview_args("/dev/no-camera", @mode, 64, 36), Camera.photo_args("/dev/no-camera", @mode, "#{dir}/p.jpg"), Camera.record_args("/dev/no-camera", @mode, plain, "#{dir}/v.mp4")] do
+          {out, status} = run.(args)
+          assert status != 0
+          assert out =~ "No such file or directory" and not (out =~ ~r/option|Unrecognized/i), out
+        end
+      end
+    end
+
     test "the pictures: the camera's own format and size, scaled and mirrored for the window" do
       args = Camera.preview_args("/dev/video0", @mode, 640, 360)
-      assert Enum.join(args, " ") =~ "-f v4l2 -thread_queue_size 64 -timestamps mono2abs -input_format nv12 -video_size 1280x720 -i /dev/video0"
+      assert Enum.join(args, " ") =~ "-f v4l2 -timestamps mono2abs -input_format nv12 -video_size 1280x720 -i /dev/video0"
       assert Enum.join(args, " ") =~ "-vf scale=640:360,hflip,format=bgr0 -f rawvideo pipe:1"
     end
 

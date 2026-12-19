@@ -81,15 +81,17 @@ To throw your commits away instead, `git reset --hard HEAD~1` (or
 `git reset --hard origin/main`: everything the remote doesn't have);
 `git reset --hard ORIG_HEAD` undoes it.
 
-### Not available: git merge (of diverged branches) and git rebase
+### Limited: git merge (of diverged branches) and git rebase
 
-Lepton's git has no three-way merge and no rebase:
+Lepton's git has no three-way merge:
 
 - `git merge` only fast-forwards: it moves your branch up to one that
   already contains it. Branches that have diverged (each with commits
   the other lacks) can't be merged; `git pull` likewise only
   fast-forwards.
-- `git rebase` (and `cherry-pick` and `revert`) isn't available.
+- `git rebase` and `git pull --rebase` move your commits only when they
+  don't change files the other side changed (no `-i`, no conflict
+  resolution). `cherry-pick` and `revert` aren't available.
 
 What to do instead: merge on GitHub (`gh pr create`, then `gh pr
 merge`, with `--squash` or `--rebase` if you like; see

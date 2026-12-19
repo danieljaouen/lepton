@@ -185,8 +185,8 @@ defmodule Lepton.Dictation do
   """
   def transcribe(wav, lang, model \\ settings().model) do
     exe = Path.join(prefix(), "usr/bin/whisper-cli")
-    threads = System.schedulers_online() |> min(8) |> to_string()
-    args = ["-m", model_path(model), "-l", lang, "-nt", "-np", "-t", threads, "-f", wav]
+    threads = to_string(threads(capacities(), System.schedulers_online()))
+    args = ["-m", model_path(model), "-l", lang, "-nt", "-np", "-t", threads, "-f", wav] ++ window(seconds(wav))
     libs = Enum.map_join(["usr/lib", "lib", "usr/lib/whisper.cpp"], ":", &Path.join(prefix(), &1))
 
     # (from its libraries' folder: ggml finds its CPU code, libggml-cpu-*.so, there)
@@ -202,6 +202,40 @@ defmodule Lepton.Dictation do
     end
   rescue
     e -> {:error, Exception.message(e)}
+  end
+
+  @doc false
+  # How many threads: one for each fast CPU. Where some are slower (Apple
+  # silicon's efficiency cores: `cpu_capacity` about half) whisper's
+  # threads wait for the slowest, so more of them take longer.
+  def threads(capacities, online) do
+    top = Enum.max(capacities, fn -> 0 end)
+    fast = Enum.count(capacities, &(&1 * 4 >= top * 3))
+    if(fast > 1, do: min(fast, online), else: online) |> min(8) |> max(1)
+  end
+
+  defp capacities do
+    for path <- Path.wildcard("/sys/devices/system/cpu/cpu[0-9]*/cpu_capacity"),
+        {:ok, text} <- [File.read(path)],
+        {n, _} <- [Integer.parse(text)],
+        do: n
+  end
+
+  @doc false
+  # Whisper looks at 30 seconds (1500 steps of 20 ms) however little is
+  # said. Up to 10 seconds it's shown 15: the same words, in half the time.
+  def window(seconds) when seconds > 0 and seconds <= 10, do: ["-ac", "768"]
+  def window(_), do: []
+
+  # How long `wav` is; 0 if it can't be told.
+  defp seconds(wav) do
+    with {:ok, %{size: size}} <- File.stat(wav),
+         {:ok, <<"RIFF", _::32, "WAVEfmt ", 16::little-32, 1::little-16, _channels::16, _rate::32, bytes::little-32, _::binary>>} when bytes > 0 <-
+           File.open(wav, [:read, :binary], &IO.binread(&1, 44)) do
+      (size - 44) / bytes
+    else
+      _ -> 0
+    end
   end
 
   @doc false
@@ -341,8 +375,9 @@ defmodule Lepton.Dictation do
   # The microphone gone (or a file's end): what was heard is still done.
   def handle_info({port, {:exit_status, n}}, %{port: port} = st) do
     unless st.file do
-      Logger.warning("dictation: the microphone's ffmpeg stopped (#{n})")
-      notify("Dictation stopped: the microphone went away.")
+      why = first_error(mic_log())
+      Logger.warning("dictation: the microphone's ffmpeg stopped (#{n})#{if why, do: ": " <> why}")
+      notify(if st.sound or why == nil, do: "Dictation stopped: the microphone went away.", else: "Dictation stopped: the microphone can't be read (#{why}).")
       answer("Dictation off", 1)
     end
 
@@ -453,9 +488,24 @@ defmodule Lepton.Dictation do
       ~w(-nostdin -hide_banner -loglevel error) ++
         input ++ ["-af", filter, "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"]
 
-    {:ok, FFmpeg.open("ffmpeg", args, env: Camera.mic_env(mic))}
+    File.rm(mic_log())
+    {:ok, FFmpeg.open("ffmpeg", args, env: Camera.mic_env(mic), log: mic_log())}
   rescue
     e -> {:error, "the microphone can't be read: " <> Exception.message(e)}
+  end
+
+  # What ffmpeg said of the microphone, for when it stops.
+  defp mic_log, do: Path.join(work_dir(), "microphone.log")
+
+  @doc false
+  # The first thing a program complained of in `log` (those after it follow from it), or nil.
+  def first_error(log) do
+    with {:ok, text} <- File.read(log),
+         [line | _] <- text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) do
+      line |> String.replace(~r/^(\[[^\]]*\]\s*)+/, "") |> String.slice(0, 200)
+    else
+      _ -> nil
+    end
   end
 
   defp set_status(s) do
