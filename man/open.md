@@ -7,7 +7,8 @@ Open files, folders and web addresses in the app for them:
   window of its own.
 - books (EPUB) and PDFs, and comic books (CBZ): the Reader, a window of
   its own on the desktop (reader(1)).
-- images (PNG, JPEG, GIF, WebP, SVG, BMP, ICO, AVIF): Firefox. (To
+- images (PNG, JPEG, GIF, WebP, HEIC, AVIF, TIFF, SVG, BMP, ICO, ...):
+  Photo, a window on the desktop, which reads QR codes too (photo(1)). (To
   change an image, crop or resize it: magick(1).)
 - a folder: Firefox, which lists its files.
 - a web address (`http:`, `https:`, `file:`, `ftp:`): Firefox.
@@ -22,10 +23,11 @@ Open files, folders and web addresses in the app for them:
   terminal window of its own on the desktop.
 
 A file is recognised by its contents as well as its name, so an image
-without an extension still opens in Firefox, and a PDF in the Reader.
-With several arguments, the text files open together in one `le`, each
-book in a Reader window of its own, and everything else in Firefox. Firefox needs the desktop (`photon` or `classic`), and is
-installed the first time, as with `firefox`. If Firefox is already
+without an extension still opens in Photo, and a PDF in the Reader.
+With several arguments, the text files open together in one `le`, the
+images together in one Photo window, each book in a Reader window of its
+own, and everything else in Firefox. Firefox needs the desktop (`photon`
+or `classic`), and is installed the first time, as with `firefox`. If Firefox is already
 running, everything opens in new tabs of it, `open .` included.
 
 `xdg-open` is the same command, as Linux and the dotfiles call it.
@@ -48,4 +50,4 @@ running, everything opens in new tabs of it, `open .` included.
 
 ## SEE ALSO
 
-le(1), firefox(1), reader(1), play(1), torrent(1), snes(1), https://trylepton.app/docs/desktop.html#opening-files
+le(1), firefox(1), photo(1), reader(1), play(1), torrent(1), snes(1), https://trylepton.app/docs/desktop.html#opening-files

@@ -105,7 +105,7 @@ bsnes, as a libretro core, and the Tiny C Compiler, which builds the
 small program Lepton runs it with (about 5 MB to download, 22 MB
 installed). `imagemagick` is [ImageMagick](images.html), for editing
 images with `magick`, `convert`, `identify` and `mogrify`, PDF and SVG
-too (about 46 MB to download, 140 MB installed). `compressors` holds xz
+too, and for showing them in [Photo](photo.html) (about 46 MB to download, 140 MB installed). `compressors` holds xz
 and zstd, which `tar` uses for `.tar.xz` and `.tar.zst` (about 2 MB).
 `mesa` is Mesa, with Asahi's driver, for the GPU of a
 [Mac with Apple silicon](apple-silicon.html): once it's installed there,

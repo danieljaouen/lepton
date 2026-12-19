@@ -205,7 +205,7 @@ defmodule Lepton.Commands.Desktop do
     end
   end
 
-  defcmd "open", "open files, folders and web addresses in the right app: text in le; books and PDFs in the Reader; images, folders and pages in Firefox",
+  defcmd "open", "open files, folders and web addresses in the right app: text in le; books and PDFs in the Reader; images in Photo; folders and pages in Firefox",
     usage: "open FILE|DIR|URL...", aliases: ["xdg-open"] do
     open(args, ctx)
   end
@@ -217,6 +217,11 @@ defmodule Lepton.Commands.Desktop do
   defcmd "wikipedia", "read Wikipedia offline, in Firefox, from a ZIM file on a drive or in your home (needs the kiwix-tools app)",
     usage: "wikipedia [open] | list | stop" do
     wikipedia(args, ctx)
+  end
+
+  defcmd "photo", "show pictures in a window on the desktop, and what the QR codes in them say: your Pictures folder, or FILE (needs the imagemagick app)",
+    usage: "photo [FILE...|DIR]" do
+    photo(args, ctx)
   end
 
   defcmd "reader", "read books (EPUB) and PDFs in a window on the desktop: your library, or FILE (needs the mupdf app)",
@@ -460,7 +465,6 @@ defmodule Lepton.Commands.Desktop do
 
   # -- open (xdg-open) ---------------------------------------------------------------------------
 
-  @images ~w(.png .jpg .jpeg .gif .webp .svg .bmp .ico .avif)
   @text ~w(.txt .md .ex .exs .erl .hrl .sh .zsh .bash .toml .json .yml .yaml .xml .css .js .ts .py .rb .c .h .rs .go .conf .cfg .ini .log .csv .el .lisp .heex .eex)
 
   defp open([], ctx) do
@@ -470,7 +474,7 @@ defmodule Lepton.Commands.Desktop do
 
   defp open(args, ctx) do
     case open_plan(args, ctx) do
-      {:ok, %{browser: urls, editor: files, player: media, torrent: torrents, snes: games, reader: books}} ->
+      {:ok, %{browser: urls, editor: files, player: media, torrent: torrents, snes: games, reader: books, photo: pictures}} ->
         # Torrents (.torrent files, magnet links): added, and the Torrents window opened.
         status = Enum.reduce(torrents, 0, fn t, s -> max(s, Lepton.Commands.invoke(elem(Lepton.Commands.lookup("torrent"), 1), ["open", t], ctx)) end)
         status = if urls == [] or status != 0, do: status, else: Lepton.Commands.invoke(elem(Lepton.Commands.lookup("firefox"), 1), urls, ctx)
@@ -478,7 +482,9 @@ defmodule Lepton.Commands.Desktop do
         # SNES games: each in the emulator.
         status = Enum.reduce(games, status, fn g, s -> if s != 0, do: s, else: open_snes(g, ctx) end)
         # Books and PDFs: the Reader, a window each.
-        status = if books == [] or status != 0, do: status, else: open_books(books, ctx)
+        status = if books == [] or status != 0, do: status, else: in_window("reader", books, ctx, Lepton.Reader.installed?(), "Reader", &reader/2)
+        # Pictures: Photo, all in one window.
+        status = if pictures == [] or status != 0, do: status, else: in_window("photo", pictures, ctx, Lepton.Photo.installed?(), "Photo", &photo/2)
         if files == [] or status != 0, do: status, else: edit(files, ctx)
 
       {:error, msg} ->
@@ -490,7 +496,7 @@ defmodule Lepton.Commands.Desktop do
   @doc false
   # What opens where: `{:ok, %{browser: [url], editor: [path]}}` or `{:error, message}`.
   def open_plan(args, ctx) do
-    Enum.reduce_while(args, {:ok, %{browser: [], editor: [], player: [], torrent: [], snes: [], reader: []}}, fn arg, {:ok, plan} ->
+    Enum.reduce_while(args, {:ok, %{browser: [], editor: [], player: [], torrent: [], snes: [], reader: [], photo: []}}, fn arg, {:ok, plan} ->
       case open_kind(arg, Lepton.Ctx.path(ctx, arg)) do
         {:browser, url} -> {:cont, {:ok, %{plan | browser: plan.browser ++ [url]}}}
         {:editor, path} -> {:cont, {:ok, %{plan | editor: plan.editor ++ [path]}}}
@@ -498,6 +504,7 @@ defmodule Lepton.Commands.Desktop do
         {:torrent, t} -> {:cont, {:ok, %{plan | torrent: plan.torrent ++ [t]}}}
         {:snes, path} -> {:cont, {:ok, %{plan | snes: plan.snes ++ [path]}}}
         {:reader, path} -> {:cont, {:ok, %{plan | reader: plan.reader ++ [path]}}}
+        {:photo, path} -> {:cont, {:ok, %{plan | photo: plan.photo ++ [path]}}}
         {:error, msg} -> {:halt, {:error, msg}}
       end
     end)
@@ -533,22 +540,49 @@ defmodule Lepton.Commands.Desktop do
     end
   end
 
-  # Books and PDFs: the Reader, here (offering to install MuPDF, in a
-  # terminal) or, from the desktop, in a window of its own (from a terminal
-  # window if MuPDF is still to be installed).
-  defp open_books(paths, ctx) do
-    cond do
-      ctx.tty || Lepton.Reader.installed?() ->
-        reader(paths, ctx)
-
-      match?({:ok, _}, session_env(ctx)) ->
-        {:ok, env} = session_env(ctx)
-        command = Enum.map_join(["reader" | paths], " ", &("'" <> String.replace(&1, "'", "'\\''") <> "'")) <> " || read -p 'Press Enter to close this window. ' answer"
-        {:ok, _} = Term.start(env: env, user: ctx.user, cwd: ctx.cwd, command: command, title: "Reader")
+  # Files for an app with a window of its own (the Reader, Photo), here
+  # (offering to install what it needs, in a terminal) or, from the desktop
+  # with that still to be installed, from a terminal window that does it.
+  defp in_window(name, paths, ctx, installed?, title, run) do
+    case session_env(ctx) do
+      {:ok, env} when not installed? and ctx.tty in [nil, false] ->
+        command = Enum.map_join([name | paths], " ", &("'" <> String.replace(&1, "'", "'\\''") <> "'")) <> " || read -p 'Press Enter to close this window. ' answer"
+        {:ok, _} = Term.start(env: env, user: ctx.user, cwd: ctx.cwd, command: command, title: title)
         0
 
+      _ ->
+        run.(paths, ctx)
+    end
+  end
+
+  # Photo: the Pictures folder, a folder, a FILE (and the others of its
+  # folder), or several.
+  defp photo(args, ctx) do
+    paths = Enum.map(args, &Lepton.Ctx.path(ctx, &1))
+
+    cond do
+      Enum.any?(args, &String.starts_with?(&1, "-")) or (length(paths) > 1 and Enum.any?(paths, &File.dir?/1)) ->
+        IO.err(ctx, "usage: photo [FILE...|DIR]")
+        2
+
+      missing = Enum.find(Enum.zip(args, paths), fn {_, p} -> not File.exists?(p) end) ->
+        IO.err(ctx, "photo: #{elem(missing, 0)}: no such file or folder")
+        1
+
+      match?({:error, _}, session_env(ctx)) ->
+        IO.err(ctx, "photo: Photo is a window on the desktop (start it with: photon)")
+        1
+
+      not Lepton.Photo.installed?() and Apps.offer_install(ctx, "imagemagick", "Photo reads pictures with ImageMagick") != :installed ->
+        1
+
       true ->
-        reader(paths, ctx)
+        {:ok, env} = session_env(ctx)
+
+        case Lepton.Photo.Window.start(env: Map.put_new(env, "HOME", Lepton.Ctx.home(ctx)), user: ctx.user, open: paths) do
+          {:ok, _} -> 0
+          {:error, reason} -> IO.err(ctx, "photo: can't open the window: #{inspect(reason)}"); 1
+        end
     end
   end
 
@@ -696,18 +730,11 @@ defmodule Lepton.Commands.Desktop do
       # Videos, music and playlists (.m3u, .m3u8, .pls: what they list, or
       # an HLS stream): the media player. (`le` edits a playlist as text.)
       Lepton.Player.CLI.media?(path) -> {:player, path}
-      image?(head) or ext in @images -> {:browser, file_url(path)}
+      Lepton.Photo.picture?(path, head) or Lepton.Photo.named?(path) -> {:photo, path}
       ext in @text or text?(head) -> {:editor, path}
       true -> {:error, "#{arg}: don't know what opens this kind of file"}
     end
   end
-
-  defp image?(<<0x89, "PNG", _::binary>>), do: true
-  defp image?(<<0xFF, 0xD8, 0xFF, _::binary>>), do: true
-  defp image?("GIF8" <> _), do: true
-  defp image?(<<"RIFF", _::binary-4, "WEBP", _::binary>>), do: true
-  defp image?("BM" <> _), do: true
-  defp image?(_), do: false
 
   # UTF-8 with no NUL bytes (an empty file is text too). The 8 KiB read may cut a character short.
   defp text?(head), do: not String.contains?(head, <<0>>) and Enum.any?(0..3, &String.valid?(binary_part(head, 0, max(byte_size(head) - &1, 0))))
@@ -1278,6 +1305,14 @@ defmodule Lepton.Commands.Desktop do
       opts[:reader] ->
         install = if Users.root?(ctx), do: "app install mupdf", else: "sudo app install mupdf"
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "#{install} && reader || read -p 'Press Enter to close this window. ' answer", title: "Installing the Reader")
+
+      # (as the Reader: ImageMagick first)
+      opts[:photo] && Lepton.Photo.installed?() ->
+        Lepton.Photo.Window.start(env: env, user: ctx.user)
+
+      opts[:photo] ->
+        install = if Users.root?(ctx), do: "app install imagemagick", else: "sudo app install imagemagick"
+        Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: "#{install} && photo || read -p 'Press Enter to close this window. ' answer", title: "Installing Photo")
 
       opts[:monero] && Lepton.Monero.installed?() ->
         Lepton.Monero.Window.start(env: env, user: ctx.user)

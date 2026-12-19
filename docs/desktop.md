@@ -105,8 +105,8 @@ folders and web addresses in the app for them:
 |---|---|
 | text: notes, code, configuration, any file that is UTF-8 text | `le`, in the terminal you ran `open` in |
 | books (EPUB) and PDFs, comic books (CBZ) | the [Reader](reader.html), in a window of its own |
-| images (PNG, JPEG, GIF, WebP, SVG, ...) | [Firefox](apps.html) |
-| a folder, such as `open .` | Firefox, as a list of its files |
+| images (PNG, JPEG, GIF, WebP, HEIC, SVG, ...) | [Photo](photo.html), which also reads QR codes |
+| a folder, such as `open .` | [Firefox](apps.html), as a list of its files |
 | a web address (`https://...`) | Firefox |
 | videos and music (MP4, MKV, MPEG, MP3, FLAC, ...), playlists (`.m3u`, `.m3u8`, `.pls`) | the [Media Player](media.html), in a window of its own |
 | `.torrent` files and `magnet:` links | [Torrents](torrents.html) |
@@ -114,22 +114,22 @@ folders and web addresses in the app for them:
 
 ```sh
 open notes.txt          # edit it in le
-open photo.jpg          # in Firefox
+open photo.jpg          # in Photo
 open paper.pdf          # in the Reader
 open .                  # the current folder, in Firefox
 xdg-open https://trylepton.app
 ```
 
 Firefox needs the desktop (`photon` or `classic`). If Firefox is
-already open, each page, image or folder opens in a new tab of it,
+already open, each page or folder opens in a new tab of it,
 `open .` too. Several files can be
-given at once: the text files open together in one `le`, each book or
-PDF in a Reader window of its own, and everything else in Firefox.
+given at once: the text files open together in one `le`, the images in
+one Photo window, each book or PDF in a Reader window of its own, and
+everything else in Firefox.
 `open` recognises a file by its contents as well as its name, so an
-image without an extension still opens in Firefox, and a PDF in the
+image without an extension still opens in Photo, and a PDF in the
 Reader.
-Files that are neither text nor anything Firefox shows (programs,
-archives) aren't opened.
+Files of other kinds (programs, archives) aren't opened.
 
 ## The clipboard
 
@@ -266,7 +266,7 @@ Photon with a different window manager, styled after Windows 95:
 - a desktop (teal, or the [wallpaper](#wallpaper-and-dark-mode) you choose) with icons for [Firefox](apps.html), the Terminal, the
   Text Editor (`le`), the [Typst Editor](typst.html), the [Reader](reader.html) (books and PDFs), the System Monitor (`top`), the
   [Media Player and Radio](media.html), [Torrents](torrents.html), [IRC](irc.html),
-  [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Passwords](passwords.html), [Monero](monero.html), the [Camera](camera.html) and **Install PostgreSQL** (which sets up
+  [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Passwords](passwords.html), [Monero](monero.html), the [Camera](camera.html), [Photo](photo.html) (pictures and QR codes) and **Install PostgreSQL** (which sets up
   the [database](postgresql.html) and becomes **PostgreSQL**, opening
   `psql`), **Install Tor** (which installs [Tor](tor.html), leaving it
   off, and becomes **Tor**, showing whether it's on, with **Firefox
@@ -285,7 +285,7 @@ Photon with a different window manager, styled after Windows 95:
   [dictation](speech.html): grey off, red listening) and a clock
 - the **Start** menu (click Start, or Ctrl+Esc): [Firefox](apps.html),
   [Firefox (Tor)](tor.html#firefox-through-tor),
-  Terminal, Text Editor, [Typst Editor](typst.html), [Reader](reader.html), [Wikipedia](wikipedia.html) (offline, from a drive), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html),
+  Terminal, Text Editor, [Typst Editor](typst.html), [Reader](reader.html), [Wikipedia](wikipedia.html) (offline, from a drive), System Monitor, [Media Player, Radio](media.html), [Camera](camera.html), [Photo](photo.html),
   [Torrents](torrents.html), [IRC](irc.html), [SNES](snes.html), [Burn ISO](storage.html#writing-an-iso-to-a-usb-drive), [Printers](printing.html) (choose
   your default printer), [Passwords](passwords.html) (the password
   manager), [Monero](monero.html) (a wallet, and mining), [Settings](keyboard.html#settings) (pointer speed, scrolling,

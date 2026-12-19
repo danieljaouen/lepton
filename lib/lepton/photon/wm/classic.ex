@@ -44,6 +44,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Media Player", :media, [command: "play", title: "Media Player"]},
     {"Radio", :radio, [command: "radio", title: "Radio"]},
     {"Camera", :camera, [camera: true, title: "Camera"]},
+    {"Photo", :photo, [photo: true, title: "Photo"]},
     {"Torrents", :torrent, [command: "torrent", title: "Torrents"]},
     {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
@@ -72,7 +73,8 @@ defmodule Lepton.Photon.WM.Classic do
     {"Burn ISO", :burn, [command: "burn", title: "Burn ISO"]},
     {"Passwords", :vault, [vault: true, title: "Passwords"]},
     {"Monero", :monero, [monero: true, title: "Monero"]},
-    {"Camera", :camera, [camera: true, title: "Camera"]}
+    {"Camera", :camera, [camera: true, title: "Camera"]},
+    {"Photo", :photo, [photo: true, title: "Photo"]}
   ]
 
   @impl true
@@ -1671,6 +1673,21 @@ defmodule Lepton.Photon.WM.Classic do
     |> Canvas.fill(x + 6 * s, y + 7 * s, 4 * s, 4 * s, Render.rgb("#1f4e9c"))
     |> Canvas.fill(x + 7 * s, y + 8 * s, 1 * s, 1 * s, Render.rgb(@white))
     |> Canvas.fill(x + 12 * s, y + 6 * s, 2 * s, 1 * s, Render.rgb("#d02020"))
+  end
+
+  # A picture (Photo): hills under a sun, in a white border.
+  defp icon(c, x, y, :photo, size) do
+    s = div(size, 16)
+    green = Render.rgb("#2e8b40")
+
+    c =
+      c
+      |> Canvas.fill(x, y + 1 * s, 16 * s, 14 * s, Render.rgb(@dark))
+      |> Canvas.fill(x + 1 * s, y + 2 * s, 14 * s, 12 * s, Render.rgb(@white))
+      |> Canvas.fill(x + 2 * s, y + 3 * s, 12 * s, 10 * s, Render.rgb("#78b8f0"))
+      |> Canvas.fill(x + 10 * s, y + 4 * s, 3 * s, 3 * s, Render.rgb("#f8d020"))
+
+    Enum.reduce([{6, 5, 2}, {7, 4, 4}, {8, 3, 6}, {9, 2, 8}, {10, 2, 12}, {11, 2, 12}, {12, 2, 12}], c, fn {dy, dx, w}, c -> Canvas.fill(c, x + dx * s, y + dy * s, w * s, s, green) end)
   end
 
   # A radio: a box, its speaker and dial, an aerial.

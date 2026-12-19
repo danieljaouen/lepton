@@ -4,7 +4,7 @@ defmodule Lepton.OpenTest do
 
   alias Lepton.Commands.Desktop
 
-  test "open (xdg-open): text in le; books and PDFs in the Reader; images, folders and web addresses in Firefox" do
+  test "open (xdg-open): text in le; books and PDFs in the Reader; images in Photo; folders and web addresses in Firefox" do
     dir = tmp_dir("open")
     write = fn name, data -> File.write!(Path.join(dir, name), data) end
     write.("notes.txt", "hello\n")
@@ -12,6 +12,9 @@ defmodule Lepton.OpenTest do
     write.("empty", "")
     write.("photo.jpg", <<0xFF, 0xD8, 0xFF, 0xE0>>)
     write.("picture", <<0x89, "PNG", 13, 10, 26, 10>>)
+    write.("IMG_1.HEIC", <<0, 0, 0, 40, "ftypheic", 0::32>>)
+    write.("logo.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")
+    write.("BMWs", "BMW: a list of them\n")
     write.("paper.pdf", "%PDF-1.4\n")
     write.("scan", "%PDF-1.7\n")
     write.("my file.md", "# hi\n")
@@ -27,9 +30,11 @@ defmodule Lepton.OpenTest do
     assert plan.editor == Enum.map(~w(notes.txt README empty), &Path.join(dir, &1))
     assert plan.reader == Enum.map(~w(paper.pdf scan novel.epub novel), &Path.join(dir, &1))
 
-    assert plan.browser ==
-             Enum.map(~w(photo.jpg picture), &("file://" <> Path.join(dir, &1))) ++
-               ["file://#{dir}/", "file://#{dir}/sub/", "https://trylepton.app"]
+    assert plan.photo == Enum.map(~w(photo.jpg picture), &Path.join(dir, &1))
+    assert plan.browser == ["file://#{dir}/", "file://#{dir}/sub/", "https://trylepton.app"]
+    # (photos from a phone, drawings; text that only begins as a BMP does is text)
+    assert {:ok, %{photo: [_, _], editor: [text], browser: []}} = Desktop.open_plan(~w(IMG_1.HEIC logo.svg BMWs), ctx)
+    assert text == Path.join(dir, "BMWs")
 
     assert {:ok, %{editor: [path]}} = Desktop.open_plan(["my file.md"], ctx)
     assert path == Path.join(dir, "my file.md")
@@ -65,6 +70,12 @@ defmodule Lepton.OpenTest do
     # The command: usage, errors, and le without a terminal or a desktop.
     assert {_, 2} = sh("open", cwd: dir)
     assert {_, 1} = sh("xdg-open nope.txt", cwd: dir)
-    unless Process.whereis(Lepton.Photon), do: assert({_, 1} = sh("open notes.txt", cwd: dir))
+    unless Process.whereis(Lepton.Photon) do
+      assert {_, 1} = sh("open notes.txt", cwd: dir)
+      # A picture: Photo, which needs the desktop.
+      {:ok, err} = StringIO.open("")
+      assert {_, 1} = sh("open photo.jpg", cwd: dir, stderr: err)
+      assert elem(StringIO.contents(err), 1) =~ "Photo is a window on the desktop"
+    end
   end
 end

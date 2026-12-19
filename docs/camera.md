@@ -10,7 +10,7 @@ summary: Photos and videos with sound (camera, the desktop's Camera), from a Mac
 The **Camera** (in the classic desktop's Start menu, and an icon on the
 desktop) shows what the camera sees, mirrored as a mirror shows you.
 **Photo** (or Space) takes a photo; **Record** (or `r`) records a video
-with sound until **Stop**. Photos go to `~/Pictures` as JPEG, videos to
+with sound until **Stop**. Photos go to `~/Pictures` as JPEG ([Photo](photo.html) shows them), videos to
 `~/Videos` as MP4 (H.264 and AAC), named by the time.
 
 It needs FFmpeg, an app: `sudo app install ffmpeg`.
