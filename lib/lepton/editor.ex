@@ -11,6 +11,13 @@ defmodule Lepton.Editor do
 
   Spacemacs' `tmux` layer is honoured: `C-h`/`C-j`/`C-k`/`C-l` move between
   editor windows and, at the edge, on to neighbouring multiplexer panes.
+
+  Where keys are commands (normal and visual state, the leader's
+  sequences, dired, magit) they go by their place on the keyboard,
+  whatever the layout types there: ן is `i` (`Lepton.Editor.Langmap`).
+  Lines of prose that begin with a Hebrew or Arabic letter run from the
+  right edge (`rtl?/3`, `Lepton.Bidi`), and there ← and →, `h` and `l` go
+  the way they point.
   """
 
   alias Lepton.{Keys, TTY}
@@ -77,6 +84,13 @@ defmodule Lepton.Editor do
             motion_failed: false,
             # r and C-q: the next key is their character ({:replace_char, count} or :quoted_insert)
             awaiting: nil,
+            # the layout the letters typed last are of; whether the desktop's own keyboard types here
+            typed_layout: "us",
+            desktop: false,
+            # whether right-to-left lines are drawn so (not on the text console)
+            bidi: true,
+            # whether the terminal was told that keys are commands now (8501)
+            commands: false,
             # uppercase marks, which name a file too: %{"A" => buffer id}
             global_marks: %{},
             # a project replace (SPC p R) asking about each match: see query_key/2
@@ -120,7 +134,7 @@ defmodule Lepton.Editor do
       st |> redraw(true) |> loop()
       0
     after
-      TTY.write(ctx.tty, "\e[?2004l\e[?1002l\e[?1006l\e[0m\e[?25h\e[?1049l")
+      TTY.write(ctx.tty, "\e[?8501l\e[?2004l\e[?1002l\e[?1006l\e[0m\e[?25h\e[?1049l")
       TTY.set_mode(ctx.tty, :cooked)
     end
   end
@@ -133,6 +147,8 @@ defmodule Lepton.Editor do
     vars = Map.put(vars, "line-numbers", vars["display-line-numbers-type"] not in [nil, false])
 
     st = %__MODULE__{km: km, vars: vars, emacs: emacs, ctx: ctx, tty: ctx.tty, size: if(ctx.tty, do: TTY.size(ctx.tty), else: {24, 80})}
+    remote? = Enum.any?(["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"], &(Map.get(ctx.env, &1, "") != ""))
+    st = %{st | bidi: ctx.env["TERM"] != "linux", desktop: ctx.tty != nil and Map.get(ctx.env, "WAYLAND_DISPLAY", "") != "" and not remote?}
     # The macros recorded in earlier sessions.
     file = Lepton.Editor.Macros.path(ctx)
     st = %{st | macros_file: file, macros: Lepton.Editor.Macros.load(file)}
@@ -195,8 +211,45 @@ defmodule Lepton.Editor do
   @doc "Feed a key (also used by tests to drive the editor headlessly)."
   def handle_key(st, {:mouse, _, _, _, _, _} = m), do: mouse(st, m)
   def handle_key(st, {:paste, text}), do: bracketed_paste(st, text)
+  def handle_key(st, key) when not is_binary(key), do: st
 
+  # A key typed goes by its place on the keyboard where it is a command. What
+  # a macro or `.` plays was recorded so already.
   def handle_key(st, key) do
+    if st.replaying or st.macro_depth > 0 do
+      press(st, key)
+    else
+      st = %{st | typed_layout: Lepton.Editor.Langmap.layout(key) || st.typed_layout}
+      if text?(st), do: press(st, key), else: key |> Lepton.Editor.Langmap.keys(keyboard(st)) |> Enum.reduce(st, &press(&2, &1))
+    end
+  end
+
+  defp keyboard(%{desktop: true}), do: Lepton.Keyboard.layout(Lepton.Keyboard.state().current)
+  defp keyboard(st), do: st.typed_layout
+
+  @doc """
+  Is the next key text, to be taken as it was typed? In insert mode and in
+  prompts, and the character r, f, t and C-q ask for; not a register's or a
+  mark's name, an answer to y or n, or the name of an ex command.
+  """
+  def text?(st) do
+    cond do
+      st.query && st.minibuffer == nil -> false
+      st.awaiting -> st.awaiting == :quoted_insert or match?({k, _} when k in [:replace_char, :block_replace], st.awaiting)
+      st.macro_pending -> false
+      st.pending != [] -> match?([k] when k in ["f", "F", "t", "T"], st.pending) and st.minibuffer == nil and st.mode not in [:insert, :replace]
+      st.minibuffer -> prompt_text?(st.minibuffer)
+      true -> st.mode in [:insert, :replace]
+    end
+  end
+
+  defp prompt_text?(%{kind: k}) when k in [:confirm_quit, :confirm_delete, :describe_key, :mx], do: false
+  defp prompt_text?(%{kind: {:confirm, _}}), do: false
+  # (:e and then a name, :s and then /: up to there, the command)
+  defp prompt_text?(%{kind: :ex, text: text, pos: pos}), do: not (text |> String.slice(0, pos) |> String.match?(~r/^[\s\d%.,$'<>]*[A-Za-z]*!?$/))
+  defp prompt_text?(_), do: true
+
+  defp press(st, key) do
     st = %{st | message: if(match?({:which_key, _}, st.message), do: nil, else: st.message)}
     st = if st.recording, do: %{st | recording: st.recording ++ [key]}, else: st
     # A macro being recorded takes every key typed (not those a macro plays).
@@ -767,7 +820,28 @@ defmodule Lepton.Editor do
     if relative? and cursor(st) == from, do: %{st | motion_failed: true}, else: st
   end
 
+  # On a line that runs right to left, left is on: h and l, ← and → go the
+  # way they point (as with Vim's rightleft).
+  defp pointing(st, m) when m in ["h", "l", "<left>", "<right>"] do
+    if rtl?(st, buf(st), elem(cursor(st), 0)), do: if(m in ["h", "<left>"], do: "l", else: "h"), else: m
+  end
+
+  defp pointing(_st, m), do: m
+
+  @prose ["Text", "Markdown", "Org", "Typst", "Git-Commit"]
+
+  @doc """
+  Does line `l` of `b` run right to left? In prose, by its first letter, a
+  line without any as the one before it; programs always run left to right
+  (as in Emacs's prog-mode).
+  """
+  def rtl?(st, b, l) do
+    st.bidi and b.mode in @prose and b.kind in [:file, :scratch, :commit] and
+      Enum.find_value(l..max(l - 100, 0)//-1, &Lepton.Bidi.direction(Buffer.line(b, &1))) == :rtl
+  end
+
   defp move_to(st, m) do
+    m = pointing(st, m)
     {target, kind} = Motion.apply(buf(st), cursor(st), m, st.count, motion_ctx(st))
     st = remember_find(st, m)
 
@@ -850,6 +924,7 @@ defmodule Lepton.Editor do
             # cw behaves like ce (vim compatibility)
             m = if st.operator == :change and m == "w", do: "e", else: m
             m = if st.operator == :change and m == "W", do: "E", else: m
+            m = pointing(st, m)
             {target, kind} = Motion.apply(buf(st), cursor(st), m, count, motion_ctx(st))
             st = remember_find(st, m)
 
@@ -2669,8 +2744,7 @@ defmodule Lepton.Editor do
       :indent_line -> st |> put_buf(Buffer.replace_lines(b, l, l, [Buffer.indent_unit(b) <> Buffer.line(b, l)])) |> set_cursor({l, c + String.length(Buffer.indent_unit(b))})
       :tab_command -> tab_command(st)
       :snippet_expand -> elem(Lepton.Editor.Snippets.expand(st, buf(st), cursor(st)), 0) |> then(fn {b, pos} -> st |> put_buf(b) |> set_cursor(pos) end)
-      :left -> set_cursor(st, {l, c - 1})
-      :right -> set_cursor(st, {l, c + 1})
+      a when a in [:left, :right] -> set_cursor(st, {l, if((a == :left) != rtl?(st, b, l), do: c - 1, else: c + 1)})
       :next_line -> set_cursor(st, {l + 1, c})
       :previous_line -> set_cursor(st, {l - 1, c})
       :bol -> set_cursor(st, {l, 0})
@@ -3407,8 +3481,10 @@ defmodule Lepton.Editor do
     end
 
     shape = if st.mode in [:insert, :replace] or st.minibuffer, do: "\e[6 q", else: "\e[2 q"
-    TTY.write(st.tty, ["\e[?25l", out, cursor_seq, shape])
-    %{st | frame: frame}
+    # (before the screen: the next key may be on its way)
+    commands = not text?(st)
+    TTY.write(st.tty, [if(commands == st.commands, do: "", else: "\e[?8501#{if commands, do: "h", else: "l"}"), "\e[?25l", out, cursor_seq, shape])
+    %{st | frame: frame, commands: commands}
   end
 
   # exposed for Ex / Magit / Render

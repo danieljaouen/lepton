@@ -111,6 +111,8 @@ defmodule Lepton.Editor.Render do
           body = Syntax.highlight(vis, b.mode, Map.get(hl, n), win.left, st.vars["show-whitespace"])
           pad_len = text_w - len
           pad = fill(pad_len, len + win.left, fci, win.left)
+          # (a right-to-left line: the terminal draws it from the right edge)
+          num = if Editor.rtl?(st, b, n), do: num <> "\e[#{Lepton.Bidi.tag()}m", else: num
           bg = if n == cl and active and b.kind not in [:help], do: "\e[48;5;236m", else: "\e[48;5;235m"
           bg <> num <> bg <> body <> bg <> pad <> "\e[0m"
         else

@@ -1222,4 +1222,139 @@ defmodule Lepton.EditorTest do
       assert keys(st, "i nowhere.txt ESC b g f").message =~ "Can't find file"
     end
   end
+  # -- other keyboards, and right to left --------------------------------------------------------
+
+  # The character each US key types with layout `id`.
+  defp on_layout(id, us) do
+    {_, table} = Lepton.Wayland.Layouts.get(id)
+    alias Lepton.Wayland.Keymap
+    Enum.find_value(table, us, fn {code, {plain, shifted}} ->
+      cond do
+        is_integer(plain) and Keymap.text(code, 0) == us -> <<plain::utf8>>
+        # (what a terminal window sends where Shift changes nothing)
+        is_integer(shifted) and Keymap.text(code, Keymap.shift()) == us -> Lepton.Editor.Langmap.shifted(id, code) || <<shifted::utf8>>
+        true -> nil
+      end
+    end)
+  end
+
+  test "normal, visual and visual block commands by the key's place, in every layout" do
+    text = "one two three\nfour five six\nseven eight nine\n"
+
+    for id <- Lepton.Wayland.Layouts.ids() do
+      type = fn st, us -> keys(st, Enum.map(us, fn k -> if String.length(k) == 1, do: on_layout(id, k), else: k end)) end
+      {st, _} = editor(text)
+
+      # j w d w: the second word of line 2; u takes it back; y y p: the line twice
+      st = type.(st, ~w[j w d w])
+      assert text(st) == "one two three\nfour six\nseven eight nine\n", id
+      st = type.(st, ~w[u])
+      assert text(st) == text, id
+      st = type.(st, ~w[g g v e d])
+      assert {text(st), st.mode} == {" two three\nfour five six\nseven eight nine\n", :normal}, id
+      # visual block: two columns of three lines
+      st = type.(st, ~w[u g g C-v j j l x])
+      assert text(st) == "e two three\nur five six\nven eight nine\n", id
+      st = type.(st, ~w[u g g V])
+      assert st.mode == :visual_line, id
+      st = type.(st, ~w[d])
+      assert text(st) == "four five six\nseven eight nine\n", id
+      # the leader's sequences, and i: text from there on is as typed
+      st = type.(st, ~w[SPC w v])
+      assert map_size(st.windows) == 2, id
+      st = type.(st, ~w[i d ESC])
+      assert text(st) == on_layout(id, "d") <> "four five six\nseven eight nine\n", id
+    end
+  end
+
+  test "Hebrew keys: counts, text objects, marks, macros, . and the keys that are punctuation there" do
+    {st, _} = editor("alpha beta gamma\ndelta (one two) end\nlast /slash\n", name: "a.txt")
+    he = fn st, us -> keys(st, Enum.map(us, fn k -> if String.length(k) == 1, do: on_layout("he", k), else: k end)) end
+    assert on_layout("he", "i") == "ן" and on_layout("he", "q") == "/" and on_layout("he", "w") == "'"
+
+    # (over SSH, say, the letters typed tell the layout; on the desktop Lepton knows it)
+    st = he.(st, ~w[l h 2 w])
+    assert cursor(st) == {0, 11}
+    # ci( on the line below
+    st = he.(st, ~w[j c i \(]) |> keys(["ש", "ESC"])
+    assert text(st) =~ "delta (ש) end"
+    # a mark and back (' is on Hebrew's , key)
+    st = he.(st, ~w[m a g g ' a])
+    assert elem(cursor(st), 0) == 1
+    # q a ... q records, @ a plays; Hebrew's / is q
+    st = he.(st, ~w[g g q a x q])
+    assert st.macro_rec == nil and text(st) =~ ~r/^lpha/
+    st = he.(st, ~w[@ a .])
+    assert text(st) =~ ~r/^ha beta/
+    # (recorded as the commands they are: played the same from any layout)
+    assert st.macros["a"] == ["x"]
+    # / searches (Hebrew's . key), and what it looks for is text
+    st = he.(st, ["/"]) |> keys(["ש"])
+    assert st.minibuffer.kind == {:search, 1} and st.minibuffer.text == "ש"
+    st = keys(st, ["RET"])
+    assert cursor(st) == {1, 7}
+    # f, t and r take the character typed
+    st = keys(st, ["0"]) |> he.(["f"]) |> keys(["ש"])
+    assert cursor(st) == {1, 7}
+    st = he.(st, ["r"]) |> keys(["ת"])
+    assert text(st) =~ "(ת)"
+  end
+
+  test ": takes a command's name by its keys, and its argument as typed" do
+    {st, path} = editor("x\n", name: "a.txt")
+    # Hebrew: x i (ס ן), then :w is : and ' ; :wq would be '/
+    st = keys(st, ["ן", "א", "ESC", ":", "'"])
+    assert st.minibuffer.text == "w"
+    st = keys(st, ["RET"])
+    assert File.read!(path) == "אx\n"
+    st = keys(st, [":", "ד", ".", "א", "/", "ב", "/"])
+    assert st.minibuffer.text == "s/א/ב/"
+    st = keys(st, ["RET"])
+    assert text(st) == "בx\n"
+    # A name in M-x; y for a question (Hebrew: ט)
+    st = keys(st, ["SPC", "SPC", "ד", "ם", "ר", "א"])
+    assert st.minibuffer.text == "sort"
+    st = keys(st, ["ESC", "SPC", "/", "/"])
+    assert st.minibuffer.kind == :confirm_quit
+    assert keys(st, ["ט"]).quit
+  end
+
+  test "Korean: jamo and syllables as a command; text? says when composing is wanted" do
+    {st, _} = editor("one two three\n", name: "a.txt")
+    # ㅈ is w, ㅌ is x; 주 (composed, as over SSH) is w n
+    assert cursor(keys(st, ["ㅈ"])) == {0, 4}
+    assert text(keys(st, ["ㅌ"])) == "ne two three\n"
+    assert Lepton.Hangul.keys("한") == ["g", "k", "s"] and Lepton.Hangul.keys("꽑") == ["R", "h", "k", "f", "r"]
+    assert Lepton.Hangul.keys("x") == nil
+    refute Editor.text?(st)
+    for seq <- [["i"], ["r"], ["f"], ["d", "t"], ["/"], ["R"], [":", "e", "SPC"], ["C-v", "I"]], do: assert(Editor.text?(keys(st, seq)), inspect(seq))
+    for seq <- [["v"], ["C-v"], ["V"], ["d"], ["SPC", "f"], ["m"], ["q"], ["\""], [":"], [":", "w"], ["SPC", "SPC"], ["i", "C-x"]], do: refute(Editor.text?(keys(st, seq)), inspect(seq))
+  end
+
+  test "right-to-left lines: marked for the terminal, and ← → h l go the way they point" do
+    {st, _} = editor("שלום עולם\n\nhello\n12 - אבג\n", name: "a.md")
+    b = Editor.buf(st)
+    assert Enum.map(0..3, &Editor.rtl?(st, b, &1)) == [true, true, false, true]
+    {rows, _} = Lepton.Editor.Render.frame(st)
+    tag = "\e[" <> Lepton.Bidi.tag() <> "m"
+    assert Enum.map(0..3, &String.contains?(Enum.at(rows, &1), tag)) == [true, true, false, true]
+
+    # Left is on, in Hebrew; w, 0 and x go by the text.
+    assert cursor(keys(st, ["h", "h"])) == {0, 2}
+    assert cursor(keys(st, ["h", "h", "l"])) == {0, 1}
+    assert cursor(keys(st, ["<left>"])) == {0, 1}
+    assert cursor(keys(st, ["w"])) == {0, 5}
+    assert text(keys(st, ["d", "h"])) =~ ~r/^לום עולם/
+    assert text(keys(st, ["v", "h", "d"])) =~ ~r/^ום עולם/
+    assert cursor(keys(st, ["i", "<left>", "<left>", "<right>"])) == {0, 1}
+    # A left-to-right line as always.
+    assert cursor(keys(st, ["2", "j", "l", "l", "h"])) == {2, 1}
+
+    # A program's lines run left to right, whatever they begin with; so does everything on the text console.
+    {st, _} = editor("שלום\n", name: "a.ex")
+    refute Editor.rtl?(st, Editor.buf(st), 0)
+    assert cursor(keys(st, ["l"])) == {0, 1}
+    ctx = %Lepton.Ctx{cwd: "/", env: %{"HOME" => tmp_dir("rtlhome"), "TERM" => "linux"}, tty: nil}
+    refute Editor.init([], ctx).bidi
+  end
 end

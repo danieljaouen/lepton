@@ -134,8 +134,18 @@ defmodule Lepton.Visual do
     0x0635 => {0xFEB9, :dual}, 0x0636 => {0xFEBD, :dual}, 0x0637 => {0xFEC1, :dual}, 0x0638 => {0xFEC5, :dual},
     0x0639 => {0xFEC9, :dual}, 0x063A => {0xFECD, :dual}, 0x0641 => {0xFED1, :dual}, 0x0642 => {0xFED5, :dual},
     0x0643 => {0xFED9, :dual}, 0x0644 => {0xFEDD, :dual}, 0x0645 => {0xFEE1, :dual}, 0x0646 => {0xFEE5, :dual},
-    0x0647 => {0xFEE9, :dual}, 0x0648 => {0xFEED, :right}, 0x0649 => {0xFEEF, :right}, 0x064A => {0xFEF1, :dual}
+    0x0647 => {0xFEE9, :dual}, 0x0648 => {0xFEED, :right}, 0x0649 => {0xFEEF, :right}, 0x064A => {0xFEF1, :dual},
+    # Persian's and Urdu's (Presentation Forms-A)
+    0x0671 => {0xFB50, :right}, 0x067E => {0xFB56, :dual}, 0x0679 => {0xFB66, :dual}, 0x0686 => {0xFB7A, :dual},
+    0x0688 => {0xFB88, :right}, 0x0698 => {0xFB8A, :right}, 0x0691 => {0xFB8C, :right}, 0x06A9 => {0xFB8E, :dual},
+    0x06AF => {0xFB92, :dual}, 0x06BA => {0xFB9E, :right}, 0x06C1 => {0xFBA6, :dual}, 0x06BE => {0xFBAA, :dual},
+    0x06D2 => {0xFBAE, :right}, 0x06CC => {0xFBFC, :dual},
+    # the tatweel, a line between joined letters, has one form
+    0x0640 => {0x0640, :line}
   }
+
+  # The initial and medial forms: those that join to the next letter.
+  @joins_next Map.new([{0x0640, true} | for({_, {iso, :dual}} <- @arabic, form <- [iso + 2, iso + 3], do: {form, true})])
 
   # lam + alef (آ أ إ ا) => the ligature's isolated form (its final form is next)
   @lam_alef %{0x0622 => 0xFEF5, 0x0623 => 0xFEF7, 0x0625 => 0xFEF9, 0x0627 => 0xFEFB}
@@ -143,15 +153,36 @@ defmodule Lepton.Visual do
   @doc "Arabic letters in their joined forms (text without Arabic is as it was)."
   def arabic(text) do
     cps = String.to_charlist(text)
-    if Enum.any?(cps, &Map.has_key?(@arabic, &1)), do: cps |> join([]) |> List.to_string(), else: text
+    if Enum.any?(cps, &Map.has_key?(@arabic, &1)), do: cps |> join([], true) |> List.to_string(), else: text
   end
 
-  defp join([], acc), do: Enum.reverse(acc)
+  @doc """
+  `arabic/1` for a list of graphemes in a terminal's cells, each staying in
+  its own: lam alef keeps its two letters, joined.
+  """
+  def joined(graphemes) do
+    if Enum.any?(graphemes, &match?(<<cp::utf8, _::binary>> when is_map_key(@arabic, cp), &1)) do
+      cps = graphemes |> Enum.map(&String.to_charlist/1)
+      forms = cps |> Enum.concat() |> join([], false)
 
-  defp join([cp | rest], acc) do
+      {out, []} =
+        Enum.map_reduce(cps, forms, fn g, forms ->
+          {g, forms} = Enum.split(forms, length(g))
+          {List.to_string(g), forms}
+        end)
+
+      out
+    else
+      graphemes
+    end
+  end
+
+  defp join([], acc, _ligatures?), do: Enum.reverse(acc)
+
+  defp join([cp | rest], acc, ligatures?) do
     case @arabic[cp] do
       nil ->
-        join(rest, [cp | acc])
+        join(rest, [cp | acc], ligatures?)
 
       {iso, kind} ->
         before = joins_next?(acc)
@@ -159,17 +190,17 @@ defmodule Lepton.Visual do
 
         cond do
           # lam alef: one glyph
-          cp == 0x0644 and Map.has_key?(@lam_alef, next) ->
+          ligatures? and cp == 0x0644 and Map.has_key?(@lam_alef, next) ->
             {marks, [_alef | rest2]} = Enum.split_while(rest, &mark?/1)
             lig = @lam_alef[next] + if(before, do: 1, else: 0)
-            join(rest2, Enum.reverse(marks) ++ [lig | acc])
+            join(rest2, Enum.reverse(marks) ++ [lig | acc], ligatures?)
 
           true ->
             after? = kind == :dual and after_marks != nil and joining?(next)
 
             form =
               case {kind, before, after?} do
-                {:none, _, _} -> iso
+                {k, _, _} when k in [:none, :line] -> iso
                 {:right, true, _} -> iso + 1
                 {:right, false, _} -> iso
                 {:dual, true, true} -> iso + 3
@@ -178,7 +209,7 @@ defmodule Lepton.Visual do
                 {:dual, false, false} -> iso
               end
 
-            join(rest, [form | acc])
+            join(rest, [form | acc], ligatures?)
         end
     end
   end
@@ -191,18 +222,13 @@ defmodule Lepton.Visual do
     end
   end
 
-  defp joining?(cp), do: match?({_, k} when k in [:dual, :right], @arabic[cp])
+  defp joining?(cp), do: match?({_, k} when k in [:dual, :right, :line], @arabic[cp])
 
   # Does the letter before (already in its form, marks skipped) join to the next one?
   defp joins_next?(acc) do
     case Enum.drop_while(acc, &mark?/1) do
-      [prev | _] -> dual_form?(prev)
+      [prev | _] -> is_map_key(@joins_next, prev)
       [] -> false
     end
-  end
-
-  # A presentation form of a letter joining both sides, in its initial or medial form.
-  defp dual_form?(form) do
-    Enum.any?(@arabic, fn {_, {iso, kind}} -> kind == :dual and form in [iso + 2, iso + 3] end)
   end
 end

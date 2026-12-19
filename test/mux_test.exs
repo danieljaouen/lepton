@@ -549,6 +549,30 @@ defmodule Lepton.MuxTest do
       end
     end
 
+    test "le in a pane: that its keys are commands, and which lines run right to left, go on to the terminal" do
+      dir = tmp_dir("muxle")
+      File.write!(Path.join(dir, "a.txt"), "שלום\n")
+      ctx = %Lepton.Ctx{cwd: dir, env: %{"HOME" => dir, "NO_COLOR" => "1"}}
+      {:ok, pid} = DynamicSupervisor.start_child(Lepton.SessionSupervisor, {Lepton.Mux.Server, name: "r#{System.unique_integer([:positive])}", ctx: ctx, size: {24, 80}, command: "le a.txt"})
+      {:ok, tty} = Lepton.TTY.start(backend: {TestTerm, {self(), {24, 80}}}, name: "mux le test")
+      client = spawn(fn -> Lepton.Mux.Client.run(%{ctx | tty: tty, stdout: tty}, pid, Config.defaults()) end)
+      assert eventually(fn -> match?([%{screen: %{commands: true}}], Map.values(Lepton.Mux.Server.snapshot(pid).panes)) end)
+      Process.sleep(300)
+      s = client_screen("")
+      assert s.commands
+      assert {"ש", sgr} = Lepton.Screen.cell(s, 4, 0)
+      assert sgr =~ Lepton.Bidi.tag()
+      assert Lepton.Photon.Term.drawn_column(s, 4, 0) == 79
+
+      # ן is i: what is typed next is text.
+      Lepton.TTY.input(tty, "ן")
+      assert eventually(fn -> match?([%{screen: %{commands: false}}], Map.values(Lepton.Mux.Server.snapshot(pid).panes)) end)
+      Process.sleep(300)
+      assert_received {:client_out, "\e[?8501l" <> _}
+      Process.exit(client, :kill)
+      Lepton.Mux.Server.stop(pid)
+    end
+
     test "mouse on: a click on a window's name in the status line selects it; the wheel there cycles" do
       ctx = %Lepton.Ctx{cwd: tmp_dir("muxtabs"), env: %{"HOME" => tmp_dir("tabshome"), "NO_COLOR" => "1"}}
       {:ok, pid} = DynamicSupervisor.start_child(Lepton.SessionSupervisor, {Lepton.Mux.Server, name: "t#{System.unique_integer([:positive])}", ctx: ctx, size: {24, 80}, command: "read"})

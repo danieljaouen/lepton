@@ -37,6 +37,23 @@ defmodule Lepton.Hangul do
     end
   end
 
+  # Jamo made of two others, and the letter that types each of the rest.
+  @parts Map.new(Map.merge(@vowels, @finals), fn {ab, c} -> {c, String.graphemes(ab)} end)
+  @letters @keys |> Map.new(fn {l, j} -> {j, l} end) |> Map.merge(Map.new(@shifted, fn {l, j} -> {j, String.upcase(l)} end))
+
+  @doc "The letter keys that type a jamo or a syllable (`\"한\"` → `[\"g\", \"k\", \"s\"]`), or nil for other text."
+  def keys(<<cp::utf8>>) when cp in 0xAC00..0xD7A3 do
+    n = cp - 0xAC00
+    [Enum.at(@cho, div(n, 588)), Enum.at(@jung, div(rem(n, 588), 28)), Enum.at(@jong, rem(n, 28))] |> Enum.reject(&(&1 == "")) |> Enum.flat_map(&keys/1)
+  end
+
+  def keys(j) do
+    case @parts do
+      %{^j => parts} -> Enum.map(parts, &@letters[&1])
+      _ -> with l when l != nil <- @letters[j], do: [l]
+    end
+  end
+
   @doc "Type jamo `j`: `{state, committed, preedit}`."
   def type(keys, j) do
     cond do

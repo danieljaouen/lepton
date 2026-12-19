@@ -205,6 +205,49 @@ the cursor where you click, a drag selects, and the wheel scrolls.
 Ctrl+Shift+V (Cmd-V over SSH) pastes text exactly as you copied it,
 indentation and all, and one `u` takes it back.
 
+## Other keyboards
+
+Commands go by the key, not by what it types. With a Hebrew, Arabic,
+Thai, Hindi or any other [input source](keyboard.html#input-sources),
+normal, visual and visual block mode, the `SPC` leader, dired and magit
+take the keys where they are on a US keyboard:
+
+| With Hebrew | is | and does |
+|---|---|---|
+| ן | `i` | insert |
+| ה, Ctrl+V | `v`, `C-v` | visual, visual block |
+| גג | `dd` | delete the line |
+| ח ל | `j` `k` | down, up |
+| `.` (the key with `/`) | `/` | search |
+| `:` `'` | `:w` | save |
+
+What you type as text stays as you type it: insert mode, a search, the
+character after `f`, `t` and `r`, and what follows a command's name
+(`:e` and a file, the words in `:s/אחד/שתיים/`). `jk` leaves insert mode
+only as the letters `jk`, since the same keys are letters in other
+words; Esc always does.
+
+With Korean and Japanese, the letters compose only where `le` takes text.
+In normal mode ㅑ is `i` at once, and after `i` you type Hangul.
+
+Over SSH, the letters come from the other computer, and `le` tells the
+layout from them. Characters that are on two keys (Hebrew's `/` is where
+`q` is) go by the letters you typed last.
+
+## Hebrew and Arabic
+
+In a terminal window, and in the Text Editor, Hebrew and Arabic run
+[right to left](keyboard.html#right-to-left). In prose (text, Markdown,
+Org, Typst and commit messages) each line has its own direction, by its
+first letter: one that begins in Hebrew starts at the right edge, with
+its full stop at the left, and an empty line goes on as the one before.
+Code always starts at the left, as in Emacs, with Hebrew turned round
+inside it.
+
+On a right-to-left line, `h` and `l` and the arrow keys go the way they
+point: `h` and ← go on through the text. The others follow the text: `w`
+is the next word, `0` the line's start (at the right) and `$` its end.
+
 ## The g commands
 
 Vim's `g` commands work as they do there (lines don't wrap in `le`, so

@@ -36,8 +36,10 @@ Korean and Japanese compose in programs that take composed text
 (Firefox and other GTK programs, through Wayland's text-input
 protocol) and in Lepton's terminal windows, which show what is being
 composed at the cursor (so the shell and `le` get Hangul, kana and
-kanji). The other layouts type in every window, and terminal windows show their text (Unifont's
-glyphs, where Terminus has none).
+kanji). The other layouts type in every window, and terminal windows
+show their text (Unifont's glyphs, where Terminus has none), Hebrew and
+Arabic right to left. `le`'s commands are the same keys in every layout:
+with Hebrew, ן is `i` in normal mode.
 
 Caps Lock can be another Ctrl (`keyboard caps ctrl`), on the desktop
 and on the text console (the kernel's keymap, as `loadkeys` would set

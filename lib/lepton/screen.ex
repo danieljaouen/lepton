@@ -31,6 +31,10 @@ defmodule Lepton.Screen do
             mouse_sgr: false,
             # bracketed paste (2004): pastes come marked, newlines and all
             bracketed_paste: false,
+            # Right-to-left text: the terminal turns it round (mode 8, BDSM; on unless a program does it itself)
+            bidi: true,
+            # The keys are commands, not text (8501, `le` outside insert mode): no Korean or Japanese composing
+            commands: false,
             cursor_visible: true,
             pending: "",
             wrap_next: false,
@@ -374,6 +378,9 @@ defmodule Lepton.Screen do
   defp csi(s, ">" <> p, "", "q") when p in ["", "0"], do: reply(s, "\eP>|Lepton\e\\")
   defp csi(s, "?6", "", "n"), do: reply(s, "\e[?#{s.y + 1};#{s.x + 1}R")
 
+  # (DECRQM: is right-to-left text turned round here? 1: yes, 2: not now)
+  defp csi(s, "8", "$", "p"), do: reply(s, "\e[8;#{if s.bidi, do: 1, else: 2}$y")
+
   defp csi(s, <<m, _::binary>>, _inter, _final) when m in [?<, ?=, ?>], do: s
   defp csi(s, _params, inter, _final) when inter != "", do: s
   defp csi(s, "?" <> _, _inter, final) when final not in ["h", "l"], do: s
@@ -443,6 +450,8 @@ defmodule Lepton.Screen do
   defp mode(s, "?1003", on), do: %{s | mouse: if(on, do: :any)}
   defp mode(s, "?1006", on), do: %{s | mouse_sgr: on}
   defp mode(s, "?2004", on), do: %{s | bracketed_paste: on}
+  defp mode(s, "?8501", on), do: %{s | commands: on}
+  defp mode(s, "8", on), do: %{s | bidi: on}
 
   defp mode(s, p, true) when p in ["?1049", "?47", "?1047"] do
     if s.alt, do: s, else: %{s | alt: {s.grid, s.x, s.y}, grid: %{}}

@@ -26,6 +26,11 @@ defmodule Lepton.Photon.Term do
   double-click selects a word. Ctrl+Shift+C copies the selection again.
   When the program has the mouse, Shift+drag selects, as in xterm.
 
+  Hebrew and Arabic are drawn right to left (`Lepton.Bidi`): the screen
+  keeps the text in the order it is read, rows are reordered as they are
+  drawn, and the pointer's column is turned back into the screen's, so
+  selecting, clicks and the cursor are where the text is.
+
   Ctrl+= (or Ctrl++) and Ctrl+- make the text bigger and smaller, through
   Terminus's sizes (`Font.sizes/0`), and Ctrl+0 goes back to 16 pixels,
   as in Firefox. The window keeps its size and holds more or fewer
@@ -36,7 +41,7 @@ defmodule Lepton.Photon.Term do
 
   import Bitwise
 
-  alias Lepton.{Screen, TTY}
+  alias Lepton.{Bidi, Screen, TTY}
   alias Lepton.Wayland.{Client, Font, Keymap}
 
   # margin around the text, in pixels
@@ -146,6 +151,8 @@ defmodule Lepton.Photon.Term do
       dir: env["XDG_RUNTIME_DIR"] || System.tmp_dir!(),
       # what Korean or Japanese input is composing: {text, from, to} (bytes; from..to converting)
       preedit: nil,
+      # whether the compositor was told the keys are commands (no composing)
+      commands: false,
       # the cursor's rectangle last told to the compositor
       ime_rect: nil,
       cache: %{}
@@ -352,10 +359,21 @@ defmodule Lepton.Photon.Term do
     st
   end
 
+  # The Arabic layout's lam alef keys type the two letters, not the ligature.
+  @lam_alef %{"\uFEFB" => "\u0644\u0627", "\uFEF7" => "\u0644\u0623", "\uFEF9" => "\u0644\u0625", "\uFEF5" => "\u0644\u0622"}
+
   defp type_key(st, code) do
     case Keymap.key_name(code, st.mods, st.group) do
       nil -> st
       key ->
+        key =
+          cond do
+            not st.screen.commands -> Map.get(@lam_alef, key, key)
+            # (a command, for `le`: the key it is, and Shift where the layout doesn't show it)
+            band(st.mods, 13) == 1 -> Lepton.Editor.Langmap.shifted(Lepton.Keyboard.group_layout(st.group), code) || key
+            true -> key
+          end
+
         TTY.input(st.tty, Lepton.Keys.encode(key))
         if Keymap.modifier(code) == nil, do: %{st | sel: nil}, else: st
     end
@@ -398,8 +416,7 @@ defmodule Lepton.Photon.Term do
   defp report(%{screen: %{mouse: nil}} = st, _action, _button, _moved?), do: st
 
   defp report(st, action, button, moved?) do
-    {x, y} = st.pointer
-    cell = {clamp(div(trunc(x) - @pad, st.cw), st.cols), clamp(div(trunc(y) - @pad, st.ch), st.rows)}
+    cell = pointer_cell(st)
 
     if moved? and cell == st.mouse_cell do
       st
@@ -416,9 +433,27 @@ defmodule Lepton.Photon.Term do
 
   # -- selecting -----------------------------------------------------------------------------
 
+  # The screen's cell under the pointer (in a right-to-left run, not the one at that column).
   defp pointer_cell(st) do
     {x, y} = st.pointer
-    {clamp(div(trunc(x) - @pad, st.cw), st.cols), clamp(div(trunc(y) - @pad, st.ch), st.rows)}
+    {x, y} = {clamp(div(trunc(x) - @pad, st.cw), st.cols), clamp(div(trunc(y) - @pad, st.ch), st.rows)}
+
+    case row_visual(st.screen, y) do
+      {_, columns} -> {Enum.at(columns, x), y}
+      nil -> {x, y}
+    end
+  end
+
+  # Row `y` in the order it is drawn, or nil when that is the screen's.
+  defp row_visual(%{bidi: false}, _y), do: nil
+  defp row_visual(screen, y), do: Bidi.visual(for x <- 0..(screen.cols - 1), do: Screen.cell(screen, x, y))
+
+  @doc "The column the screen's cell {x, y} is drawn in."
+  def drawn_column(screen, x, y) do
+    case row_visual(screen, y) do
+      {_, columns} -> Enum.find_index(columns, &(&1 == x)) || x
+      nil -> x
+    end
   end
 
   @doc false
@@ -524,13 +559,14 @@ defmodule Lepton.Photon.Term do
         if drawn[y] == cells do
           {changed, drawn, cache}
         else
-          {pixels, cache} = render_row(cells, cache, st)
+          visual = if screen.bidi, do: Bidi.visual(cells)
+          {pixels, cache} = render_row(if(visual, do: elem(visual, 0), else: cells), cache, st)
           {[{y, pixels} | changed], Map.put(drawn, y, cells), cache}
         end
       end)
 
     cache = if map_size(cache) > 4096, do: %{}, else: cache
-    st = %{st | drawn: drawn, cache: cache} |> tell_cursor()
+    st = %{st | drawn: drawn, cache: cache} |> tell_cursor() |> tell_commands()
     if changed == [], do: st, else: present(st, changed)
   end
 
@@ -559,7 +595,7 @@ defmodule Lepton.Photon.Term do
   defp tell_cursor(%{ids: %{text_input: nil}} = st), do: st
 
   defp tell_cursor(st) do
-    rect = [@pad + st.screen.x * st.cw, @pad + st.screen.y * st.ch, st.cw, st.ch]
+    rect = [@pad + drawn_column(st.screen, st.screen.x, st.screen.y) * st.cw, @pad + st.screen.y * st.ch, st.cw, st.ch]
 
     if rect == st.ime_rect do
       st
@@ -567,6 +603,21 @@ defmodule Lepton.Photon.Term do
       c = st.c |> Client.request(st.ids.text_input, :set_cursor_rectangle, rect) |> Client.request(st.ids.text_input, :commit, [])
       %{st | c: c, ime_rect: rect}
     end
+  end
+
+  # `le`'s keys outside insert mode are commands: Korean and Japanese
+  # shouldn't compose them. The compositor is told as text-input says it
+  # (set_content_type: the hint `latin`; the purpose, a terminal).
+  @latin 0x100
+  @terminal 13
+
+  defp tell_commands(%{ids: %{text_input: nil}} = st), do: st
+  defp tell_commands(%{commands: on, screen: %{commands: on}} = st), do: st
+
+  defp tell_commands(st) do
+    on = st.screen.commands
+    c = st.c |> Client.request(st.ids.text_input, :set_content_type, [if(on, do: @latin, else: 0), @terminal]) |> Client.request(st.ids.text_input, :commit, [])
+    %{st | c: c, commands: on}
   end
 
   # A selected cell is drawn reversed, as the cursor is.
@@ -614,7 +665,8 @@ defmodule Lepton.Photon.Term do
   defp ensure_buffer(st), do: st
 
   # The pixel rows (the text size's height) for a row of cells.
-  defp render_row(cells, cache, st) do
+  @doc false
+  def render_row(cells, cache, st) do
     {glyphs, cache} =
       Enum.map_reduce(pair(cells, []), cache, fn cell, cache ->
         case cache do
@@ -662,15 +714,15 @@ defmodule Lepton.Photon.Term do
 
     {fg, bg, bold?} = colors(sgr)
     {fg, bg} = if cursor?, do: {bg, fg}, else: {fg, bg}
-    cp = g |> String.to_charlist() |> List.first() || ?\s
-    # The glyph must fill the cells: a character drawn wider than its cells is replaced.
-    fits? = Font.has?(cp) and Font.char_width(cp) == 8 * cells
+    cps = visible(g)
+    cp = List.first(cps) || ?\s
+    # The glyph must fill the cells (one wider than its one cell is drawn narrower).
+    fits? = Font.has?(cp) and (cells == 1 or Font.char_width(cp) == 16)
 
     # A character and its combining marks (Thai vowels, accents) are drawn over each other.
     g =
       cond do
-        fits? and String.length(g) == 1 -> g
-        fits? -> <<cp::utf8>>
+        fits? -> List.to_string(cps)
         true -> <<Map.get(@fallback, cp, if(cells == 2, do: 0xFF1F, else: ??))::utf8>>
       end
 
@@ -679,8 +731,17 @@ defmodule Lepton.Photon.Term do
     List.to_tuple(rows)
   end
 
-  # -- colours (Monokai) -------------------------------------------------------------------------
+  # A grapheme's characters that are drawn: not its invisible ones (which
+  # way it runs, whether it joins, its emoji style), and of several emoji
+  # joined in one (a family), the first.
+  defp visible(g) do
+    g
+    |> String.to_charlist()
+    |> Enum.take_while(&(&1 != 0x200D))
+    |> Enum.reject(&(&1 in 0x200B..0x200F or &1 in 0x202A..0x202E or &1 in 0x2060..0x2069 or &1 in 0xFE00..0xFE0F or &1 == 0x061C))
+  end
 
+  # -- colours (Monokai) -------------------------------------------------------------------------
 
   defp hex(h), do: h |> Base.decode16!(case: :lower) |> then(fn <<r, g, b>> -> <<b, g, r, 255>> end)
 

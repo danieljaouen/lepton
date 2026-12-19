@@ -202,9 +202,20 @@ defmodule Lepton.Wayland.Font do
   @doc """
   Grapheme `g` drawn at text size `size` across `cells` cells: `size` rows
   of pixels. Terminus has every size; what only Unifont has (wide
-  characters, combining marks, ...) is its 16-pixel glyph scaled to fit.
+  characters, combining marks, ...) is its 16-pixel glyph scaled to fit:
+  narrower too, for the letters Unifont draws as wide as two cells but
+  which take one (Hindi, Bengali, Tamil, Khmer, Burmese).
   """
-  def sized_rows(g, fg, bg, bold?, 16, _cells), do: grapheme_rows(g, fg, bg, bold?)
+  def sized_rows(g, fg, bg, bold?, 16, cells) do
+    cps = String.to_charlist(g)
+
+    with 1 <- cells, [_ | _] <- cps, {16, _} = wide <- cluster(cps, bold?) do
+      {8, rows} = wide |> unifont_bits() |> scale(8, 16)
+      for r <- rows, do: bit_row(r, 8, fg, bg)
+    else
+      _ -> grapheme_rows(g, fg, bg, bold?)
+    end
+  end
 
   def sized_rows(g, fg, bg, bold?, size, cells) do
     {w, {glyphs, map}, {bglyphs, bmap}} = Map.fetch!(@terminus, size)
@@ -229,7 +240,9 @@ defmodule Lepton.Wayland.Font do
   defp unifont_bits({8, bits}), do: {8, for(<<b <- bits>>, do: b)}
   defp unifont_bits({16, bits}), do: {16, for(<<b::16 <- bits>>, do: b)}
 
-  # Nearest-neighbour: a glyph's rows (`sw` bits wide, 16 high) to `dw` x `dh`.
+  # A glyph's rows (`sw` bits wide, 16 high) to `dw` x `dh`: the nearest
+  # pixel or, made narrower, any of those that fall in it (a stroke one
+  # pixel wide would be lost).
   defp scale({sw, rows}, dw, dh) do
     rows = List.to_tuple(rows)
     sh = tuple_size(rows)
@@ -237,7 +250,11 @@ defmodule Lepton.Wayland.Font do
     {dw,
      for y <- 0..(dh - 1) do
        src = elem(rows, div(y * sh, dh))
-       Enum.reduce(0..(dw - 1), 0, fn x, acc -> (acc <<< 1) ||| (src >>> (sw - 1 - div(x * sw, dw)) &&& 1) end)
+       Enum.reduce(0..(dw - 1), 0, fn x, acc ->
+         from = div(x * sw, dw)
+         n = max(div((x + 1) * sw, dw) - from, 1)
+         (acc <<< 1) ||| min(src >>> (sw - from - n) &&& ((1 <<< n) - 1), 1)
+       end)
      end}
   end
 

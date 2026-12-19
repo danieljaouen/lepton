@@ -13,7 +13,7 @@ defmodule Lepton.Mux.Client do
   alias Lepton.{Clipboard, Keys, Screen, TTY}
   alias Lepton.Mux.{Config, Server}
 
-  defstruct [:server, :name, :cfg, :tty, :ctx, :size, :snapshot, mode: :normal, message: nil, frame: [], result: nil]
+  defstruct [:server, :name, :cfg, :tty, :ctx, :size, :snapshot, mode: :normal, message: nil, frame: [], commands: false, result: nil]
 
   def run(ctx, server, cfg) do
     Lepton.Sys.limit_memory(1024)
@@ -34,7 +34,7 @@ defmodule Lepton.Mux.Client do
       after
         Process.unlink(reader)
         Process.exit(reader, :kill)
-        TTY.write(tty, "\e[?1002l\e[?1006l\e[?2004l\e[0m\e[?25h\e[2 q\e[?1049l")
+        TTY.write(tty, "\e[?8501l\e[?1002l\e[?1006l\e[?2004l\e[0m\e[?25h\e[2 q\e[?1049l")
         TTY.set_mode(tty, :cooked)
       end
 
@@ -541,8 +541,11 @@ defmodule Lepton.Mux.Client do
             nil -> "\e[?25l"
           end
 
-        TTY.write(st.tty, ["\e[?25l", out, cursor_seq])
-        %{st | frame: frame}
+        # What the active pane's program says of its keys (le: commands, or text) goes on to the terminal.
+        commands = st.mode == :normal and match?(%{screen: %{commands: true}}, snap.panes[snap.active_pane])
+        tell = if commands == st.commands, do: "", else: "\e[?8501#{if commands, do: "h", else: "l"}"
+        TTY.write(st.tty, [tell, "\e[?25l", out, cursor_seq])
+        %{st | frame: frame, commands: commands}
     end
   end
 

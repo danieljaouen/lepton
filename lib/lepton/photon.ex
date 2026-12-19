@@ -842,7 +842,7 @@ defmodule Lepton.Photon do
   end
 
   defp request(st, sock, id, %{iface: "zwp_text_input_v3"}, op, []) when op in [:enable, :disable],
-    do: update_in(st.clients[sock].objects[id].data, &%{&1 | pending: op})
+    do: update_in(st.clients[sock].objects[id].data, &(%{&1 | pending: op} |> Map.delete(:latin)))
 
   defp request(st, sock, id, %{iface: "zwp_text_input_v3"} = obj, :commit, []) do
     # A field enabled anew (or turned off) takes what is being composed first.
@@ -858,8 +858,16 @@ defmodule Lepton.Photon do
   defp request(st, sock, id, %{iface: "zwp_text_input_v3"}, :set_cursor_rectangle, [x, y, w, h]),
     do: update_in(st.clients[sock].objects[id].data, &Map.put(&1, :rect, {x, y, w, h}))
 
+  # What the field takes: only Latin letters (the hint 0x100) means no
+  # Korean or Japanese there (le's commands, in a terminal window).
+  defp request(st, sock, id, %{iface: "zwp_text_input_v3"}, :set_content_type, [hint, _purpose]) do
+    latin? = band(hint, 0x100) != 0
+    st = if latin? && match?({^sock, _}, st.keyboard_focus), do: flush_compose(st), else: st
+    update_in(st.clients[sock].objects[id].data, &Map.put(&1, :latin, latin?))
+  end
+
   defp request(st, _sock, _id, %{iface: "zwp_text_input_v3"}, op, _args)
-       when op in [:set_surrounding_text, :set_text_change_cause, :set_content_type],
+       when op in [:set_surrounding_text, :set_text_change_cause],
        do: st
 
   defp request(st, sock, _id, obj, :create_surface, [new]), do: new_object(st, sock, new, "wl_surface", obj.version, %Surface{})
@@ -3323,7 +3331,10 @@ defmodule Lepton.Photon do
   # on, and in terminal windows; elsewhere (shortcuts) the keys are the US ones.
   defp composing?(st) do
     case st.keyboard_focus do
-      {sock, _} -> Lepton.Keyboard.ime(st.kb.current) != nil and Map.get(st.kb, :native, true) and compose_inputs(st, sock) != []
+      {sock, _} ->
+        Lepton.Keyboard.ime(st.kb.current) != nil and Map.get(st.kb, :native, true) and
+          Enum.any?(compose_inputs(st, sock), &(not Map.get(st.clients[sock].objects[&1].data, :latin, false)))
+
       nil -> false
     end
   end

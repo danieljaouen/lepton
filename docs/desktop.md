@@ -76,6 +76,9 @@ in other terminals. **Shift+Enter** starts a new line in the command
 instead of running it (Return runs them all), as Alt+Enter does; Claude
 Code takes it the same way.
 
+Hebrew and Arabic run right to left, in the shell, `le` and every program
+(see [Right to left](keyboard.html#right-to-left)).
+
 The text size changes as in Firefox: **Ctrl+=** (or **Ctrl++**) makes
 it bigger and **Ctrl+-** smaller, through the sizes of the Terminus font
 (14 to 32 pixels high), and **Ctrl+0** goes back to the usual 16. The

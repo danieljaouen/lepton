@@ -2477,6 +2477,66 @@ defmodule Lepton.PhotonTest do
     assert Process.alive?(ph)
   end
 
+  test "le in a terminal window: commands by the key in Hebrew and Korean, text as typed, right to left" do
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("termle"))
+
+    on_exit(fn ->
+      Lepton.Keyboard.set_sources(["us"])
+      System.delete_env("LEPTON_STATE_DIR")
+    end)
+
+    {:ok, _} = Lepton.Keyboard.set_sources(["he", "ko", "us"])
+    {:ok, _} = Lepton.Keyboard.use("he")
+    {ph, _out, env} = start_photon()
+    file = Path.join(tmp_dir("termlefile"), "a.txt")
+    {:ok, term} = Photon.Term.start(env: env, user: "root", size: {10, 40}, command: "le #{file}")
+    tst = fn -> :sys.get_state(term) end
+    screen = fn -> Lepton.Screen.text(tst.().screen) end
+    type = fn codes -> for code <- codes, down <- [true, false], do: Photon.input(ph, {:key, code, down}) end
+    shift = fn code -> Photon.input(ph, {:key, 42, true}); type.([code]); Photon.input(ph, {:key, 42, false}) end
+    # (the terminal says the keys are commands when le has started)
+    assert eventually(fn -> tst.().commands end)
+
+    # The i key (ן) inserts; a, k, u, o type שלום; Esc, : w (' in Hebrew) writes.
+    type.([23])
+    assert eventually(fn -> not tst.().screen.commands end)
+    type.([30, 37, 22, 24])
+    assert eventually(fn -> screen.() =~ "שלום" end)
+    type.([1])
+    assert eventually(fn -> tst.().screen.commands end)
+    shift.(39)
+    type.([17, 28])
+    assert eventually(fn -> File.read(file) == {:ok, "שלום\n"} end), screen.()
+
+    # The line is drawn from the right edge, and a click there finds its letter.
+    assert eventually(fn -> tst.().screen.x == 7 end)
+    assert Photon.Term.drawn_column(tst.().screen, 4, 0) == 39
+    assert Photon.Term.drawn_column(tst.().screen, 7, 0) == 36
+    [w] = Photon.info(ph).windows
+    {dx, dy} = Render.content_origin(w.x, w.y)
+    Photon.input(ph, {:abs_px, dx + 4 + 38 * 8 + 4, dy + 4 + 8, 0})
+    Photon.input(ph, {:button, 0x110, true})
+    Photon.input(ph, {:button, 0x110, false})
+    assert eventually(fn -> tst.().screen.x == 5 end)
+
+    # Korean: x deletes at once, nothing composes; after i it does.
+    {:ok, _} = Lepton.Keyboard.use("ko")
+    Photon.sync(ph)
+    type.([45])
+    assert eventually(fn -> screen.() =~ "שום" end), screen.()
+    type.([23])
+    assert eventually(fn -> not tst.().commands end)
+    Photon.sync(ph)
+    type.([34, 37, 31])
+    assert eventually(fn -> match?({"한", _, _}, tst.().preedit) end)
+    type.([1])
+    assert eventually(fn -> tst.().commands and screen.() =~ "ש한ום" end), screen.()
+    shift.(39)
+    type.([17, 28])
+    assert eventually(fn -> File.read(file) == {:ok, "ש한ום\n"} end), screen.()
+    GenServer.stop(term)
+  end
+
   test "terminal windows compose Korean and Japanese: the preedit at the cursor, the candidates under it" do
     System.put_env("LEPTON_STATE_DIR", tmp_dir("termime"))
     Lepton.Japanese.Dict.forget()

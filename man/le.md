@@ -79,6 +79,19 @@ between windows and on into neighbouring tmux panes.
 A paste from the terminal (bracketed paste) goes in exactly as copied,
 without auto-indent, in any mode.
 
+Commands go by the key, whatever the keyboard layout types there (see
+`keyboard`): with Hebrew, the `i` key types ן, and in normal, visual and
+visual block mode, after `SPC`, and in dired and magit, ן is `i`. The
+same holds for every layout, and for Korean and Japanese, which compose
+only where `le` takes text. Insert mode, searches, the character after
+`f`, `t` and `r`, and an ex command's argument are text, as typed.
+
+Hebrew and Arabic run right to left in terminal windows. In prose (text,
+Markdown, Org, Typst, commit messages) a line that begins with a Hebrew
+or Arabic letter starts at the right edge, and there `h`, `l`, ← and →
+go the way they point; `w`, `0` and `$` follow the text. Code always
+starts at the left.
+
 Folders open in dired (`le FOLDER`, `:e FOLDER`, `SPC f j`): `RET` (or a
 double click) opens, `-` goes up, `d` flags for deletion and `x` deletes
 the flagged, `m`/`u`/`U` mark and unmark, `% m`/`% d` mark or flag by

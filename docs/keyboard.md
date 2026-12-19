@@ -142,8 +142,37 @@ Firefox) are where they always are, whatever you type with.
 Hebrew (`he`) is the standard Israeli layout, as printed on Hebrew
 keyboards: `t` is א, `c` is ב, `d` is ג, `a` is ש, and so on; the number
 row stays. It types in every window, Firefox and terminal windows
-alike. Firefox lays Hebrew out right to left; terminal windows show the
-letters in the order typed (left to right), as most terminals do.
+alike, and runs right to left in both.
+
+## Right to left
+
+Terminal windows draw Hebrew and Arabic (Persian and Urdu too) right to
+left, in the shell, in `le`, in `tmux` and in what programs print:
+
+- A row of the terminal starts at the left, as always, and the Hebrew in
+  it is turned round in place: `echo` stays where it is and the words
+  after it read from right to left. Numbers and English inside them run
+  left to right, and brackets face the right way.
+- Arabic letters join, each in its own column.
+- The words of a table, or of `ls`'s columns, stay in their columns.
+- The text itself is in the order you typed it: in files, when you
+  select and copy, and to every program. The cursor, a click and a
+  selection are where the text is, so selecting a Hebrew word goes from
+  right to left. In the shell, ← and → go back and on through the text.
+
+In `le`, a line of prose that begins with a Hebrew or Arabic letter
+starts at the right edge (see [the editor](editor.html#hebrew-and-arabic)).
+
+A program that turns the text round itself can say so, as in other
+terminals that do this (`ESC [ 8 l`; `ESC [ 8 $ p` asks).
+
+## Commands in `le`, whatever the layout
+
+In normal, visual and visual block mode, `le`'s commands are the keys
+where they are on a US keyboard, so you don't have to switch back to
+English to use them: with Hebrew, the `i` key types ן, and ן inserts. It
+works with every source above, Korean and Japanese included. See
+[the editor](editor.html#other-keyboards).
 
 ## Korean
 
@@ -241,12 +270,12 @@ characters. Terminal windows, title bars and the taskbar draw with the
 built-in Terminus font, and with GNU Unifont's glyphs for what Terminus
 lacks: Chinese, Japanese and Korean, Thai, Devanagari, Hebrew, Arabic
 and the rest of Unicode's first 65,536 characters. They are bitmaps,
-one glyph per character. Terminal windows show scripts whose letters
-join or reorder (Devanagari, Arabic) one character at a time, left to
-right, not shaped as Firefox shows them. The taskbar and its menus do
-a little more, enough for a word: marks go on their letters, vowel
-signs written first come first, Arabic letters join, and Hebrew and
-Arabic run right to left.
+one glyph per character. Hebrew and Arabic run right to left and Arabic
+letters join, in terminal windows, the taskbar and its menus. Indian and
+Burmese scripts and Khmer, whose letters combine, are simpler than in
+Firefox: a terminal window draws each letter narrow enough for one
+column, its signs over it, and the taskbar puts vowel signs written
+first before their letter.
 
 Chinese, Japanese and Korean characters take two columns, as in other
 terminals: the shell's line editor, `le`, `ls` and terminal windows
