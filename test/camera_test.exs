@@ -169,6 +169,15 @@ defmodule Lepton.CameraTest do
           assert File.stat!(file).size > 10_000
         end
 
+        # A video's sound, levelled: a quiet tone comes out much louder, a
+        # loud one no louder than it may be; near silence stays quiet.
+        for {db, range} <- [{-40, -25..-12}, {-6, -16..-3}, {-75, -90..-55}] do
+          filters = Enum.join(["volume=#{db}dB" | Camera.leveller(plain)], ",")
+          {out, 0} = run.(~w(-hide_banner -nostdin -f lavfi -i sine=frequency=300:duration=6:sample_rate=48000) ++ ["-af", "volume=18dB," <> filters <> ",volumedetect", "-f", "null", "-"])
+          {mean, _} = Camera.loudness(out)
+          assert round(String.to_float(mean)) in range, "#{db} dB in, #{mean} dB out"
+        end
+
         for args <- [Camera.preview_args("/dev/no-camera", @mode, 64, 36), Camera.photo_args("/dev/no-camera", @mode, "#{dir}/p.jpg"), Camera.record_args("/dev/no-camera", @mode, plain, "#{dir}/v.mp4")] do
           {out, status} = run.(args)
           assert status != 0
@@ -199,6 +208,11 @@ defmodule Lepton.CameraTest do
       assert text =~ "-map 1:a -af pan=mono"
       assert text =~ "-c:a aac -b:a 128k -movflags +faststart /v.mp4 -map 0:v -vf scale=640:360,hflip"
       refute "-nostdin" in args
+
+      # (a Mac's microphones are made louder as they're read; a USB one's sound is levelled here)
+      refute text =~ "dynaudnorm"
+      usb = Camera.record_args("/dev/video0", @mode, %{card: 1, device: 0, name: "USB", kind: :plain}, "/v.mp4")
+      assert Enum.join(usb, " ") =~ "-map 1:a -af aresample=async=1,highpass=f=80,dynaudnorm="
 
       silent = Camera.record_args("/dev/video0", @mode, nil, "/v.mp4", seconds: 5)
       refute Enum.any?(silent, &(&1 in ["-f alsa", "1:a", "aac"]))

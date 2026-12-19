@@ -18,6 +18,9 @@ quality), else a Mac's internal microphones, else a headset's on the
 headphone jack. Without one, videos have no sound. Firefox uses the same camera and
 microphone in calls, and both can hear the microphone at once.
 
+A video's sound is brought to a normal level, however quiet the
+microphone; `volume mic` sets how loud the microphone itself hears.
+
 The camera and the microphone are read, and the files written, by
 FFmpeg, an app: `sudo app install ffmpeg`.
 

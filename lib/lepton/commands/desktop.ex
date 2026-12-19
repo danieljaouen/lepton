@@ -224,11 +224,12 @@ defmodule Lepton.Commands.Desktop do
     reader(args, ctx)
   end
 
-  defcmd "volume", "the sound volume: show it, set it (0-100, +N, -N), mute or unmute",
-    usage: "volume [N | +N | -N | up | down | mute | unmute | toggle]" do
+  defcmd "volume", "the sound volume: show it, set it (0-100, +N, -N), mute or unmute; the microphone's level (volume mic)",
+    usage: "volume [N | +N | -N | up | down | mute | unmute | toggle] | mic [N | +N | -N | up | down]" do
     result =
       case args do
         [] -> {:ok, Sound.status()}
+        ["mic" | rest] -> mic_level(rest)
         ["up"] -> Sound.change(5)
         ["down"] -> Sound.change(-5)
         ["mute"] -> Sound.mute(true)
@@ -241,6 +242,10 @@ defmodule Lepton.Commands.Desktop do
       end
 
     case result do
+      {:ok, %{level: level, name: name}} ->
+        IO.puts(ctx, "Microphone: #{level}% on #{name}")
+        0
+
       {:ok, st} ->
         on = if st.card, do: " on #{st.card.name}", else: " (no sound card)"
         IO.puts(ctx, "Volume: #{st.volume}%#{if st.muted, do: ", muted"}#{on}")
@@ -251,10 +256,25 @@ defmodule Lepton.Commands.Desktop do
         1
 
       :usage ->
-        IO.err(ctx, "usage: volume [N | +N | -N | up | down | mute | unmute | toggle]")
+        IO.err(ctx, "usage: volume [N | +N | -N | up | down | mute | unmute | toggle] | mic [N | +N | -N | up | down]")
         2
     end
   end
+
+  # `volume mic ...`
+  defp mic_level([]), do: Sound.mic_level()
+  defp mic_level(["up"]), do: Sound.change_mic_level(5)
+  defp mic_level(["down"]), do: Sound.change_mic_level(-5)
+
+  defp mic_level([<<sign, n::binary>>]) when sign in [?+, ?-] do
+    with {d, ""} when d >= 0 <- Integer.parse(n), do: Sound.change_mic_level(if(sign == ?+, do: d, else: -d)), else: (_ -> :usage)
+  end
+
+  defp mic_level([n]) do
+    with {v, ""} when v in 0..100 <- Integer.parse(String.trim_trailing(n, "%")), do: Sound.set_mic_level(v), else: (_ -> :usage)
+  end
+
+  defp mic_level(_), do: :usage
 
   defcmd "brightness", "the screen's brightness: show it, set it (0-100, +N, -N)",
     usage: "brightness [N | +N | -N | up | down]" do

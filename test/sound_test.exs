@@ -295,6 +295,33 @@ defmodule Lepton.SoundTest do
     assert {:error, "not a WAV file"} = Sound.wav_info(Path.join(dir, "e.wav"))
   end
 
+  test "the microphone's level: which control, percents, and remembered for each microphone" do
+    c = fn name, type, max -> %{numid: 1, name: name, type: type, count: 1, min: 0, max: max, user: false} end
+    # (the AK5370's, a USB microphone)
+    usb = [c.("Capture Channel Map", :integer, 36), c.("Mic Capture Switch", :boolean, 1), c.("Mic Capture Volume", :integer, 78)]
+    assert %{name: "Mic Capture Volume"} = level = Sound.mic_control(usb)
+    assert %{name: "Capture Volume"} = Sound.mic_control([c.("Master Playback Volume", :integer, 87), c.("Capture Volume", :integer, 63)])
+    assert Sound.mic_control([c.("Master Playback Volume", :integer, 87), c.("Capture Volume", :integer, 0)]) == nil
+    assert Sound.percent(level, 58) == 74
+    assert Sound.from_percent(level, 74) == 58
+    assert {Sound.from_percent(level, 0), Sound.from_percent(level, 100)} == {0, 78}
+    for p <- 0..100, wide = %{level | min: -100, max: 900}, do: assert(Sound.percent(wide, Sound.from_percent(wide, p)) == p)
+
+    st = %{volume: 40, muted: true, chosen: nil, mics: %{"AK5370" => 90, "Yeti = best" => 55}}
+    assert Sound.parse(Sound.format(st)) == st
+    assert Sound.parse("volume=40\nmuted=false\ncard=x\nmic=what\nnew=1\n") == %{volume: 40, muted: false, chosen: "x"}
+
+    assert {"", 2} = sh("volume mic loud")
+    assert {"", 2} = sh("volume mic 101")
+    assert {"", 2} = sh("volume mic +-5")
+    assert {"", 2} = sh("volume mic 5 6")
+
+    case Sound.mic_level() do
+      {:ok, %{name: name, level: n}} -> assert {"Microphone: #{n}% on #{name}\n", 0} == sh("volume mic")
+      {:error, why} -> assert {"volume: #{why}\n", 1} == sh("volume mic 2>&1")
+    end
+  end
+
   test "commands without a sound card" do
     if Lepton.Sound.status().cards == [] do
       assert {"No sound card. Add a sound device to the VM (UTM: Sound), or plug in USB audio.\n", 0} = sh("sound")

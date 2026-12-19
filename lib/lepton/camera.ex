@@ -238,6 +238,19 @@ defmodule Lepton.Camera do
   def photo_args(node, mode, file),
     do: ~w(-hide_banner -loglevel error -nostdin -y) ++ camera_input(node, mode) ++ ["-vf", "select=gte(n\\,30)", "-frames:v", "1", "-q:v", "2", "-update", "1", file]
 
+  @doc false
+  # A video's sound, brought to a normal level: speech comes from a USB
+  # microphone about 20 dB under what players expect. The gain follows
+  # the speech (up to 25 dB, over a few seconds, so that a pause's hiss
+  # isn't raised as much), then its peaks are evened out. (A Mac's
+  # microphones have their gain already: `mic_input/1`.)
+  def leveller(%{kind: :mac}), do: []
+
+  def leveller(_mic) do
+    ["highpass=f=80", "dynaudnorm=f=250:g=15:p=0.7:m=25:t=0.005",
+     "acompressor=threshold=-24dB:ratio=3:attack=5:release=120:makeup=5dB", "alimiter=limit=0.9:level=0"]
+  end
+
   @doc """
   ffmpeg's arguments for a video from `node` (and `mic`, if any) into
   `file`: H.264 and AAC in MP4, and with `preview: {w, h}` the window's
@@ -246,7 +259,7 @@ defmodule Lepton.Camera do
   """
   def record_args(node, mode, mic, file, opts \\ []) do
     {mic_in, filter} = if mic, do: mic_input(mic), else: {[], nil}
-    audio = if mic, do: ["-map", "1:a", "-af", filter, "-c:a", "aac", "-b:a", "128k"], else: []
+    audio = if mic, do: ["-map", "1:a", "-af", Enum.join([filter | leveller(mic)], ","), "-c:a", "aac", "-b:a", "128k"], else: []
 
     preview =
       case opts[:preview] do

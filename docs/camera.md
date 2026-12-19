@@ -28,6 +28,15 @@ camera mic                   # five seconds from the microphone: how loud?
 `~/mic-test.wav` and says how loud that was. Make some noise while it
 records. "That's silence" means the microphone gave nothing.
 
+## How loud
+
+A video's sound is brought to a normal level by itself: a quiet
+microphone's speech is made up to 25 dB louder, pauses less so. If it's
+still too quiet, or noisy, come closer to the microphone, or have it hear
+louder: `volume mic 90` (see [Sound](sound.html#the-microphone)).
+`camera mic` records the sound as it comes, so it shows what the
+microphone itself gives.
+
 ## Which camera, which microphone
 
 - **A Mac's camera** (the FaceTime HD camera, with the Asahi kernel):

@@ -62,6 +62,18 @@ defmodule Lepton.Sound do
   @doc "Play on card `index` (or `:bluetooth`, the Bluetooth headphones) from now on (`nil`: the one added last)."
   def use_card(index), do: call({:use, index})
 
+  @doc """
+  The microphone's own level (the one the Camera, dictation and Firefox
+  use): `{:ok, %{name, level}}`, 0 to 100, or `{:error, why}`.
+  """
+  def mic_level, do: call({:mic, & &1, false})
+
+  @doc "Set the microphone's level (0 to 100): remembered, for that microphone."
+  def set_mic_level(v) when is_number(v), do: call({:mic, fn _ -> round(v) end, true})
+
+  @doc "Change the microphone's level by `delta` points."
+  def change_mic_level(delta), do: call({:mic, &(&1 + delta), true})
+
   defp call(msg) do
     if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, msg, 10_000), else: {:error, "the sound service isn't running"}
   end
@@ -478,7 +490,7 @@ defmodule Lepton.Sound do
 
   @impl true
   def init(_opts) do
-    st = Map.merge(%{volume: 50, muted: false, chosen: nil, cards: [], bridge: nil}, load())
+    st = Map.merge(%{volume: 50, muted: false, chosen: nil, cards: [], bridge: nil, mics: %{}}, load())
     if Lepton.Sys.native?(), do: send(self(), :tick)
     {:ok, publish(st)}
   end
@@ -505,6 +517,27 @@ defmodule Lepton.Sound do
     end
   end
 
+  def handle_call({:mic, change, save}, _from, st) do
+    with %{card: card, name: name} <- mic() || {:error, "no microphone"},
+         %{} = control <- mic_control(ALSA.controls(card)) || {:error, "the #{name} has no level of its own"},
+         {:ok, [value | _]} <- ALSA.read(card, control) do
+      level = change.(st.mics[name] || percent(control, value)) |> max(0) |> min(100)
+      st = if save, do: %{st | mics: Map.put(st.mics, name, level)}, else: st
+
+      if save do
+        apply_mic_level(st)
+        save(st)
+      end
+
+      {:reply, {:ok, %{name: name, level: level}}, st}
+    else
+      {:error, why} when is_binary(why) -> {:reply, {:error, why}, st}
+      {:error, why} -> {:reply, {:error, "the microphone's level can't be read (#{why})"}, st}
+      # (a Bluetooth microphone: no card)
+      %{name: name} -> {:reply, {:error, "the #{name} has no level of its own"}, st}
+    end
+  end
+
   defp reply(st, opts \\ []) do
     st = apply_volume(st)
     if Keyword.get(opts, :save, true), do: save(st)
@@ -525,6 +558,7 @@ defmodule Lepton.Sound do
     # The cameras too, for Firefox's calls: until the Camera had run
     # once, they were root's only, and Meet said "Camera not found".
     Lepton.Camera.share()
+    apply_mic_level(st)
 
     if Enum.map(found, &{&1.index, &1.id}) == Enum.map(st.cards, &{&1.index, &1.id}) do
       # (and the headphones' mixer, started again if it stopped)
@@ -648,6 +682,33 @@ defmodule Lepton.Sound do
     _ -> nil
   end
 
+  @doc false
+  # The control of a card's microphone: its level, before it's recorded.
+  def mic_control(controls) do
+    levels = Enum.filter(controls, &(&1.type == :integer and &1.max > &1.min and String.ends_with?(&1.name, "Capture Volume")))
+    Enum.find(levels, &(&1.name == "Mic Capture Volume")) || List.first(levels)
+  end
+
+  @doc false
+  def percent(%{min: min, max: max}, value), do: round((value - min) * 100 / (max - min))
+  @doc false
+  def from_percent(%{min: min, max: max}, percent), do: min + round((max - min) * percent / 100)
+
+  # The level chosen for the microphone there is now, if one was: when it's
+  # plugged in again, after a restart, and if a program changed it.
+  defp apply_mic_level(%{mics: mics}) when mics == %{}, do: :ok
+
+  defp apply_mic_level(st) do
+    with %{card: card, name: name} <- mic(),
+         level when level != nil <- st.mics[name],
+         %{} = control <- mic_control(ALSA.controls(card)) do
+      value = from_percent(control, level)
+      if differs?(card, control, value), do: ALSA.write_control(card, control, value)
+    end
+
+    :ok
+  end
+
   # Headphones are where sound goes: their mixer runs (Lepton.Sound.Bridge),
   # started again if it stopped (bluealsactl found them busy: Firefox had
   # them open before its configuration moved to the mixer). Elsewhere: it
@@ -682,27 +743,36 @@ defmodule Lepton.Sound do
 
   defp load do
     case File.read(path()) do
-      {:ok, text} ->
-        for line <- String.split(text, "\n", trim: true), [k, v] <- [String.split(line, "=", parts: 2)], into: %{} do
-          case k do
-            "volume" -> {:volume, String.to_integer(v)}
-            "muted" -> {:muted, v == "true"}
-            "card" -> {:chosen, if(v == "", do: nil, else: v)}
-            _ -> {:ignored, v}
-          end
-        end
-        |> Map.delete(:ignored)
-
-      _ ->
-        %{}
+      {:ok, text} -> parse(text)
+      _ -> %{}
     end
   rescue
     _ -> %{}
   end
 
+  @doc false
+  def parse(text) do
+    for line <- String.split(text, "\n", trim: true), [k, v] <- [String.split(line, "=", parts: 2)], reduce: %{} do
+      saved ->
+        case k do
+          "volume" -> Map.put(saved, :volume, String.to_integer(v))
+          "muted" -> Map.put(saved, :muted, v == "true")
+          "card" -> Map.put(saved, :chosen, if(v == "", do: nil, else: v))
+          # (mic=90 AK5370: a line for each microphone whose level was set)
+          "mic" -> with({n, " " <> name} <- Integer.parse(v), do: Map.update(saved, :mics, %{name => n}, &Map.put(&1, name, n)), else: (_ -> saved))
+          _ -> saved
+        end
+    end
+  end
+
   defp save(st) do
     File.mkdir_p(Path.dirname(path()))
-    File.write(path(), "volume=#{st.volume}\nmuted=#{st.muted}\ncard=#{st.chosen}\n")
+    File.write(path(), format(st))
+  end
+
+  @doc false
+  def format(st) do
+    "volume=#{st.volume}\nmuted=#{st.muted}\ncard=#{st.chosen}\n" <> for({name, level} <- Enum.sort(st.mics), into: "", do: "mic=#{level} #{name}\n")
   end
 
   # -- Firefox ---------------------------------------------------------------------------------------------

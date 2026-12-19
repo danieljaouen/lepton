@@ -2,7 +2,7 @@
 title: Sound
 order: 15
 section: desktop
-summary: Sound cards, the volume (volume, the volume keys, the classic desktop's speaker), and playing sounds.
+summary: Sound cards, the volume (volume, the volume keys, the classic desktop's speaker), the microphone's level, and playing sounds.
 ---
 
 # Sound
@@ -27,6 +27,20 @@ MP3, FLAC, Ogg and the rest, videos and internet radio: see
 
 The volume and mute are remembered, on an installed system across
 restarts too.
+
+## The microphone
+
+```sh
+volume mic          # Microphone: 74% on AK5370
+volume mic 90       # it hears louder (0 to 100, +N, -N, up, down)
+```
+
+This is the level of the microphone the [Camera](camera.html),
+[dictation](speech.html) and Firefox's calls use, for all of them at once;
+Lepton remembers it for each microphone. `camera mic` records five
+seconds and says how loud they were: a peak ("at most") of -20 to -6 dB
+while you speak is good, and at 0 dB the sound is distorted. A Mac's
+internal microphones and Bluetooth ones have no level of their own.
 
 ## On the desktop
 
