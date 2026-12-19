@@ -341,6 +341,9 @@ On the live ISO the console logs straight back in, with a reminder that
   at startup until one is saved (Enter skips). Virtual machines have no
   Wi-Fi hardware, so you won't see it there. See
   [Networking](networking.html#wi-fi).
+- **The desktop.** Last, type `classic` on the computer's own screen for
+  the graphical desktop, with a taskbar and a Start menu; see
+  [The desktop](desktop.html#the-classic-desktop).
 
 ## Where next
 

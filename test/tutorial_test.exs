@@ -29,8 +29,22 @@ defmodule Lepton.TutorialTest do
     assert out =~ ~r/^\s+git\s/m
   end
 
+  # It takes the screen over until you leave it, so nothing comes after it.
+  test "the last step, here and in the site's tutorial, is the desktop: classic" do
+    cmds = for {_, _, cmd} <- Lepton.Tutorial.lessons(dotfiles_home()), do: cmd
+    assert List.last(cmds) == "classic" and Enum.count(cmds, &(&1 == "classic")) == 1
+
+    # (the guides aren't on the ISO)
+    for guide <- ["docs/tutorial.md"], {:ok, text} <- [File.read(guide)] do
+      blocks = Regex.scan(~r/^```sh\n(.*?)^```/ms, text, capture: :all_but_first) |> List.flatten()
+      assert List.last(blocks) == "classic\n" and Enum.count(blocks, &(&1 =~ ~r/^\s*classic\b/m)) == 1
+    end
+  end
+
   # Network configuration only exists on a real Lepton system.
   defp runnable?("ip " <> _), do: Lepton.Sys.native?()
+  # (the desktop takes the display until someone quits it)
+  defp runnable?("classic"), do: false
   defp runnable?(_), do: true
 
   # The lessons write to ~/tutorial and create a git repository, so run them

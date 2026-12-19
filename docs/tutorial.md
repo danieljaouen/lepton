@@ -1,15 +1,15 @@
 ---
 title: Tutorial
 order: 0
-summary: A guided tour of Lepton, from the first boot to the desktop, Firefox, USB devices, sound, Bluetooth and upgrades.
+summary: A guided tour of Lepton, from the first boot to the shell, the editor, USB devices, sound, Bluetooth, upgrades, Firefox and, last, the desktop.
 ---
 
 # Tutorial
 
 This tour takes you through Lepton one step at a time, from downloading
-it to the desktop, Firefox, USB drives, sound, Bluetooth and upgrading
-to a new release. Each lesson has commands to try. Type them as they
-are, then follow the link at the end of the lesson to the full guide.
+it to USB drives, sound, Bluetooth, upgrading to a new release, Firefox
+and, as the last step, the desktop. Each lesson has commands to try.
+Type them as they are, then follow the link to the full guide.
 
 Lines starting with `#` in the examples are comments: you don't type
 them. Inside Lepton, `help` lists every command and `man COMMAND` shows
@@ -55,7 +55,7 @@ More: [Getting started](getting-started.html).
 
 The disk now has two partitions: `LEPTON-OS`, which is Lepton itself, and
 `LEPTON-DATA`, which holds your home, your apps and your settings. A new
-release replaces only the first (lesson 18).
+release replaces only the first (lesson 17).
 
 More: [Install to a disk](getting-started.html#install-to-a-disk).
 
@@ -216,58 +216,7 @@ sudo passwd sam
 
 More: [Users and sudo](users.html).
 
-## 12. The desktop
-
-Lepton has a graphical desktop, Photon, with two looks. From the VM's
-window (not an SSH session):
-
-```sh
-classic                         # Windows 95-style, with a Start menu
-```
-
-- Double-click **Terminal** on the desktop, or press **Alt+Return**.
-- Drag windows by their title bars; **Alt+Tab** switches between them.
-- **Start** (or **C-Esc**) has the apps; **Exit Desktop** goes back to
-  the console (so does **C-Alt-Backspace**).
-- The taskbar's tray has the volume, and Wi-Fi and Bluetooth when there's
-  hardware for them, next to the clock.
-
-`photon` starts Photon's own, plainer look. In a terminal window,
-`photon info` lists the windows. **Print** saves a screenshot in
-`~/Pictures` (**Super+Shift+3** on a Mac keyboard), and so does
-`screenshot` in a terminal window.
-
-More: [The desktop](desktop.html).
-
-## 13. Firefox
-
-Firefox runs on the desktop. The first time, it is downloaded and
-installed (about 266 MB):
-
-- double-click **Firefox** on the classic desktop, or
-- run `firefox https://trylepton.app` in a terminal window.
-
-Give the VM 4 GB of memory for it. It plays video and sound too.
-
-More: [Firefox and other apps](apps.html).
-
-## 14. More displays
-
-Give the VM a second display (UTM: add a **Display** whose card is
-`virtio-gpu-pci`, not `virtio-ramfb`; see
-[displays](usb.html#displays)), then, on the desktop:
-
-```sh
-photon display              # the displays
-photon display mirror       # the same picture on both
-photon display extend       # one desktop across both (the default)
-```
-
-**Alt+Shift+Right** moves a window to the next display.
-
-More: [USB, hubs and displays](usb.html#displays).
-
-## 15. USB devices, drives and SD cards
+## 12. USB devices, drives and SD cards
 
 Plug devices into the Mac and pass them to the VM from UTM's **USB**
 menu. Hubs, keyboards and mice work as soon as they appear.
@@ -278,7 +227,7 @@ input                       # keyboards, mice, tablets
 ```
 
 A USB stick or SD card is mounted under `/media` within a second or two,
-and gets an icon on the classic desktop:
+and gets an icon on the desktop (lesson 19):
 
 ```sh
 lsblk
@@ -289,7 +238,19 @@ eject /media/MYSTICK        # then unplug it
 
 More: [USB, hubs and displays](usb.html), [USB drives and SD cards](storage.html).
 
-## 16. Sound
+## 13. More displays
+
+Give the VM a second display (UTM: add a **Display** whose card is
+`virtio-gpu-pci`, not `virtio-ramfb`; see
+[displays](usb.html#displays)). The desktop spreads across both. There,
+in a terminal window, `photon display` lists them, `photon display
+mirror` shows the same picture on both and `photon display extend` makes
+them one desktop again. **Alt+Shift+Right** moves a window to the next
+display.
+
+More: [USB, hubs and displays](usb.html#displays).
+
+## 14. Sound
 
 Give the VM a sound device (UTM: **Sound**), then:
 
@@ -302,12 +263,12 @@ volume unmute
 beep 440 500
 ```
 
-On the desktop, the volume keys work, and the classic desktop's speaker
-opens a volume control.
+On the desktop, the volume keys work, and the taskbar's speaker opens a
+volume control.
 
 More: [Sound](sound.html).
 
-## 17. Bluetooth
+## 15. Bluetooth
 
 With a USB Bluetooth adapter passed to the VM, put a keyboard, mouse or
 pair of headphones in pairing mode, then:
@@ -322,12 +283,11 @@ The first time, this installs Bluetooth support (about 8 MB). Pairing
 a keyboard shows a number: type it on the Bluetooth keyboard and press
 Enter. Paired headphones become where sound plays.
 
-On the classic desktop, click the Bluetooth rune in the tray for the same
-things.
+On the desktop, the Bluetooth rune in the taskbar does the same things.
 
 More: [Bluetooth](bluetooth.html).
 
-## 18. Your dotfiles
+## 16. Your dotfiles
 
 Lepton reads real configuration files: your `~/.zshrc`, `~/.spacemacs`,
 `~/.tmux.conf`, starship prompt and `~/.gitconfig`.
@@ -339,7 +299,7 @@ keys tmux
 
 More: [Your dotfiles, applied](dotfiles.html).
 
-## 19. Upgrade to a new release
+## 17. Upgrade to a new release
 
 When a new release comes out:
 
@@ -354,9 +314,46 @@ stay. You can also upgrade from inside Lepton with a downloaded ISO:
 
 More: [Updating Lepton](updating.html).
 
+## 18. Firefox
+
+Firefox runs on the desktop. Install it now (about 266 MB), so it's
+ready when you get there:
+
+```sh
+sudo app install firefox
+```
+
+Give the VM 4 GB of memory for it. It plays video and sound too.
+
+More: [Firefox and other apps](apps.html).
+
+## 19. The desktop
+
+The last step: Lepton's graphical desktop, with a taskbar, icons and a
+Start menu. Once you're there:
+
+- Double-click **Terminal** on the desktop, or press **Alt+Return**. Every
+  command of this tour works in its windows.
+- Double-click **Firefox**, or run `firefox https://trylepton.app` in a
+  terminal window.
+- Drag windows by their title bars; **Alt+Tab** switches between them.
+- **Start** (or **C-Esc**) has the apps. The taskbar has the volume, and
+  Wi-Fi and Bluetooth when there's hardware for them, next to the clock.
+- **Print** saves a screenshot in `~/Pictures` (**Super+Shift+3** on a Mac
+  keyboard), and so does `screenshot` in a terminal window.
+- **Exit Desktop** in the Start menu goes back to the console (so does
+  **C-Alt-Backspace**); `sudo poweroff` there turns Lepton off.
+
+[The desktop](desktop.html) has the full guide, and the plainer look,
+`photon`. Now start the desktop, from the VM's window (not an SSH
+session):
+
+```sh
+classic
+```
+
 ## Where next
 
 - [Commands](commands.html): every command and its options.
 - [Key bindings](keybindings.html): the editor's, tmux's and the shell's.
 - [Limitations](limitations.html): what Lepton doesn't do yet.
-- `sudo poweroff` when you're done.

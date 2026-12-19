@@ -23,6 +23,7 @@ defmodule Lepton.Tutorial do
       end)
 
     if Persist.installed?(), do: Persist.set_flag("tutorial-done")
+
     IO.puts(ctx, if(result == :quit, do: "\nTutorial stopped. Run `lepton-tutorial` to resume from the start.", else: "\n\e[1;32mThat's the tour - enjoy Lepton!\e[0m"))
     0
   end
@@ -123,7 +124,16 @@ defmodule Lepton.Tutorial do
        `help` lists commands, `man CMD` describes one, `keys` shows every
        binding loaded from your dotfiles, and `lepton-test` runs the
        self-test suite. Run `lepton-tutorial` to see this again.
-       """, "keys tmux | head -8"}
+       """, "keys tmux | head -8"},
+      # (always the last: it takes the screen over until you leave it)
+      {"The desktop",
+       """
+       The last step: `classic` starts the graphical desktop, with a
+       taskbar, icons and a Start menu. Alt+Return opens a terminal window,
+       Alt+Tab switches windows, and Firefox installs itself the first time
+       you open it. Exit Desktop in the Start menu (or Ctrl+Alt+Backspace)
+       comes back here. Run it on the computer's own screen, not over SSH.
+       """, "classic"}
     ]
   end
 
