@@ -925,13 +925,45 @@ defmodule Lepton.Commands.Dev do
     end
   end
 
-  defp git_cmd("ls-remote", [url | _], ctx) do
-    home = Ctx.home(ctx)
-    url = url |> expand_github_shorthand() |> Remote.rewrite_url(Config.global(home))
+  defp git_cmd("ls-remote", rest, ctx) do
+    {flags, names} = Enum.split_with(rest, &(String.starts_with?(&1, "-") and &1 != "-"))
+    flag = fn list -> Enum.any?(flags, &(&1 in list)) end
 
-    case Remote.ls_remote(url, "git-upload-pack", home: home, env: ctx.env) do
-      {:ok, refs, _} -> for {ref, sha} <- refs, do: IO.puts(ctx, "#{sha}\t#{ref}"); 0
-      {:error, e} -> IO.err(ctx, "fatal: #{e}"); 128
+    case flags -- Enum.filter(flags, &(&1 in ~w(-t --tags -b --branches -h --heads --refs -q --quiet --exit-code --get-url))) do
+      [] ->
+        {name, patterns} = List.pop_at(names, 0)
+        {url, cfg} = ls_remote_url(name, ctx)
+        kinds = if(flag.(~w(-b --branches -h --heads)), do: ["refs/heads/"], else: []) ++ if(flag.(~w(-t --tags)), do: ["refs/tags/"], else: [])
+
+        if flag.(["--get-url"]) do
+          IO.puts(ctx, Remote.rewrite_url(url, cfg))
+          0
+        else
+          url = Remote.rewrite_url(url, cfg)
+
+          case Remote.ls_remote(url, "git-upload-pack", home: Ctx.home(ctx), env: ctx.env) do
+            {:ok, refs, _} ->
+              # As git does: says which repository, when you didn't.
+              if name == nil and !flag.(~w(-q --quiet)), do: IO.err(ctx, "From #{url}")
+
+              shown =
+                for {ref, sha} <- refs,
+                    kinds == [] or String.starts_with?(ref, kinds),
+                    !flag.(["--refs"]) or (String.starts_with?(ref, "refs/") and not String.ends_with?(ref, "^{}")),
+                    patterns == [] or Enum.any?(patterns, &ref_matches?(ref, &1)),
+                    do: IO.puts(ctx, "#{sha}\t#{ref}")
+
+              if shown == [] and flag.(["--exit-code"]), do: 2, else: 0
+
+            {:error, e} ->
+              IO.err(ctx, "fatal: #{e}")
+              128
+          end
+        end
+
+      [bad | _] ->
+        IO.err(ctx, "git ls-remote: unknown option #{bad}\nusage: git ls-remote [--branches] [--tags] [--refs] [-q] [--exit-code] [--get-url] [REMOTE | URL [PATTERN...]]")
+        129
     end
   end
 
@@ -1133,6 +1165,28 @@ defmodule Lepton.Commands.Dev do
         IO.err(ctx, "usage: git #{cmd} [-b NEW] BRANCH")
         1
     end
+  end
+
+  # What `git ls-remote NAME` reads: a remote of this repository, or a URL.
+  # Without NAME: the branch's own remote, or origin.
+  defp ls_remote_url(name, ctx) do
+    repo = if root = Git.root(ctx.cwd), do: Repo.open(root, Ctx.home(ctx))
+    if name == nil and repo == nil, do: raise("No remote configured to list refs from.")
+    cfg = if repo, do: Config.load(repo), else: Config.global(Ctx.home(ctx))
+    remote = name || Config.get(cfg, "branch \"#{Git.current_branch(repo)}\"", "remote") || "origin"
+    url = repo && Git.remote_url(repo, remote)
+
+    cond do
+      url -> {url, cfg}
+      name == nil -> raise "No remote configured to list refs from."
+      true -> {expand_github_shorthand(name), cfg}
+    end
+  end
+
+  # A pattern matches a ref's last parts: `main` and `heads/*`, as in git.
+  defp ref_matches?(ref, pattern) do
+    re = pattern |> Regex.escape() |> String.replace("\\*", ".*") |> String.replace("\\?", ".")
+    Regex.match?(Regex.compile!("(^|/)" <> re <> "$"), ref)
   end
 
   defp expand_github_shorthand(url) do

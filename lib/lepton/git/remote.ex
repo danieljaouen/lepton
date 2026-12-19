@@ -204,7 +204,10 @@ defmodule Lepton.Git.Remote do
   end
 
   defp open(url, service, opts) do
-    case ssh_url(url) do
+    case ssh_url(url) || if(!String.match?(url, ~r{^https?://}i), do: :other) do
+      :other ->
+        {:error, "'#{url}' isn't a remote, or an https:// or ssh address"}
+
       nil ->
         case http(:get, "#{base(url)}/info/refs?service=#{service}", nil, nil, opts) do
           {:ok, body} ->

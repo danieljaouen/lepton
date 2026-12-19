@@ -106,7 +106,8 @@ defmodule Lepton.SSHTest do
 
     defp advertise(repo, service) do
       heads = for b <- Git.branches(repo), do: {"refs/heads/" <> b, Git.resolve_ref(repo, "refs/heads/" <> b)}
-      refs = if service == "git-upload-pack" and heads != [], do: [{"HEAD", Git.head_sha(repo)} | heads], else: heads
+      tags = for t <- File.ls!(Path.join(repo.git_dir, "refs/tags")), do: {"refs/tags/" <> t, Git.resolve_ref(repo, "refs/tags/" <> t)}
+      refs = if service == "git-upload-pack" and heads != [], do: [{"HEAD", Git.head_sha(repo)} | heads] ++ tags, else: heads
       caps = if service == "git-upload-pack", do: "side-band-64k ofs-delta symref=HEAD:refs/heads/#{Git.current_branch(repo)}", else: "report-status side-band-64k"
 
       lines =
@@ -385,6 +386,23 @@ defmodule Lepton.SSHTest do
 
     assert {out, _, 0} = run("git ls-remote ssh://git@127.0.0.1:#{port}/proj", home, work)
     assert out =~ "#{Git.head_sha(repo)}\trefs/heads/main"
+
+    # By the remote's name, or the branch's own; branches, tags, patterns.
+    {_, _, 0} = run("git tag v1.0", home, origin)
+    sha = Git.head_sha(repo)
+    assert {"#{sha}\tHEAD\n#{sha}\trefs/heads/main\n#{sha}\trefs/tags/v1.0\n", "", 0} == run("git ls-remote origin", home, c1)
+    assert {out, "From srv:proj\n", 0} = run("git ls-remote", home, c1)
+    assert out =~ "\trefs/heads/main\n"
+    assert {"#{sha}\trefs/tags/v1.0\n", "", 0} == run("git ls-remote --tags origin", home, c1)
+    assert {"#{sha}\trefs/heads/main\n", "", 0} == run("git ls-remote --heads origin 'ma*'", home, c1)
+    assert {"", "", 2} == run("git ls-remote --exit-code origin nothing", home, c1)
+    assert {"srv:proj\n", "", 0} == run("git ls-remote --get-url origin", home, c1)
+    assert {"", err, 128} = run("git ls-remote upstream", home, c1)
+    assert err =~ "'upstream' isn't a remote"
+    assert {"", err, 129} = run("git ls-remote --frob origin", home, c1)
+    assert err =~ "unknown option --frob"
+    assert {"", err, code} = run("git ls-remote", home, work)
+    assert code != 0 and err =~ "No remote configured"
 
     # Push a commit; the server's branch moves to it.
     File.write!(Path.join(c1, "NEW.md"), "pushed\n")

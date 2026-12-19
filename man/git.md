@@ -111,7 +111,12 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   remotes.
 - `config [--global] KEY [VALUE]`, `config -l`: read or set
   configuration.
-- `ls-remote URL`, `ls-files [-o]`, `rev-parse [--short[=N]]
+- `ls-remote [--branches] [--tags] [REMOTE|URL [PATTERN...]]`: the
+  branches and tags a remote has (by default your branch's remote).
+  `--refs` leaves out `HEAD` and peeled tags, `-q` the "From" line;
+  `--exit-code` exits 2 when nothing matches; `--get-url` prints the
+  address.
+- `ls-files [-o]`, `rev-parse [--short[=N]]
   [--verify] [-q] REV` (`--short`: 7 characters, as `log`'s `%h`; `-q`:
   exit 1, silently, for a revision that doesn't exist), `cat-file
   -t|-s|-p OBJECT`, `hash-object [-w] FILE`: plumbing.
