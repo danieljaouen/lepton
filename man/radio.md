@@ -62,4 +62,4 @@ removed or found) gives way to them after a few seconds.
 
 ## SEE ALSO
 
-play(1), volume(1), proxy(1), https://trylepton.app/docs/media.html
+play(1), volume(1), proxy(1), https://trylepton.app/docs/radio.html

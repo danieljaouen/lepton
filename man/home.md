@@ -89,4 +89,4 @@ whether it is unlocked. root may run every subcommand for another user.
 
 ## SEE ALSO
 
-passwd(1), useradd(1), sshd(8), su(1), https://trylepton.app/docs/users.html#encrypted-homes
+passwd(1), useradd(1), sshd(8), su(1), https://trylepton.app/docs/home-encryption.html

@@ -78,4 +78,4 @@ the way; a client that answers none for 2 minutes is disconnected.
 
 ## SEE ALSO
 
-ssh(1), ssh-keygen(1), rsync(1), svc(1), useradd(1), home(1), https://trylepton.app/docs/ssh.html#logging-in-to-lepton
+ssh(1), ssh-keygen(1), rsync(1), svc(1), useradd(1), home(1), https://trylepton.app/docs/ssh-server.html

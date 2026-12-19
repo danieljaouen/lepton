@@ -1,22 +1,20 @@
 ---
 title: Scheduled jobs (cron)
-order: 9
+order: 8
 section: system
-summary: Run commands at set times with crontab and the cron service.
+summary: Run commands at set times with crontab.
 ---
 
 # Scheduled jobs: cron
 
-The `cron` service runs commands at set times: backups at night, a
-report every hour, something at every boot. Each user has a **crontab**,
-a table of times and commands, and the jobs in it run as that user, in
-their home directory.
+Each user has a **crontab**, a table of times and commands. The jobs run
+as that user, in their home directory.
 
 ```sh
-crontab -e        # edit yours (in le); it's checked when you save
+crontab -e        # edit yours; it's checked when you save
 crontab -l        # show it
-crontab -r        # remove it
 crontab -t        # number your jobs; crontab -t 2 runs the second now
+crontab -r        # remove it
 svc logs cron     # what ran, and what the jobs printed
 ```
 
@@ -30,118 +28,59 @@ svc logs cron     # what ran, and what the jobs printed
 @reboot                 date >> ~/boots.log
 ```
 
-The five fields are minute, hour, day of the month, month and day of the
-week:
-
 | Field | Values |
 |---|---|
 | minute | 0-59 |
-| hour | 0-23 |
+| hour | 0-23, in your [time zone](time.html) |
 | day of month | 1-31 |
 | month | 1-12, or `jan`-`dec` |
 | day of week | 0-7 (0 and 7 are Sunday), or `sun`-`sat` |
 
 Each field is `*` (any), a number, a list (`1,15`), a range (`1-5`) or a
-step (`*/10`, `0-30/10`). When both day fields are restricted, a day
-matching either runs the job. `@hourly`, `@daily`, `@weekly`,
-`@monthly`, `@yearly` and `@reboot` (when Lepton starts) can stand in
-for the five fields.
+step (`*/10`). When both day fields are set, a day matching either runs
+the job. `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` and
+`@reboot` can stand in for all five.
 
-Times are **local**, in the time zone `date` shows (see [time](time.html)): a job at
-`0 9 * * *` runs at 9 in the morning where you are.
-
-- `NAME=value` lines set environment variables for the jobs after them.
-- In a command, `%` starts its standard input (write `\%` for a percent
-  sign, as in `date +\%F`).
+- `NAME=value` lines set variables for the jobs after them.
+- In a command, write `\%` for a percent sign (`date +\%F`).
 - Jobs run without your `~/.zshrc`, so use commands, not aliases.
-
-## The log
-
-What a job prints goes to the cron log, not to a terminal (and by
-mail too, with `MAILTO`: below):
-
-```sh
-svc logs cron       # recent lines
-svc logs cron -f    # follow it
-```
-
-```text
-Nov 20 03:00:00 cron[105]: (alice) CMD (rsync -a ~/notes/ /media/BACKUP/notes/)
-Nov 20 03:00:01 cron[105]: (alice) exited with status 23: rsync -a ~/notes/ /media/BACKUP/notes/
-```
 
 ## Testing a job
 
-To see a job work without waiting for its time, number your jobs with
-`crontab -t` and run one with `crontab -t N`:
-
-```text
-$ crontab -t
-1  0 3 * * 1-5 rsync -a ~/notes/ /media/BACKUP/notes/
-2  @reboot date >> ~/boots.log
-$ crontab -t 1
-running: rsync -a ~/notes/ /media/BACKUP/notes/
-```
-
-It runs the way cron would: as you, in your home directory, with cron's
-environment and not your `~/.zshrc`, so a job that works here works on
-schedule. What it prints is shown on the terminal, followed by its exit
-status if it failed, and with `MAILTO` set it's mailed too. The lines
-of `/etc/crontab` that run as you are listed after your own (root sees
-logrotate there); root tests another user's jobs with `crontab -u USER
--t N`.
+`crontab -t N` runs a job the way cron would, with cron's environment, and
+shows what it prints. A job that works there works on schedule.
 
 ## Mail: MAILTO
 
-With a `MAILTO` line, a job that prints anything mails it to you, as
-cron always has: set up [sending mail](mail.html) once, then
+Set up [sending mail](mail.html) once, and a `MAILTO` line has cron mail
+you what each job prints:
 
 ```text
 MAILTO=me@example.com
 0 3 * * * rsync -a ~/notes/ /media/BACKUP/notes/
 ```
 
-The message's subject is `Cron <alice@lepton> rsync -a ...`, its text
-what the job printed (and its exit status, when that isn't 0). A job
-that prints nothing sends nothing, so a quiet backup stays quiet until
-something goes wrong. Several addresses go with commas; `MAILTO=` (empty)
-turns it off for the lines after it; `MAILFROM=` sets the sender. It
-goes through your own mail settings (`~/.config/lepton/mail`, else the
-system's); a mail that can't be sent is noted in the cron log.
+A job that prints nothing sends nothing. Several addresses go with commas,
+and `MAILFROM=` sets the sender.
 
-## The service
+## One at a time
 
-`cron` is on by default: it starts at boot and reads every crontab each
-minute, so a change takes effect at the next minute. To turn it off:
-
-```sh
-sudo svc disable --now cron
-```
-
-Crontabs are kept in `/var/lib/lepton/cron`, so on an installed system
-they survive restarts. Root manages anyone's with `crontab -u USER`.
-
-## The system's jobs
-
-`/etc/crontab` holds the system's own jobs, and its lines name the user
-each runs as, after the schedule:
-
-```text
-17 * * * * root logrotate /etc/logrotate.conf
-@reboot root logrotate /etc/logrotate.conf
-```
-
-Lepton's runs [logrotate](system.html#logs) hourly and at boot, and
-`backup --scheduled` hourly, which makes a [backup](backups.html) when
-backups are on and one is due (and does nothing otherwise). Add your
-own lines there (`sudo le /etc/crontab`; on an installed system your
-changes to `/etc` are kept), or use your crontab.
-
-To keep a job from running twice at once (one that may take longer than
-its interval), run it under `flock`:
+To keep a slow job from running twice at once, use `flock`:
 
 ```text
 */5 * * * * flock -n /tmp/sync.lock rsync -a ~/notes/ backup:/notes/
 ```
+
+## The system's jobs
+
+`/etc/crontab` holds the system's jobs. Its lines name an account after
+the schedule:
+
+```text
+17 * * * * root logrotate /etc/logrotate.conf
+```
+
+Root manages anyone's crontab with `crontab -u USER`. To turn cron off:
+`sudo svc disable --now cron`.
 
 <!-- commands: crontab crond -->

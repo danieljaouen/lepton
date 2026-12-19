@@ -50,4 +50,4 @@ running, everything opens in new tabs of it, `open .` included.
 
 ## SEE ALSO
 
-le(1), firefox(1), photo(1), reader(1), play(1), torrent(1), snes(1), https://trylepton.app/docs/desktop.html#opening-files
+le(1), firefox(1), photo(1), reader(1), play(1), torrent(1), snes(1), https://trylepton.app/docs/opening-files.html

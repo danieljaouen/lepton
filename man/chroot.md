@@ -30,4 +30,4 @@ and writes to standard output. The exit status is COMMAND's; 125 when
 
 ## SEE ALSO
 
-app(1), mount(1), https://trylepton.app/docs/system.html#other-linux-systems-chroot
+app(1), mount(1), https://trylepton.app/docs/chroot.html

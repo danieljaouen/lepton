@@ -1,34 +1,30 @@
 ---
 title: Wikipedia, offline
-order: 18
-section: desktop
-summary: The whole of Wikipedia on a drive of yours, read in Firefox without the internet: one file to download, then the Start menu's Wikipedia finds it and opens it.
+order: 14
+section: apps
+summary: Keep the whole of Wikipedia on a drive, and read it in Firefox without the internet.
 ---
 
 # Wikipedia, offline
 
-Wikipedia fits on a drive: every article, with its pictures, in one
-file. **Wikipedia**, in the Start menu of the
-[classic desktop](desktop.html#the-classic-desktop), finds that file on
-a drive you plugged in, or in your home, and opens it in Firefox, with
-its search. No internet needed. Or, from a terminal:
+All of Wikipedia fits in one file. Download it once, and **Wikipedia** in
+the Start menu finds it on a drive or in your home, and opens it in
+Firefox. Or, from a terminal:
 
 ```sh
-wikipedia            # find it, and open it in Firefox
-wikipedia list       # the files it found
-wikipedia stop       # stop serving it (it stops by itself at power-off)
+wikipedia            # find it, and open it
+wikipedia list       # the files it found, and whether they're complete
+wikipedia stop       # stop serving it
 ```
 
-[Kiwix](https://kiwix.org) reads the file. It's an app, installed the
-first time (`sudo app install kiwix-tools`); the terminal window that
-opens offers to do it.
+The first time, it installs [Kiwix](https://kiwix.org), which reads the
+file.
 
 ## Getting the file
 
-Kiwix makes these files, called ZIM files, from Wikipedia every few
-months, in many languages. They're listed at
+Choose one at
 [download.kiwix.org/zim/wikipedia](https://download.kiwix.org/zim/wikipedia/).
-In English (sizes of late 2026):
+In English, in late 2026:
 
 | Name starts with | What's in it | Size |
 |---|---|---|
@@ -37,52 +33,33 @@ In English (sizes of late 2026):
 | `wikipedia_en_all_mini` | every article's introduction | 13 GB |
 | `wikipedia_en_top_maxi` | the most read articles, with pictures | 7 GB |
 
-The pictures are smaller than on the website, and there are no videos.
-Download the one you chose, with its date, to the drive:
-
 ```sh
 cd /media/BACKUP
 wget -c https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_maxi_2026-08.zim
 ```
 
-It says how much it has and how long is left; all of it takes hours. If
-it's cut off, or you stop it with Ctrl-C, the same line goes on from
-where it was (that's what `-c` is for). `wikipedia list` says whether a
-file is complete. To check every byte of it against Kiwix's checksum:
+It can take hours. If it's cut off, the same command goes on from there.
+To check the file afterwards:
 
 ```sh
 curl -sL https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_maxi_2026-08.zim.sha256 | shasum -c
 ```
 
-The drive can be exFAT, ext4 or NTFS. FAT32 can't hold a file over
-4 GB ([formatting a drive](storage.html)).
+The drive can be exFAT, ext4 or NTFS, but not FAT32, which can't hold a
+file over 4 GB.
 
-## Where it looks
+## Where to put it
 
-On every mounted drive, and in its folders (not in the folders inside
-those); and in your home folder, `~/Downloads`, `~/Documents`,
-`~/Wikipedia` and `~/zim`. One file opens at its front page. With
-several, the page that opens lists them all: Kiwix has Wiktionary,
-Wikivoyage, Project Gutenberg's books and
-[much more](https://download.kiwix.org/zim/) as ZIM files too, and any
-of them works here.
+At the top of a drive, or in a folder there; or in your home,
+`~/Downloads`, `~/Documents`, `~/Wikipedia` or `~/zim`.
 
-To update, download the newer file and delete the old one.
+Kiwix has [other libraries](https://download.kiwix.org/zim/) too, such as
+Wiktionary and Project Gutenberg. With several files, the first page lists
+them all.
 
-## While it runs
+## From your phone
 
-Kiwix runs as you, and answers only on this computer
-(`http://127.0.0.1:8484/`, or another port if that one is taken), so
-bookmarks in it keep working while it runs. It goes on after you close
-Firefox; `wikipedia stop` ends it.
-
-[Ejecting](storage.html) the drive stops it first, so the drive isn't
-"in use". If you pull the drive out, it stops by itself.
-
-Links to other websites in the articles still need the internet.
-
-To let your phone or another computer read it, run Kiwix's server
-yourself, on every address:
+It answers only on this computer. To let others on your network read it:
 
 ```sh
 kiwix-serve -p 8080 /media/BACKUP/wikipedia_en_all_maxi_2026-08.zim

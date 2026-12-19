@@ -74,7 +74,7 @@ The user documentation is at **<https://trylepton.app/docs/>**:
   [networking](https://trylepton.app/docs/networking.html),
   [system](https://trylepton.app/docs/system.html),
   [the desktop](https://trylepton.app/docs/desktop.html),
-  [Firefox and apps](https://trylepton.app/docs/apps.html),
+  [Firefox](https://trylepton.app/docs/firefox.html), [apps](https://trylepton.app/docs/apps.html),
   [your dotfiles](https://trylepton.app/docs/dotfiles.html) and
   [limitations](https://trylepton.app/docs/limitations.html)
 - Reference: [every command](https://trylepton.app/docs/commands.html),
@@ -241,15 +241,33 @@ network is up; `:dotfiles` needs your dotfiles (on a Mac: `~/.dotfiles` or
 repository, with the `qemu` app installed: Lepton boots its ISO in a
 virtual machine of its own. With nested virtualization (`mix lepton.qemu
 --nested` on an M3 or later Mac) the guest has KVM and the suite takes
-about as long as on the Mac; see docs/virtual-machines.md.
+about as long as on the Mac; see docs/building.md.
 
 `mix lepton.qemu --kernel asahi --test` runs the suite on the Asahi kernel
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
 Current results: 1052 tests, 0 failures inside the VM (run from the live
-ISO; the 32 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 1025 tests plus 59 excluded (native/network) on the host.
+ISO; the 34 `:docs` tests, for the docs, site tags and build tasks, are
+host-only), and 1027 tests plus 59 excluded (native/network) on the host.
+
+## Official package updates
+
+`lpm` takes an update to a built-in command from hex.pm only if the package
+is official: each of its hex.pm owners is the `lepton` organization or a
+member, and the list is signed with the Lepton key. After the first
+publish, hand the package over with `mix hex.owner transfer PACKAGE lepton`.
+
+```sh
+mix hex.user auth        # once; the owner check reads the org's members
+mix lepton.official add lepton_grep 1.2.0 --replaces grep,egrep [--dep NAME@VERSION ...]
+```
+
+`add` pins the checksums from hex.pm, and refuses unless every dependency is
+pinned; `list`, `remove` and `sign` manage the list. Then commit and push it
+in the site checkout. The signing key and the organization's API key are in
+the macOS Keychain (`lepton-official-signing-key`, `hex-lepton`), never in a
+repository.
 
 ## Version updates
 
@@ -258,7 +276,7 @@ Lepton is built from. `mix lepton.versions --check` says whether one is
 newer; updates are done on request (upgrade, rebuild, fix, test, commit,
 push and publish: the steps are in CLAUDE.md). Inside Lepton, no upgrade
 is needed: the build fetches the OTP and Elixir `versions.toml` names
-(docs/virtual-machines.md). `tools/daily-update` runs
+(docs/building.md). `tools/daily-update` runs
 the check and the update unattended, for a scheduler; none is set up.
 
 ## Roadmap: GUI and web browser
@@ -278,7 +296,7 @@ The CLI layers were built so a graphical stack can sit on top of them:
    rasterizer in Elixir.
 5. **Browser** (done, natively): Firefox runs on Photon, installed on
    demand from Alpine's packages
-   ([guide](https://trylepton.app/docs/apps.html)). Lepton's own `www`
+   ([guide](https://trylepton.app/docs/firefox.html)). Lepton's own `www`
    stays a text browser (HTTP(S), an HTML tokenizer, text layout and
    links).
 

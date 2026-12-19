@@ -1,98 +1,56 @@
 ---
 title: Proxies
-order: 10
+order: 6
 section: network
-summary: Reach the internet through a proxy, or a chain of them (HTTP and SOCKS), for the web, git, packages, Firefox and SSH.
+summary: Reach the internet through a proxy, or a chain of them.
 ---
 
 # Proxies
 
-Some networks only reach the internet through a **proxy**: a server that
-makes connections on your behalf. Offices and schools often have an
-HTTP proxy; a SOCKS proxy is what `ssh -D` and [Tor](tor.html) provide. Lepton can
-send its connections through one, or through a **chain** of them, each
-reached through the one before (as `proxychains` does).
+Some networks only reach the internet through a **proxy**. If you don't
+know whether you need one, you probably don't.
 
 ```sh
-sudo proxy set http://proxy.example.com:3128        # one proxy
-sudo proxy set http://me:secret@proxy:8080          # with a user name and password
-sudo proxy set http://proxy:3128 socks5h://10.0.0.5:1080   # a chain: through both
-proxy                                               # what is set
-proxy test                                          # try https://trylepton.app/ through it
-sudo proxy off                                      # back to connecting directly
+sudo proxy set http://proxy.example.com:3128
+sudo proxy set http://me:secret@proxy:8080                  # with a login
+sudo proxy set http://proxy:3128 socks5h://10.0.0.5:1080    # a chain, through both
+proxy                                                       # what is set
+proxy test                                                  # try it
+sudo proxy off
 ```
-
-If you don't know whether you need one, you probably don't: without a
-proxy, Lepton connects directly, as before. Your network's
-administrator (or your browser's settings on another computer) can tell
-you the proxy's address.
-
-## Kinds of proxy
 
 | Address | What it is |
 |---|---|
-| `http://host:port` | an HTTP proxy (CONNECT); port 3128 if left out |
-| `socks5://host:port` | SOCKS5; names are resolved by Lepton |
-| `socks5h://host:port` | SOCKS5, names resolved by the proxy (needed for Tor's `.onion` names) |
+| `http://host:port` | an HTTP proxy |
+| `socks5://host:port` | SOCKS5; Lepton looks names up |
+| `socks5h://host:port` | SOCKS5; the proxy looks names up (needed for [Tor](tor.html)) |
 | `socks4://`, `socks4a://` | older SOCKS servers |
-
-Any of them may carry `user:password@` before the host. The passwords
-are kept in `/var/lib/lepton/proxy`, readable only by root, and `proxy`
-shows them as `***`.
 
 ## What goes through it
 
-Everything Lepton connects to: `curl`, `www`, `git` and `gh`, `lpm`,
-`app install`, the time zone lookup, [Firefox](apps.html),
-[SSH](ssh.html) (so also git and rsync over SSH),
-[Radio](media.html) (its station search and the stations' streams) and
-[Torrents](torrents.html) (peers, and HTTP and HTTPS trackers).
+Lepton's downloads, git, packages and apps, [SSH](ssh.html), IRC, mail,
+the Radio and [Torrents](torrents.html), and [Firefox](firefox.html) once
+you restart it.
 
-What speaks UDP can't go through a proxy, so it's reached directly: the
-NTP time servers, and Torrents' UDP trackers and DHT (see [Torrents
-through a proxy](torrents.html#through-a-proxy)). To send everything
-through, UDP included, use a [VPN](vpn.html) instead (or as well).
+Proxies don't carry UDP, so the clock's time servers and some of Torrents'
+traffic go directly. To send everything another way, use a
+[VPN](vpn.html).
 
-Some hosts are always reached directly: by default `localhost`,
-`127.0.0.1`, `::1` and names ending in `.local`. Change the list with
-`sudo proxy no-proxy localhost,127.0.0.1,.corp.example.com` (a name
-starting with `.` covers a whole domain; `*` means everything).
+`localhost` and names ending in `.local` are always reached directly.
+Change that list with
+`sudo proxy no-proxy localhost,127.0.0.1,.corp.example.com`.
 
 ## For one command
 
-The usual variables override the setting for one command:
-
 ```sh
-https_proxy=http://proxy:3128 curl https://example.com/   # web requests
-all_proxy=socks5h://127.0.0.1:9050 git clone ...           # web and SSH
+https_proxy=http://proxy:3128 curl https://example.com/
+all_proxy=socks5h://127.0.0.1:9050 git clone ...
 no_proxy=intranet.example.com curl http://intranet.example.com/
-curl -x socks5://127.0.0.1:1080 https://example.com/       # curl's own option
 ```
 
-`http_proxy` and `https_proxy` apply to the web, `all_proxy` to anything,
-`no_proxy` lists hosts to reach directly. Upper-case names work too.
+`http_proxy` and `https_proxy` are for the web, and `all_proxy` for
+anything.
 
-## SSH through proxies and jump hosts
+HTTPS proxies (TLS to the proxy itself) and PAC files aren't supported.
 
-SSH connections use the proxy chain too. SSH also has its own ways of
-going through other machines, which work the same in Lepton as in
-OpenSSH:
-
-```sh
-ssh -J bastion.example.com server.internal            # through a jump host
-ssh -J me@hop1,me@hop2:2222 server.internal           # a chain of jump hosts
-ssh -o ProxyCommand='ssh -W %h:%p bastion' server.internal
-ssh -o ProxyCommand='nc -X connect -x proxy:3128 %h %p' server.example.com
-```
-
-or in `~/.ssh/config`:
-
-```
-Host inside
-  HostName server.internal
-  ProxyJump bastion.example.com
-```
-
-See [SSH](ssh.html#jump-hosts-and-proxies).
-
-<!-- commands: proxy nc curl -->
+<!-- commands: proxy -->

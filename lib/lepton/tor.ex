@@ -60,7 +60,7 @@ defmodule Lepton.Tor do
     Log notice stdout
 
     # Libera.Chat's onion service, by the name its guide connects to
-    # (irc: trylepton.app/docs/irc.html#over-tor).
+    # (irc: trylepton.app/docs/irc-login.html#over-tor).
     MapAddress palladium.libera.chat #{libera_onion()}
     """
   end

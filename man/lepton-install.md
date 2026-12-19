@@ -67,4 +67,4 @@ the encryption.
 
 ## SEE ALSO
 
-lsblk(1), useradd(1), sudo(1), data(1), backup(1), https://trylepton.app/docs/getting-started.html
+lsblk(1), useradd(1), sudo(1), data(1), backup(1), https://trylepton.app/docs/install.html

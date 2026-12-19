@@ -30,4 +30,4 @@ release's. On the live ISO `/etc` is in memory, and resets at boot.
 
 ## SEE ALSO
 
-app(1), mount(1), https://trylepton.app/docs/system.html#storage-and-persistence
+app(1), mount(1), https://trylepton.app/docs/persistence.html

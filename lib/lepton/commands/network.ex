@@ -57,7 +57,7 @@ defmodule Lepton.Commands.Network do
           /msg NickServ CERT ADD
         which adds the certificate you're connected with (Libera.Chat, OFTC).
         Then a password isn't needed: take out a "sasl #{net} ..." line, if there is one.
-        (man irc, or trylepton.app/docs/irc.html#logging-in-with-a-key)\
+        (man irc, or trylepton.app/docs/irc-login.html#logging-in-with-a-key)\
         """)
 
         0

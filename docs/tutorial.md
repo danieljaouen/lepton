@@ -97,7 +97,7 @@ wc -l todo.txt
 cp todo.txt done.txt && ls
 ```
 
-More: [The editor](editor.html), [System](system.html).
+More: [The editor](editor.html).
 
 ## 5. More of the editor
 
@@ -120,7 +120,7 @@ printf 'apple one\nbanana two\ncherry three\n' > ~/fruit.txt
 le ~/fruit.txt              # then try: gg C-v jj I# Esc
 ```
 
-More: [A tour of le](editor.html#a-tour-beyond-the-basics).
+More: [Editing in le](editing.html).
 
 ## 6. tmux
 
@@ -156,7 +156,7 @@ sudo wifi connect MyNetwork     # asks for the passphrase
 wifi
 ```
 
-More: [Networking](networking.html).
+More: [Networking](networking.html), [Wi-Fi](wifi.html).
 
 ## 8. git, GitHub and SSH
 
@@ -186,7 +186,7 @@ sudo lpm install jason
 elixir -e 'IO.puts Jason.encode!(%{hello: "lepton"})'
 ```
 
-More: [Packages](packages.html).
+More: [Elixir](elixir.html), [Packages](packages.html).
 
 ## 10. Services
 
@@ -236,19 +236,19 @@ cp ~/notes/todo.txt /media/MYSTICK/
 eject /media/MYSTICK        # then unplug it
 ```
 
-More: [USB, hubs and displays](usb.html), [USB drives and SD cards](storage.html).
+More: [USB devices](usb.html), [Drives and SD cards](storage.html).
 
 ## 13. More displays
 
 Give the VM a second display (UTM: add a **Display** whose card is
 `virtio-gpu-pci`, not `virtio-ramfb`; see
-[displays](usb.html#displays)). The desktop spreads across both. There,
+[displays](displays.html)). The desktop spreads across both. There,
 in a terminal window, `photon display` lists them, `photon display
 mirror` shows the same picture on both and `photon display extend` makes
 them one desktop again. **Alt+Shift+Right** moves a window to the next
 display.
 
-More: [USB, hubs and displays](usb.html#displays).
+More: [More than one display](displays.html).
 
 ## 14. Sound
 
@@ -316,7 +316,7 @@ More: [Updating Lepton](updating.html).
 
 ## 18. Firefox
 
-Firefox runs on the desktop. Install it now (about 266 MB), so it's
+Firefox runs on the desktop. Install it now (about 277 MB), so it's
 ready when you get there:
 
 ```sh
@@ -325,7 +325,7 @@ sudo app install firefox
 
 Give the VM 4 GB of memory for it. It plays video and sound too.
 
-More: [Firefox and other apps](apps.html).
+More: [Firefox](firefox.html), [other apps](apps.html).
 
 ## 19. The desktop
 

@@ -47,4 +47,4 @@ or the kernel can't sleep; 2 for a usage error or an unknown action.
 
 ## SEE ALSO
 
-battery(1), poweroff(1), https://trylepton.app/docs/apple-silicon.html
+battery(1), poweroff(1), https://trylepton.app/docs/apple-silicon-hardware.html

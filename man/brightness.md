@@ -23,4 +23,4 @@ Bar has brightness and volume controls of its own (see the guide below).
 
 ## SEE ALSO
 
-volume(1), power(1), https://trylepton.app/docs/apple-silicon.html
+volume(1), power(1), https://trylepton.app/docs/apple-silicon-hardware.html

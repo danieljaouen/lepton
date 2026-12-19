@@ -50,4 +50,4 @@ and ignored.
 
 ## SEE ALSO
 
-crond(1), crontab(1), gzip(1), https://trylepton.app/docs/system.html#logs
+crond(1), crontab(1), gzip(1), https://trylepton.app/docs/logs.html

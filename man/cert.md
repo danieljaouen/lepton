@@ -51,4 +51,4 @@ renewing and removing them needs root.
 
 ## SEE ALSO
 
-httpd(1), https://trylepton.app/docs/web.html
+httpd(1), https://trylepton.app/docs/certificates.html

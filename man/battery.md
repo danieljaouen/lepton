@@ -29,4 +29,4 @@ use) are the kernel's own business; `power` sets what the lid does.
 
 ## SEE ALSO
 
-power(1), poweroff(1), notify-send(1), https://trylepton.app/docs/apple-silicon.html
+power(1), poweroff(1), notify-send(1), https://trylepton.app/docs/apple-silicon-hardware.html

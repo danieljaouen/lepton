@@ -41,4 +41,4 @@ come up here too.
 
 ## SEE ALSO
 
-notifications(1), screenshot(1), https://trylepton.app/docs/desktop.html#notifications
+notifications(1), screenshot(1), https://trylepton.app/docs/screenshots.html#notifications

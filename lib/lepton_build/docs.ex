@@ -45,9 +45,12 @@ defmodule LeptonBuild.Docs do
   @sections [
     {"start", "Getting started"},
     {"shell", "Working in the shell"},
+    {"dev", "Editing and development"},
     {"system", "System and services"},
-    {"network", "Networking and the web"},
-    {"desktop", "Desktop and apps"},
+    {"network", "Networking"},
+    {"servers", "Web servers and databases"},
+    {"desktop", "The desktop"},
+    {"apps", "Apps"},
     {"hardware", "Hardware"}
   ]
 

@@ -1,17 +1,15 @@
 ---
 title: Fuzzy finding (fzf)
-order: 3
+order: 5
 section: shell
-summary: fzf, and its keys in the shell (C-r, C-t, M-c), the Media Player, SNES, Torrents and IRC.
+summary: Choose from any list by typing parts of a name, in the shell, the Media Player, SNES, Torrents and IRC.
 ---
 
 # Fuzzy finding: fzf
 
-`fzf` chooses a line from a list by typing parts of it, as junegunn's
-[fzf](https://github.com/junegunn/fzf). The letters you type must come in
-order but needn't be together: `mdsrc` finds `music/david/source.mp3`.
-The best matches are at the bottom, nearest the prompt, and Enter prints
-the one chosen:
+`fzf` chooses a line from a list as you type parts of it. The letters must
+come in order but needn't be together: `mdsrc` finds
+`music/david/source.mp3`.
 
 ```sh
 fzf                           # a file under here
@@ -21,42 +19,34 @@ ps | fzf -m                   # Tab marks several
 ls | fzf -f doc               # no screen: just the matches, best first
 ```
 
-Up and Down choose (or the mouse: a click selects, a double click
-chooses, the wheel moves), Esc gives up. The query is fzf's extended
-search: words separated by spaces must all match, `'word` matches
-exactly, `^word` at the start, `word$` at the end, `!word` leaves lines
-out, and `a | b` matches either. A word with a capital letter matches
-case.
+Up and Down (or the mouse) move, Enter chooses, Esc gives up.
 
-With nothing piped in, fzf lists the files under the current folder as
-fzf does (hidden ones too, without `.git` and `node_modules`), and you
-can start typing while they're still being found. `$FZF_DEFAULT_COMMAND`
-and `$FZF_DEFAULT_OPTS` are read as fzf reads them.
+| Type | To match |
+|---|---|
+| `foo bar` | both words |
+| `'word` | exactly this |
+| `^word`, `word$` | at the start, at the end |
+| `!word` | lines without it |
+| `a \| b` | either |
+
+A word with a capital letter matches case. `$FZF_DEFAULT_COMMAND` and
+`$FZF_DEFAULT_OPTS` work as in
+[the original](https://github.com/junegunn/fzf).
 
 ## In the shell
 
-lsh has fzf's key bindings (the ones `~/.fzf.zsh` gives zsh):
+| Key | What it does |
+|---|---|
+| `C-r` | choose a command from your history |
+| `C-t` | put in files and folders; Tab marks several |
+| `M-c` (press Esc, then `c`) | choose a folder and go to it |
 
-- **C-r**: choose a command from your history, newest first; what you've
-  typed starts the search. The command comes back to the prompt, to run
-  with Return or change first.
-- **C-t**: choose files and folders under here (Tab marks several); they
-  go in where the cursor is, quoted as the shell needs.
-- **M-c**: choose a folder under here and go to it. Alt+C types ç while
-  the accent keys are on (`keyboard accents`), so press Esc, then `c`:
-  Esc before a key is Alt with it, as in zsh.
+## In other programs
 
-## In the Media Player, SNES, Torrents and IRC
-
-In the Media Player's and SNES's file lists, `/` opens fzf over the
-media (or the games) in every folder below. Type parts of a name, and
-Enter plays it: in the Media Player, with what comes after it in its
-folder, or Tab marks several to play just those.
-
-In [Torrents](torrents.html), `/` finds a torrent by its name, and C-t
-in the prompt `a` opens picks a `.torrent` file from your home folder.
-
-In [IRC](irc.html), `/list` picks a channel to join from the server's,
-C-x b picks a window by its name, C-r a line you typed before, and C-s finds a line in the window and scrolls back to it.
+| Where | Key | What it finds |
+|---|---|---|
+| [Media Player](media.html), [SNES](snes.html) | `/` | media, or games, in every folder below |
+| [Torrents](torrents.html) | `/`, and `C-t` in the `a` prompt | a torrent, a `.torrent` file |
+| [IRC](irc.html) | `/list`, `C-x b`, `C-r`, `C-s` | a channel, a window, what you typed, a line |
 
 <!-- commands: fzf -->

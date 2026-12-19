@@ -94,7 +94,14 @@ defmodule LeptonBuild.Markdown do
         collect(rest, base, kind, [{text, body} | items])
 
       _ ->
-        {{kind, Enum.reverse(items)}, lines}
+        # Blank lines between items don't end the list (else each numbered
+        # step with an example under it would be a "1.").
+        next = Enum.drop_while(lines, &(String.trim(&1) == ""))
+
+        case next != lines && next != [] && list_marker(hd(next)) do
+          {^base, ^kind, _} -> collect(next, base, kind, items)
+          _ -> {{kind, Enum.reverse(items)}, lines}
+        end
     end
   end
 

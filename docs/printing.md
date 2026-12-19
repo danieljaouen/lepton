@@ -1,71 +1,44 @@
 ---
 title: Printing
-order: 17
+order: 12
 section: desktop
-summary: Print to network printers (AirPrint, IPP Everywhere) from the shell and from Firefox, with CUPS's commands.
+summary: Print to network printers from the shell and from Firefox.
 ---
 
 # Printing
 
-Lepton prints to **network printers** that speak IPP, the driverless
-way: AirPrint and IPP Everywhere printers, which is most printers made in
-the last ten years. Printers on your network are found by themselves;
-there is nothing to install.
+Lepton prints to network printers: AirPrint and IPP Everywhere ones, which
+is most of those made in the last ten years. It finds them by itself.
 
 ```sh
 printers                     # the printers, and choose your default
-lp notes.txt                 # print (to your default printer)
-lp -d office -n 2 report.pdf # to a given printer, two copies
+lp notes.txt                 # print
+lp -d office -n 2 report.pdf # on a given printer, two copies
 lpstat -p -o                 # printers, and the jobs waiting
 cancel office-3              # cancel a job
 ```
 
-On the [classic desktop](desktop.html#the-classic-desktop), **Start →
-Printers** lists them and lets you choose your default. Firefox's
-**Print** dialog lists the same printers, and prints to the one you
-choose.
+On the desktop, **Start → Printers** chooses your default, and Firefox's
+**Print** lists the same printers.
 
-## What can be printed
+You can print PDF files, JPEG pictures and plain text.
 
-PDF files, JPEG pictures and plain text (which Lepton lays out as a PDF,
-in Courier, on the printer's paper size: A4 or US Letter). The printer
-must take PDF (or JPEG, for pictures): most do. Firefox prints web pages
-as PDF.
+## Adding a printer by hand
 
-## Printers
-
-Printers found on the network (by mDNS, as AirPrint finds them) appear
-by themselves, named after the printer (`Office_Laser`), and can be used
-without adding them. `lpinfo -v` lists what is found right now.
-
-A printer that can't be found that way (on another network, say) is
-added by its address, with sudo:
+For a printer on another network:
 
 ```sh
-sudo lpadmin -p office -v ipp://192.168.1.50/ipp/print -D "Office laser" -L "2nd floor"
+sudo lpadmin -p office -v ipp://192.168.1.50/ipp/print -D "Office laser"
 sudo lpadmin -d office      # the system's default
 sudo lpadmin -x office      # remove it
 ```
 
-The address is usually `ipp://ADDRESS/ipp/print` (`ipps://` for an
-encrypted connection); the printer's web page or manual has it.
+## When nothing prints
 
-Your default printer is yours: `printers` or `lpoptions -d NAME` keeps it
-in `~/.cups/lpoptions`, where Firefox (CUPS's library) reads it too.
-Without one, the system's default is used, or the only printer there is.
+`lpinfo -v` lists the printers found right now, and `svc logs cups` says
+why a job failed. <http://localhost:631/> shows the jobs in Firefox.
 
-## The print service
-
-`cupsd`, run by the `cups` service (on by default), keeps the queue and
-sends each job on to its printer. Like CUPS, it speaks IPP on
-`127.0.0.1:631`, only to this machine, which is how `lp` and Firefox
-reach it. <http://localhost:631/> shows the printers and jobs (in
-Firefox), and `svc logs cups` what was printed or why not.
-
-## Not supported
-
-USB printers, printers that take only raster images (`image/pwg-raster`,
-`image/urf`, no PDF), PostScript and PCL drivers, and sharing Lepton's
-printers with other computers.
+USB printers, printers that take neither PDF nor JPEG, and sharing
+printers with other computers aren't supported.
 
 <!-- commands: printers lp lpr lpstat cancel lpadmin lpoptions lpinfo cupsd -->

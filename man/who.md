@@ -26,4 +26,4 @@ started them, and aren't listed on their own.
 
 ## SEE ALSO
 
-whoami(1), uptime(1), tty(1), sshd(1), https://trylepton.app/docs/ssh.html
+whoami(1), uptime(1), tty(1), sshd(1), https://trylepton.app/docs/ssh-server.html

@@ -46,4 +46,4 @@ can't be written; 2 for a usage error.
 
 ## SEE ALSO
 
-photon(1), classic(1), https://trylepton.app/docs/desktop.html#screenshots
+photon(1), classic(1), https://trylepton.app/docs/screenshots.html

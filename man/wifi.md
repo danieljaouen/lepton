@@ -31,4 +31,4 @@ range, and the saved VPNs (vpn(1)) to connect or disconnect.
 
 ## SEE ALSO
 
-ip(1), dhclient(1), ping(1), vpn(1), https://trylepton.app/docs/networking.html
+ip(1), dhclient(1), ping(1), vpn(1), https://trylepton.app/docs/wifi.html

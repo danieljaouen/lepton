@@ -2,148 +2,98 @@
 title: The multiplexer (tmux)
 order: 4
 section: shell
-summary: tmux sessions, windows and panes, driven by your ~/.tmux.conf.
+summary: tmux sessions, windows and panes, driven by your ~/.tmux.conf, that come back after a reboot.
 ---
 
 # The multiplexer: tmux
 
-`tmux` interprets your `~/.tmux.conf`:
+`tmux` splits a terminal into windows and panes, and keeps them running
+when you leave. It reads your `~/.tmux.conf`. With Lepton's
+[dotfiles](dotfiles.html) the prefix is `C-t`:
 
-- `set -g prefix C-t` (your prefix) and every `bind` / `unbind`,
-  including `-r` (repeat), `-n` (root table) and `-T copy-mode-vi`;
-- `\;` command chains;
-- `mode-keys vi`, `history-limit 100000`, `monitor-activity` and
-  `set-titles`;
-- `if-shell "uname | grep -q Linux" "source-file ~/.tmux.linux.conf"`.
-  The test runs in `lsh`, so the Linux branch is taken and `Y` in copy
-  mode pipes to `xclip`.
+| Keys | What they do |
+|---|---|
+| `C-t c`, `C-t n`, `C-t ,` | a new window, the next one, rename it |
+| `C-t v`, `C-t s` | split the pane side by side, or top and bottom |
+| `C-h` `C-j` `C-k` `C-l` | move between panes, and [le](editor.html)'s windows |
+| `C-t [` | [copy mode](#copy-mode) |
+| `C-t d` | detach |
 
-Your zoom hack (`+`/`-`, built on `new-window -d -n tmux-zoom` and
-cross-window `swap-pane`) works as written. `@themepack
-powerline/default/cyan` sets the status line colours. TPM isn't run:
-what tmux-resurrect and tmux-continuum do is built in (below).
-
-## The status line
-
-With nothing set, the status line looks as tmux-themepack's powerline
-theme does: the session and the windows on the left; on the right the
-battery's charge (on a laptop), the time, the date and the host.
-
-Your own `status-left` and `status-right` replace it, as in tmux, with
-`status-style` (or `status-bg` and `status-fg`), `status-left-length`
-and `status-right-length`, `window-status-format`,
-`window-status-current-format`, their styles and
-`window-status-separator`. In them:
-
-- `#S`, `#W`, `#I`, `#P`, `#H`, `#h`, `#T`, `#F` (and `##` for a `#`);
-- `#{session_name}`, `#{window_name}`, `#{window_index}`,
-  `#{pane_index}`, `#{host}`, `#{host_short}`, `#{pane_title}`,
-  `#{window_flags}`, `#{client_prefix}` and `#{battery_percentage}`;
-  `#{?client_prefix,PREFIX,}` (one or the other), `#{=21:pane_title}`
-  (the first 21 characters);
-- `#(command)`: the first line it prints, run by `lsh` as you every
-  `status-interval` seconds (15 unless set): `#(battery -s)`, say;
-- `#[fg=colour235,bg=colour252,bold]`: colours (names, `colour0` to
-  `colour255`, `#rrggbb`, `default`) and `bold`, `dim`, `underscore`,
-  `italics`, `reverse`, `none`;
-- `%H:%M` and the rest of `strftime`.
-
-For example:
-
-    set -g status-style "bg=colour235,fg=colour250"
-    set -g status-left "#[fg=colour148,bold] #S #[default]"
-    set -g status-right "#{battery_percentage} #[fg=colour136]%H:%M %d-%b-%y"
+The [key bindings page](keybindings.html#tmux) has the rest.
 
 ## Sessions
 
-Sessions keep running after you detach with `prefix d`. Reattach with
-`tmux attach` (or `tmux attach -t NAME`); `tmux ls` lists them.
+```sh
+tmux                 # start, or go back to the session you used last
+tmux ls              # list them
+tmux attach -t NAME  # go back to one
+tmux kill-session    # end one, and everything running in it
+```
 
-`kill-pane` ends the pane's shell and everything running in it,
-background jobs too; `kill-session` does that for every pane.
-
-Inside a session, `tmux` won't start another one in the same terminal
-("sessions should be nested with care"), as tmux won't. To nest one on
-purpose, run `TMUX= tmux` (or `unset TMUX` first); `tmux new -d` (in the
-background) is always allowed. With the same prefix at both levels,
-press it twice for the inner session (`C-t C-t c`), when your
-`~/.tmux.conf` binds the prefix to `send-prefix`.
+To run a session inside another on purpose, use `TMUX= tmux`. Press the
+prefix twice for the inner one.
 
 ## Sessions come back after a reboot
 
-What tmux-resurrect and tmux-continuum do, Lepton's tmux does by itself.
-Each session saves itself in `~/.local/share/tmux/resurrect/` (one
-`NAME.json` per session) when its windows or panes change, every minute
-when something else did, and at `poweroff` and `reboot`. After a reboot
-(or a crash), the next `tmux` command brings the sessions back:
+Lepton's tmux does by itself what tmux-resurrect and tmux-continuum do.
+After a reboot or a crash, the next `tmux` brings your sessions back: their
+windows and layout, each pane's folder, and what it showed.
 
-- `tmux` attaches to the session you used last (it starts a new one only
-  when there was nothing to bring back); `tmux attach` does the same, and
-  `tmux ls` lists them;
-- each comes back with its windows (names, numbers, the active one), its
-  panes in the same layout, and each pane's shell in the folder it was in;
-- each pane shows what it showed (its last 2000 lines), with a new prompt
-  below. `set -g @resurrect-capture-pane-contents 'off'` leaves that out;
-- a pane whose shell was running `le`, `vi`, `vim`, `emacs`, `man`,
-  `less`, `more`, `tail`, `top`, `htop`, `irc`, `irssi`, `weechat` or
-  `mutt` runs it again, as tmux-resurrect does (quit it and you're at its
-  shell). `set -g @resurrect-processes 'ssh psql'` adds programs,
-  `':all:'` runs whatever was running and `'false'` none. A pane started
-  with a command (`tmux new 'le notes.org'`) runs its command again.
+Panes that ran `le`, `vi`, `vim`, `emacs`, `man`, `less`, `more`, `tail`,
+`top`, `htop`, `irc`, `irssi`, `weechat` or `mutt` run them again, and so
+do panes you started with a command. Ending a session on purpose forgets
+it.
 
-Ending a session on purpose (`exit` in its last pane, `kill-session`,
-`kill-server`) forgets it. `set -g @continuum-restore 'off'` stops the
-automatic restore; then `prefix C-r` (or `tmux resurrect restore`)
-brings the sessions back when you want them. `prefix C-s` (or `tmux
-resurrect save`) saves at once, and `tmux resurrect ls` lists what's
-saved.
+| In `~/.tmux.conf` | Effect |
+|---|---|
+| `set -g @resurrect-processes 'ssh psql'` | run these again too (`':all:'`: everything; `'false'`: nothing) |
+| `set -g @resurrect-capture-pane-contents 'off'` | don't bring back what panes showed |
+| `set -g @continuum-restore 'off'` | restore only when you ask, with `C-t C-r` |
+
+`C-t C-s` saves at once, and `tmux resurrect ls` lists what is saved.
 
 ## Copy mode
 
-`prefix [` enters vi copy mode: move with the vi keys, `v` starts a
-selection and `y` copies it to the clipboard shared with the editor,
-`pbcopy` and `pbpaste` (and with your computer's clipboard over OSC 52).
-The motions are vi's, with or without a selection:
+`C-t [` enters copy mode. Move with the vi keys, press `v` to start a
+selection, and `y` to copy it to the [clipboard](clipboard.html).
 
 | Keys | Move |
 |---|---|
 | `h` `j` `k` `l` | a character or line |
-| `w` `b` `e` | to the next word, back a word, to a word's end (a word is letters, digits and `_`, or a run of other characters such as `.(`), across lines |
-| `W` `B` `E` | the same by WORDS, separated by blanks (`foo.bar(baz)` is one) |
-| `0` `^` `$` | the line's start, its first non-blank, its end |
-| `f` `F` `t` `T` + a character | to it on the line, forward or back (`t` and `T`: next to it); `;` and `,` again, the same or the other way |
-| `%` | the matching bracket: `()` `[]` `{}` |
-| `{` `}` | the blank line before or after the paragraph |
-| `g` `G`, `H` `M` `L` | the history's top or bottom; the view's top, middle or bottom |
+| `w` `b` `e`, `W` `B` `E` | by words, by words between blanks |
+| `0` `^` `$` | the line's start, first non-blank, end |
+| `f` `F` `t` `T`, then `;` `,` | to a character on the line, and again |
+| `%`, `{` `}` | the matching bracket, the paragraph before or after |
+| `g` `G`, `H` `M` `L` | top or bottom of the history, of the view |
 | `C-u` `C-d`, `C-b` `C-f` | half a page, a page |
-| `C-e` `C-y` (`J` `K`) | the view a line down or up |
-| `/` `?`, `n` `N` | search down or up, again |
+| `/` `?`, `n` `N` | search, again |
 
-A count first repeats a motion: `3w`, `2e`. `V` selects whole lines,
-`o` goes to the selection's other end, and `D` copies from the cursor
-to the line's end.
+A count repeats a motion (`3w`). `V` selects whole lines, `o` goes to the
+selection's other end, and `D` copies to the line's end.
 
 ## The mouse
 
-With `set -g mouse on` (as in your tmux.conf), a click selects the pane
-under it, and programs that ask for the mouse, such as `le`, get clicks,
-drags and the wheel in their pane. Over a pane whose program doesn't
-(a shell at its prompt), the wheel scrolls back through the pane's
-history, in copy mode, as tmux does: scrolling back down to the bottom
-leaves it (so does `q`), and copy mode's keys work meanwhile, to select
-and copy. A click there enters copy mode with the cursor where you
-clicked, and a drag selects: letting go copies the selection to the
-clipboard and leaves copy mode. In the status line, a click on a
-window's name (`0:zsh`, `1:notes*` ...) switches to that window, and the
-wheel there goes to the next or previous one: open a window with
-`prefix c`, name it with `prefix ,`, and click the other to go back.
+With `set -g mouse on`, a click selects a pane or, in the status line, a
+window. The wheel scrolls back through a pane's history, and a drag copies
+what you select. Programs that use the mouse, such as `le`, get it
+instead; hold Shift to select text there.
 
-## Moving between the editor and panes
+## The status line
 
-With the Spacemacs **tmux layer** enabled, `C-h/j/k/l` in `le` moves
-between editor windows and, at an edge, on to the neighbouring tmux pane.
+Without settings of your own, it looks like tmux-themepack's powerline
+theme, with the battery's charge, the time, the date and the host.
+`status-left`, `status-right` and the `window-status` options change it,
+as in tmux:
 
-Every binding loaded from your configuration is on the
-[key bindings page](keybindings.html#tmux).
+```
+set -g status-style "bg=colour235,fg=colour250"
+set -g status-left "#[fg=colour148,bold] #S #[default]"
+set -g status-right "#{battery_percentage} #[fg=colour136]%H:%M %d-%b-%y"
+```
+
+They take tmux's short forms (`#S`, `#W`, `#H`), `#{...}` names,
+`#(command)`, `#[style]` and the time (`%H:%M`). `man tmux` lists them.
+
+tmux plugins (TPM) aren't run.
 
 <!-- commands: tmux -->

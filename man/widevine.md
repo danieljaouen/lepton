@@ -48,4 +48,4 @@ Firefox plays without asking (DRM is turned on in Lepton's Firefox).
 
 ## SEE ALSO
 
-firefox(1), app(1), https://trylepton.app/docs/apps.html
+firefox(1), app(1), https://trylepton.app/docs/firefox.html

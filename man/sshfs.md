@@ -41,4 +41,4 @@ attributes).
 
 ## SEE ALSO
 
-fusermount(1), ssh(1), scp(1), rsync(1), https://trylepton.app/docs/ssh.html#mounting-another-machine-sshfs
+fusermount(1), ssh(1), scp(1), rsync(1), https://trylepton.app/docs/ssh.html#mounting-a-folder-sshfs

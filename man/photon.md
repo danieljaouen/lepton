@@ -80,4 +80,4 @@ part of the desktop.
 
 ## SEE ALSO
 
-classic(1), firefox(1), input(1), screenshot(1), https://trylepton.app/docs/desktop.html
+classic(1), firefox(1), input(1), screenshot(1), https://trylepton.app/docs/photon.html

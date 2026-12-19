@@ -69,4 +69,4 @@ account's password or the recovery key.
 
 ## SEE ALSO
 
-lepton-install(1), home(1), passwd(1), sshd(8), https://trylepton.app/docs/getting-started.html#encrypting-the-data-partition
+lepton-install(1), home(1), passwd(1), sshd(8), https://trylepton.app/docs/disk-encryption.html
