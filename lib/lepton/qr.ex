@@ -12,7 +12,9 @@ defmodule Lepton.QR do
       its surroundings (a shadow across a code doesn't hide it);
     * the three squares in a code's corners are looked for, by the widths
       of their dark and light bands along any line through the middle:
-      1, 1, 3, 1, 1;
+      1, 1, 3, 1, 1; then, where that finds no code, by the three in the
+      middle only (a code with no light margin, on a dark page: its outer
+      bands run into what's around it);
     * three that could be a code's give its size (how many modules) and
       its shape in the picture, turned, tilted or seen from the side; the
       small square near the fourth corner sharpens that;
@@ -86,9 +88,10 @@ defmodule Lepton.QR do
         {grey, gw, gh} = grey(pixels, w, h, k)
         scale = if k < 0, do: 1 / -k, else: k
         bits = local_bits(grey, gw, gh)
-        more = locate({bits, gw, gh}, until)
-        more = if more == [] and found == [], do: locate({invert(bits), gw, gh}, until), else: more
-        more = if more == [] and found == [] and i == 0, do: locate({global_bits(grey), gw, gh}, until), else: more
+        # As codes should be; without a margin; light on dark, the same two ways.
+        ways = [fn -> {bits, :whole} end] ++ if(found == [], do: [fn -> {bits, :open} end, fn -> {invert(bits), :whole} end, fn -> {invert(bits), :open} end], else: [])
+        ways = ways ++ if(found == [] and i == 0, do: [fn -> {global_bits(grey), :whole} end, fn -> {global_bits(grey), :open} end], else: [])
+        more = Enum.find_value(ways, [], fn way -> {bits, edges} = way.(); case(locate({bits, gw, gh, edges}, until), do: ([] -> nil; l -> l)) end)
         more = for c <- more, do: %{c | corners: for({x, y} <- c.corners, do: {x * scale, y * scale})}
         {:cont, found ++ Enum.reject(more, fn m -> Enum.any?(found, &same_place?(&1, m)) end)}
       end
@@ -266,7 +269,7 @@ defmodule Lepton.QR do
   defp invert(bits), do: :crypto.exor(bits, :binary.copy(<<1>>, byte_size(bits)))
 
   # (outside the picture is light: a code may reach its edge)
-  defp at({bits, w, h}, x, y) do
+  defp at({bits, w, h, _}, x, y) do
     x = floor(x)
     y = floor(y)
     if x >= 0 and y >= 0 and x < w and y < h, do: :binary.at(bits, y * w + x), else: 0
@@ -274,7 +277,7 @@ defmodule Lepton.QR do
 
   # -- the corner squares ------------------------------------------------------------------------------
 
-  defp locate({bits, w, h} = im, until) do
+  defp locate({bits, w, h, _} = im, until) do
     corners =
       strips(h, fn ys ->
         # (those a row has passed are put aside: only the ones near it are looked through)
@@ -302,14 +305,25 @@ defmodule Lepton.QR do
   defp runs(<<>>, c, start, at, acc), do: Enum.reverse([{c, start, at - start} | acc])
 
   defp squares([{1, _, a}, {_, _, b}, {_, s, c}, {_, _, d}, {_, _, e} | _] = runs, im, y, seen) do
-    seen = if bands?(a, b, c, d, e), do: square(im, s + c / 2, y + 0.5, (a + b + c + d + e) / 7, seen), else: seen
+    seen = if bands?(im, a, b, c, d, e), do: square(im, s + c / 2, y + 0.5, across_bands(im, a, b, c, d, e) / 7, seen), else: seen
     squares(tl(runs), im, y, seen)
   end
 
   defp squares([{0, _, _} | rest], im, y, seen), do: squares(rest, im, y, seen)
   defp squares(_, _, _, seen), do: seen
 
-  defp bands?(a, b, c, d, e) do
+  # How wide the five bands are together (without a margin, the outer two
+  # don't end where the square does: from the others).
+  defp across_bands({_, _, _, :whole}, a, b, c, d, e), do: a + b + c + d + e
+  defp across_bands(_, _, b, c, d, _), do: (b + c + d) * 7 / 5
+
+  defp bands?({_, _, _, :open}, a, b, c, d, e) do
+    m = (b + c + d) / 5
+    v = m * 0.5
+    m >= 1.2 and a > v and e > v and abs(b - m) < v and abs(d - m) < v and abs(c - 3 * m) < 2 * v
+  end
+
+  defp bands?(_, a, b, c, d, e) do
     m = (a + b + c + d + e) / 7
     v = m * 0.62
     m >= 1 and abs(a - m) < v and abs(b - m) < v and abs(d - m) < v and abs(e - m) < v and abs(c - 3 * m) < 1.6 * m
@@ -353,8 +367,8 @@ defmodule Lepton.QR do
          {a1, a2, a3} <- arm(im, x, y, dx, dy, most),
          {b1, b2, b3} <- arm(im, x, y, -dx, -dy, most),
          c = a1 + b1 - 1,
-         true <- bands?(b3, b2, c, a2, a3) do
-      {a1 + a2 + a3 + b1 + b2 + b3 - 1, (a1 - b1) / 2}
+         true <- bands?(im, b3, b2, c, a2, a3) do
+      {across_bands(im, b3, b2, c, a2, a3), (a1 - b1) / 2}
     else
       _ -> nil
     end
@@ -363,9 +377,13 @@ defmodule Lepton.QR do
   defp arm(im, x, y, dx, dy, most) do
     with n1 when n1 != nil <- run(im, x, y, dx, dy, 1, 0, most),
          n2 when n2 != nil <- run(im, x + n1 * dx, y + n1 * dy, dx, dy, 0, 0, most),
-         n3 when n3 != nil <- run(im, x + (n1 + n2) * dx, y + (n1 + n2) * dy, dx, dy, 1, 0, most),
+         n3 when n3 != nil <- outer(im, x + (n1 + n2) * dx, y + (n1 + n2) * dy, dx, dy, n2, most),
          do: {n1, n2, n3}
   end
+
+  # (without a margin, looked at no further than a band's width)
+  defp outer({_, _, _, :open} = im, x, y, dx, dy, n2, _), do: run(im, x, y, dx, dy, 1, 0, n2) || n2
+  defp outer(im, x, y, dx, dy, _, most), do: run(im, x, y, dx, dy, 1, 0, most)
 
   defp run(_, _, _, _, _, _, n, most) when n > most, do: nil
   defp run(im, x, y, dx, dy, colour, n, most), do: if(at(im, x + n * dx, y + n * dy) == colour, do: run(im, x, y, dx, dy, colour, n + 1, most), else: n)
@@ -468,7 +486,9 @@ defmodule Lepton.QR do
       {qx, qy} = q
       l = dist(p, q)
       {dx, dy} = {(qx - px) / l * 2.9 * near, (qy - py) / l * 2.9 * near}
-      far = fn k -> edge(im, {c.x + k * dx, c.y + k * dy}, out, wide) end
+      # (without a margin: along the light band, whose outer side shows)
+      reach = if elem(im, 3) == :open, do: 0.66, else: 1
+      far = fn k -> edge(im, {c.x + k * reach * dx, c.y + k * reach * dy}, out, wide) end
 
       case {far.(-1), far.(1)} do
         {{_, _} = p, {_, _} = q} -> {p, q}
@@ -481,10 +501,21 @@ defmodule Lepton.QR do
 
   # From inside the dark middle, out past the light band and the dark one.
   defp leaves(im, {x, y}, {ox, oy}, wide) do
-    with 1 <- at(im, x, y), {a, b, c} <- arm(im, x, y, ox, oy, wide), do: {x + (a + b + c - 0.5) * ox, y + (a + b + c - 0.5) * oy}, else: (_ -> nil)
+    with 1 <- at(im, x, y), {a, b, c} <- arm(im, x, y, ox, oy, wide) do
+      n = a + b - 0.5 + if(elem(im, 3) == :open, do: wide / 7, else: c)
+      {x + n * ox, y + n * oy}
+    else
+      _ -> nil
+    end
   end
 
-  # From inside the dark band, out of it.
+  # From inside the dark band, out of it. (Or the light one, and as much
+  # again as the dark one is wide.)
+  defp edge({_, _, _, :open} = im, {x, y}, {ox, oy}, wide) do
+    n = Enum.find(0..ceil(2 * wide), fn i -> at(im, x + i * ox / 2, y + i * oy / 2) == 1 end)
+    if n && n / 2 > 0.2 * wide && n / 2 < 0.6 * wide, do: {x + ((n - 0.5) / 2 + wide / 7) * ox, y + ((n - 0.5) / 2 + wide / 7) * oy}
+  end
+
   defp edge(im, {x, y}, {ox, oy}, wide) do
     n = Enum.find(0..ceil(2 * wide), fn i -> at(im, x + i * ox / 2, y + i * oy / 2) == 0 end)
     if n && n / 2 > 0.3 * wide && n / 2 < 0.8 * wide, do: {x + (n - 0.5) * ox / 2, y + (n - 0.5) * oy / 2}

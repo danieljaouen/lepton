@@ -44,8 +44,8 @@ what it says is written under the picture.
   [the clipboard](desktop.html#the-clipboard).
 
 Several codes in a picture are each told; Tab goes from one to the next.
-Codes read turned, tilted, seen from the side, in shadow, light on dark
-and partly covered. One that's blurred, or very small in its photo, may
+Codes read turned, tilted, seen from the side, in shadow, light on dark,
+on a dark page without a margin, and partly covered. One that's blurred, or very small in its photo, may
 not be found: a closer picture helps. The codes are read on your
 machine, and nothing is sent anywhere. Other bar codes aren't read, and
 Japanese packed as kanji shows as `〓`.

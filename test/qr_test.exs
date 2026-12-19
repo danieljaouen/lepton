@@ -66,6 +66,22 @@ defmodule Lepton.QRTest do
     assert texts(code, {500, 500}, [b, a, d, c]) == [@url]
   end
 
+  test "codes without a light margin, on a dark page (as a phone's dark mode shows them); dots for modules" do
+    code = TestQR.code(@url)
+    # (a small one, straight, on a dark panel of a big screenshot)
+    d = 9 * length(code)
+    assert texts(code, {1500, 1800}, [{600, 1100}, {600 + d, 1100}, {600 + d, 1100 + d}, {600, 1100 + d}], dark: {0, 0, 0}, light: {255, 255, 255}, around: {32, 30, 30}) == [@url]
+
+    for around <- [{0, 0, 0}, {32, 30, 30}, {70, 60, 60}], deg <- [0, 20, 100] do
+      assert texts(code, {500, 500}, turned({250, 250}, 200, deg), around: around, noise: 6) == [@url], "#{inspect(around)}, turned #{deg}"
+    end
+
+    assert texts(code, {700, 600}, [{150, 120}, {520, 180}, {540, 470}, {130, 500}], around: {20, 20, 20}) == [@url]
+    # (light on dark, on a light page)
+    assert texts(code, {500, 500}, turned({250, 250}, 200, 5), dark: {245, 245, 245}, light: {10, 10, 10}, around: {255, 255, 255}) == [@url]
+    assert texts(code, {500, 500}, turned({250, 250}, 200, 5), dots: true) == [@url]
+  end
+
   test "big and small: a pixel a module, edge to edge, a small one in a photo, many modules" do
     code = TestQR.code(@url)
     d = length(code)

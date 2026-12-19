@@ -145,10 +145,18 @@ defmodule Lepton.TestQR do
     end
   end
 
+  # (the corner squares stay whole when the others are dots)
+  defp dark?({u, v}, cells, d, dots) do
+    u >= 0 and v >= 0 and u < d and v < d and elem(elem(cells, floor(v)), floor(u)) == 1 and
+      (!dots or (u < 7 and v < 7) or (u >= d - 7 and v < 7) or (u < 7 and v >= d - 7) or
+         (u - floor(u) - 0.5) ** 2 + (v - floor(v) - 0.5) ** 2 < 0.2)
+  end
+
   @doc """
   A `w` x `h` picture (BGRA) with the code `rows` in it: its corners, top
   left, top right, bottom right and bottom left, at `corners`. Options:
   `:dark` and `:light` (`{b, g, r}`), `:noise` (how much, each way),
+  `:around` (what's outside the code; light), `:dots` (round modules, true),
   `:shade` (a shadow: its left side that much darker, 0 to 1), `:blur`
   (the points averaged, each way).
   """
@@ -158,6 +166,7 @@ defmodule Lepton.TestQR do
     back = Lepton.QR.mapping(corners, [{0, 0}, {d, 0}, {d, d}, {0, d}])
     dark = opts[:dark] || {30, 30, 30}
     light = opts[:light] || {235, 235, 235}
+    around = opts[:around] || light
     noise = opts[:noise] || 0
     n = opts[:blur] || 1
 
@@ -167,10 +176,10 @@ defmodule Lepton.TestQR do
         :rand.seed(:exsss, {y, 7, 11})
 
         for x <- 0..(w - 1), into: <<>> do
-          share =
-            for(i <- 0..(n - 1), j <- 0..(n - 1), do: Lepton.QR.place(back, x + i + 0.5, y + j + 0.5))
-            |> Enum.count(fn {u, v} -> u >= 0 and v >= 0 and u < d and v < d and elem(elem(cells, floor(v)), floor(u)) == 1 end)
-            |> Kernel./(n * n)
+          at = for i <- 0..(n - 1), j <- 0..(n - 1), do: Lepton.QR.place(back, x + i + 0.5, y + j + 0.5)
+          share = Enum.count(at, &dark?(&1, cells, d, opts[:dots])) / (n * n)
+          {u, v} = hd(at)
+          light = if u >= 0 and v >= 0 and u < d and v < d, do: light, else: around
 
           shade = 1 - (opts[:shade] || 0) * (1 - x / w)
           off = if noise > 0, do: :rand.uniform(2 * noise + 1) - noise - 1, else: 0
