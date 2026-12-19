@@ -1300,6 +1300,30 @@ defmodule Lepton.EditorTest do
     assert text(st) =~ "(ת)"
   end
 
+  test "Pashto keys: the commands by their keys, counts too; words typed run from the right" do
+    ps = fn st, us -> keys(st, Enum.map(us, fn k -> if String.length(k) == 1, do: on_layout("ps", k), else: k end)) end
+    {st, _} = editor("one two three four\n", name: "a.txt")
+    assert on_layout("ps", "i") == "ه" and on_layout("ps", "2") == "۲"
+    # (x, ې, is Pashto's alone: the letters Arabic has too are Pashto's from there on)
+    st = ps.(st, ~w[x u])
+    assert cursor(ps.(st, ~w[w b l 2 w])) == {0, 8}
+    st = ps.(st, ~w[d d i]) |> keys(String.graphemes("زه ښوونځی\u200Cته") |> Enum.flat_map(&String.codepoints/1) |> Enum.map(&if(&1 == " ", do: "SPC", else: &1)))
+    st = keys(st, ["ESC"])
+    assert text(st) =~ "زه ښوونځی\u200Cته"
+    assert Editor.rtl?(st, Editor.buf(st), 0)
+    # (the non-joiner goes with its letter: one step over both)
+    assert text(ps.(st, ~w[0 x x x x x x x x x])) =~ ~r/^ته/
+  end
+
+  test "a mark typed in the middle of a line goes on its letter, and the cursor stays after it" do
+    for marked <- ["ی\u200Cخ", "बात", "בָּא", "กี่ก"] do
+      {st, _} = editor("XY\n", name: "a.txt")
+      st = keys(st, ["l", "i" | String.codepoints(marked)])
+      assert text(st) == "X" <> marked <> "Y\n"
+      assert cursor(st) == {0, 1 + String.length(marked)}
+    end
+  end
+
   test ": takes a command's name by its keys, and its argument as typed" do
     {st, path} = editor("x\n", name: "a.txt")
     # Hebrew: x i (ס ן), then :w is : and ' ; :wq would be '/

@@ -49,9 +49,11 @@ focus, the text goes to the clipboard instead, to paste.
 [Languages and keyboards](keyboard.html)): switch with Super+Space and
 dictation switches too. Every language Lepton has a keyboard for can be
 dictated: English, Korean, Japanese, Thai, Hindi, Bengali, Tamil, Khmer,
-Lao, Burmese, Arabic, Hebrew and Vietnamese. To dictate another language
-all the time, set it (`sudo dictate language fr`), or let Whisper guess
-from what it hears (`sudo dictate language auto`; slower, and wrong more
+Lao, Burmese, Arabic, Pashto, Hebrew, Vietnamese, Russian and
+Ukrainian. Whisper knows some
+of them less well than others, Pashto among them: expect to correct more,
+and use a larger model (below). To dictate another language all the
+time, set it (`sudo dictate language fr`), or let Whisper guess from what it hears (`sudo dictate language auto`; slower, and wrong more
 often on short phrases). `sudo dictate language keyboard` goes back to
 following the input source.
 
@@ -152,10 +154,13 @@ say -o hello.wav Hello     # into a WAV file
 ```
 
 The language comes from the text's own script (Hangul is Korean, kana
-Japanese, Thai, Devanagari, Arabic, Hebrew...); Latin letters are read
+Japanese, Thai, Devanagari, Arabic, Hebrew, Cyrillic as Russian or
+Ukrainian by its letters...); Latin letters are read
 in your input source's language. `-v` chooses: a language of
 `say --voices`, or one of espeak-ng's other voices (`-v fr`, `-v de`,
-`-v en-gb`). espeak-ng has no Khmer or Lao voice. Ctrl+C stops `say`;
+`-v en-gb`). espeak-ng has no Khmer, Lao or Pashto voice, and `say`
+tells you so (Arabic script is taken for Pashto when it has one of
+Pashto's own letters, such as ښ or ځ). Ctrl+C stops `say`;
 it reads long text a sentence or so at a time, so it starts at once.
 
 On the desktop, with dictation on:

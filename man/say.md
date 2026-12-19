@@ -7,7 +7,9 @@ install speech`; `say` offers to install it). The sound goes where
 Lepton's other sounds go, at the system's volume.
 
 The language is the text's own when its script names it (Hangul is
-Korean, kana Japanese, Thai, Devanagari Hindi, Arabic, Hebrew...), else
+Korean, kana Japanese, Thai, Devanagari Hindi, Arabic, Hebrew; Arabic
+script with Pashto's own letters is Pashto, Cyrillic is Russian or, with
+і, ї, є or ґ, Ukrainian...), else
 the input source's in use (`keyboard`), else English. Long text is read
 a sentence or so at a time: the first is heard at once, and Ctrl+C stops
 it within a sentence.
@@ -16,8 +18,9 @@ it within a sentence.
 
 - `-v LANG` (`--voice`): the language: one of `say --voices` (the input
   sources' languages: `en`, `ko`, `ja`, `th`, `hi`, `bn`, `ta`, `my`,
-  `ar`, `he`, `vi`), or another of espeak-ng's voices (`fr`, `de`,
-  `es`, `en-gb`...). There is no Khmer or Lao voice.
+  `ar`, `he`, `vi`, `ru`, `uk`), or another of espeak-ng's voices (`fr`, `de`,
+  `es`, `en-gb`...). There is no Khmer, Lao or Pashto
+  voice: `say` says so and stops.
 - `-r WPM` (`--rate`): words a minute, 80 to 500 (175 is the usual).
 - `-f FILE` (`--input-file`): read FILE (`-`: standard input).
 - `-c` (`--clipboard`): read the clipboard.

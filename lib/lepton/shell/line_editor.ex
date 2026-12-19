@@ -311,7 +311,8 @@ defmodule Lepton.Shell.LineEditor do
 
   defp insert(s, text) do
     {a, b} = String.split_at(s.buf, s.pos)
-    %{s | buf: a <> text <> b, pos: s.pos + String.length(text)}
+    # (a mark joins the letter before it: no step further)
+    %{s | buf: a <> text <> b, pos: String.length(a <> text)}
   end
 
   defp delete_range(buf, from, to) do

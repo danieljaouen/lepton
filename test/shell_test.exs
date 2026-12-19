@@ -299,6 +299,13 @@ defmodule Lepton.ShellTest do
       assert Lepton.Screen.row_text(screen, 0) =~ "$ echo a" and Lepton.Screen.row_text(screen, 1) == "echo b"
     end
 
+    # A mark (or a non-joiner) goes on the letter before it, so the cursor
+    # moves no further: the next letters went one place too far right.
+    test "marks typed in the middle of the line" do
+      {line, _, _} = edit([], ["XY", "\e[D", "ی", "\u200C", "خ", "ब", "ा", "त", "\r"])
+      assert Task.await(line, 5000) == {:ok, "Xی\u200CخबातY"}
+    end
+
     # Such a command in history used to be suggested across lines, and the
     # cursor and every redraw after it landed a line too low.
     test "one in history is suggested on the line being typed, by its first line; → takes all of it" do

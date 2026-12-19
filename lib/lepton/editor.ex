@@ -219,7 +219,7 @@ defmodule Lepton.Editor do
     if st.replaying or st.macro_depth > 0 do
       press(st, key)
     else
-      st = %{st | typed_layout: Lepton.Editor.Langmap.layout(key) || st.typed_layout}
+      st = %{st | typed_layout: Lepton.Editor.Langmap.layout(key, st.typed_layout) || st.typed_layout}
       if text?(st), do: press(st, key), else: key |> Lepton.Editor.Langmap.keys(keyboard(st)) |> Enum.reduce(st, &press(&2, &1))
     end
   end
@@ -2928,7 +2928,7 @@ defmodule Lepton.Editor do
           nil -> st
           t ->
             {a, b} = String.split_at(mb.text, mb.pos)
-            mb = %{mb | text: a <> t <> b, pos: mb.pos + String.length(t), selected: 0}
+            mb = %{mb | text: a <> t <> b, pos: String.length(a <> t), selected: 0}
             st = %{st | minibuffer: mb}
 
             if mb.kind in [:confirm_quit, :confirm_delete, :describe_key] or match?({:confirm, _}, mb.kind) do

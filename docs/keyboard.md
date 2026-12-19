@@ -2,7 +2,7 @@
 title: Languages and keyboards
 order: 13
 section: desktop
-summary: Type Japanese, Korean, Hebrew, Thai, Hindi, Arabic and other languages on the desktop. Choose input sources with keyboard or the taskbar's keyboard menu, switch with Super+Space, type romaji into kana and kanji and compose Hangul in Firefox and terminal windows, make Caps Lock a Ctrl, swap Alt and Cmd, set the pointer's speed and choose natural or traditional scrolling, in Settings or with commands.
+summary: Type Japanese, Korean, Hebrew, Thai, Hindi, Arabic, Pashto, Russian, Ukrainian and other languages on the desktop. Choose input sources with keyboard or the taskbar's keyboard menu, switch with Super+Space, type romaji into kana and kanji and compose Hangul in Firefox and terminal windows, make Caps Lock a Ctrl, swap Alt and Cmd, set the pointer's speed and choose natural or traditional scrolling, in Settings or with commands.
 ---
 
 # Languages and keyboards
@@ -84,7 +84,8 @@ UTM has captured the keyboard; those never reach Lepton.
 ## Input sources
 
 The desktop types US English until you add other input sources: a
-keyboard layout (Hebrew, Thai, Hindi, Arabic, ...), Korean or Japanese.
+keyboard layout (Hebrew, Thai, Hindi, Arabic, Pashto, Russian,
+Ukrainian, ...), Korean or Japanese.
 
 The classic taskbar's **keyboard**, beside the clock, shows the one in
 use (EN, あ for Japanese, 한 for Korean, HE, TH, ...). Click it for the
@@ -128,8 +129,11 @@ language of the source in use.
 | `lo` | Lao |
 | `my` | Burmese |
 | `ar` | Arabic |
+| `ps` | Pashto |
 | `he` | Hebrew |
 | `vi` | Vietnamese |
+| `ru` | Russian |
+| `uk` | Ukrainian |
 
 The layouts are xkeyboard-config's, the ones other Linux desktops use,
 with their plain and Shift characters. You can have up to three besides
@@ -144,16 +148,49 @@ keyboards: `t` is א, `c` is ב, `d` is ג, `a` is ש, and so on; the number
 row stays. It types in every window, Firefox and terminal windows
 alike, and runs right to left in both.
 
+## Pashto
+
+    keyboard add ps
+
+Pashto (`ps`, پښتو) is Afghanistan's standard layout. Letters that share
+a shape mostly share a key, with Shift for the second: `a` is ش and `A`
+ښ, `j` ت and `J` ټ, `n` د and `N` ډ, `k` ن and `K` ڼ, `o` خ and `O` ځ,
+`p` ح and `P` څ, `f` ب and `F` پ, `d` ی and `D` ي. Pashto's others have
+keys of their own: `m` ړ, `.` ږ, `'` ګ, `x` ې, `z` ۍ. The number row
+types ۱ to ۰.
+
+`B` (Shift and the ذ key) types the zero-width non-joiner, which keeps
+two letters of a word apart without a space.
+
+It types in every window, right to left, and its letters join in
+terminal windows, the Text Editor and the taskbar as in Firefox, with
+their rings and dots. [Dictation](speech.html) takes Pashto too.
+Lepton's own menus and messages are in English.
+
+## Russian and Ukrainian
+
+    keyboard add ru uk
+
+Russian (`ru`, Русский) and Ukrainian (`uk`, Українська) are the standard
+ЙЦУКЕН layouts, as printed on keyboards and as on Windows and other Linux
+desktops. In Russian ё is the key left of `1`. In Ukrainian that key is
+the apostrophe, і is on `s`, ї on `]`, є on `'` and ґ on `\`. Full stop
+and comma are the key left of the right Shift, plain and with Shift. Caps
+Lock types capitals.
+
+[Dictation](speech.html) takes both, and `say` reads both aloud.
+
 ## Right to left
 
-Terminal windows draw Hebrew and Arabic (Persian and Urdu too) right to
-left, in the shell, in `le`, in `tmux` and in what programs print:
+Terminal windows draw Hebrew and Arabic (Persian, Urdu and Pashto too)
+right to left, in the shell, in `le`, in `tmux` and in what programs print:
 
 - A row of the terminal starts at the left, as always, and the Hebrew in
   it is turned round in place: `echo` stays where it is and the words
   after it read from right to left. Numbers and English inside them run
   left to right, and brackets face the right way.
-- Arabic letters join, each in its own column.
+- Arabic letters join, each in its own column. A zero-width non-joiner
+  between two keeps them apart, as in Persian's می‌خواهم.
 - The words of a table, or of `ls`'s columns, stay in their columns.
 - The text itself is in the order you typed it: in files, when you
   select and copy, and to every program. The cursor, a click and a

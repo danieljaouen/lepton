@@ -20,8 +20,11 @@ layouts = [
   {"lo", "la(basic)", "Lao"},
   {"my", "mm(basic)", "Burmese"},
   {"ar", "ara(basic)", "Arabic"},
+  {"ps", "af(ps)", "Pashto"},
   {"he", "il(basic)", "Hebrew"},
-  {"vi", "vn(basic)", "Vietnamese"}
+  {"vi", "vn(basic)", "Vietnamese"},
+  {"ru", "ru(winkeys)", "Russian"},
+  {"uk", "ua(unicode)", "Ukrainian"}
 ]
 
 # XKB key names => evdev codes (the typing block).
@@ -33,8 +36,10 @@ names =
 
 # A keysym's character: the U+ in its comment, or for Latin-1 (and
 # 0x1000000 + code point) the value itself.
+header = File.read!(keysyms_h) |> String.split("\n")
+
 keysyms =
-  for line <- File.stream!(keysyms_h),
+  for line <- header,
       [_, name, value | rest] <- [Regex.run(~r/^#define XKB_KEY_(\w+)\s+0x([0-9a-f]+)(?:.*U\+([0-9A-F]{4,6}))?/, line)],
       v = String.to_integer(value, 16),
       cp = (case rest do [u] -> String.to_integer(u, 16); _ -> cond do v in 0x20..0xFF -> v; v > 0x1000000 -> v - 0x1000000; true -> nil end end),
@@ -42,7 +47,14 @@ keysyms =
       into: %{},
       do: {name, cp}
 
+# An older name of a keysym (Arabic_heh: Arabic_ha) is the same character.
+values = for(line <- header, [_, name, value] <- [Regex.run(~r/^#define XKB_KEY_(\w+)\s+(0x[0-9a-f]+)/, line)], do: {name, value})
+by_value = for({name, value} <- values, cp = keysyms[name], into: %{}, do: {value, cp})
+keysyms = for({name, value} <- values, cp = by_value[value], into: keysyms, do: {name, keysyms[name] || cp})
+
 char = fn
+  # (the Afghani sign ؋, in the Pashto layout where it was before Unicode had it)
+  "0x100e60b" -> 0x060B
   "none" -> nil
   "any" -> nil
   "NoSymbol" -> nil

@@ -75,6 +75,10 @@ defmodule Lepton.Wayland.Keymap do
   def modifier(code), do: with({mask, _} <- @modifiers[code], do: mask)
   def capslock, do: @capslock
 
+  # A letter and its capital (Cyrillic, Vietnamese), which Caps Lock types.
+  defp cased?(a, b) when is_integer(a) and is_integer(b) and a != b, do: String.upcase(<<a::utf8>>) == <<b::utf8>>
+  defp cased?(_, _), do: false
+
   @doc "The text a key types with modifiers `mods` in XKB group `group` (0: US), or nil."
   def text(code, mods, group \\ 0)
 
@@ -82,7 +86,9 @@ defmodule Lepton.Wayland.Keymap do
     with layout when layout != "us" <- Lepton.Keyboard.group_layout(group),
          {_, table} <- Lepton.Wayland.Layouts.get(layout),
          {plain, shifted} <- table[code] do
-      case if(band(mods, @shift) != 0, do: shifted, else: plain) do
+      caps? = band(mods, @caps) != 0 and cased?(plain, shifted)
+
+      case if((band(mods, @shift) != 0) != caps?, do: shifted, else: plain) do
         cp when is_integer(cp) -> <<cp::utf8>>
         _ -> nil
       end
@@ -180,7 +186,7 @@ defmodule Lepton.Wayland.Keymap do
                   l -> {"ALPHABETIC", "#{l}, #{String.upcase(l)}"}
                 end
 
-              types = Enum.map_join(others, "", fn {i, _, _} -> ~s(, type[Group#{i}] = "TWO_LEVEL") end)
+              types = Enum.map_join(others, "", fn {i, a, b} -> ~s(, type[Group#{i}] = "#{if cased?(a, b), do: "ALPHABETIC", else: "TWO_LEVEL"}") end)
               syms = Enum.map_join(others, "", fn {i, a, b} -> ", symbols[Group#{i}] = [ #{keysym(a)}, #{keysym(b)} ]" end)
               ~s(type[Group1] = "#{t1}"#{types}, symbols[Group1] = [ #{s1} ]#{syms})
 

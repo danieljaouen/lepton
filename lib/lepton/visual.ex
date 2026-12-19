@@ -11,12 +11,21 @@ defmodule Lepton.Visual do
     and those written before their consonant (Hindi ि, Bengali ে, Tamil ெ,
     Burmese ေ, Khmer េ) before it.
   - Arabic letters take their joined forms (initial, medial, final),
-    and lam alef its ligature.
+    Persian's, Urdu's and Pashto's too, and lam alef its ligature. A
+    zero-width non-joiner (می‌خواهم) keeps two letters apart.
   - Hebrew and Arabic run right to left.
 
   It is no full shaper: conjuncts show their virama (न्द), but each word is
   readable.
   """
+
+  alias Lepton.Wayland.Font.Joined
+
+  @first_joined Joined.first()
+  @last_joined Joined.last()
+
+  @doc "Is `cp` one of the joined forms drawn for Pashto's letters (`Lepton.Wayland.Font.Joined`)?"
+  defguard joined_form?(cp) when cp in @first_joined..@last_joined
 
   @doc "The text as drawing units: a list of strings, each one character and its marks."
   def units(text) do
@@ -25,6 +34,8 @@ defmodule Lepton.Visual do
     else
       text
       |> arabic()
+      # (joiners have had their say: they aren't drawn)
+      |> String.replace(["\u200C", "\u200D"], "")
       |> String.graphemes()
       |> Enum.flat_map(&split/1)
       |> rtl()
@@ -114,7 +125,7 @@ defmodule Lepton.Visual do
 
   defp direction(<<cp::utf8, _::binary>>) do
     cond do
-      cp in 0x0590..0x08FF or cp in 0xFB1D..0xFDFF or cp in 0xFE70..0xFEFF -> :rtl
+      cp in 0x0590..0x08FF or cp in 0xFB1D..0xFDFF or cp in 0xFE70..0xFEFF or joined_form?(cp) -> :rtl
       cp in [?\s, ?-, ?., ?,, ?(, ?)] -> :neutral
       true -> :ltr
     end
@@ -125,7 +136,7 @@ defmodule Lepton.Visual do
   # letter => {isolated, joins both sides?}: its forms follow (isolated,
   # final, then initial and medial for a letter joining both sides) in
   # Arabic Presentation Forms-B.
-  @arabic %{
+  @arabic Map.merge(Joined.letters(), %{
     0x0621 => {0xFE80, :none}, 0x0622 => {0xFE81, :right}, 0x0623 => {0xFE83, :right}, 0x0624 => {0xFE85, :right},
     0x0625 => {0xFE87, :right}, 0x0626 => {0xFE89, :dual}, 0x0627 => {0xFE8D, :right}, 0x0628 => {0xFE8F, :dual},
     0x0629 => {0xFE93, :right}, 0x062A => {0xFE95, :dual}, 0x062B => {0xFE99, :dual}, 0x062C => {0xFE9D, :dual},
@@ -140,12 +151,19 @@ defmodule Lepton.Visual do
     0x0688 => {0xFB88, :right}, 0x0698 => {0xFB8A, :right}, 0x0691 => {0xFB8C, :right}, 0x06A9 => {0xFB8E, :dual},
     0x06AF => {0xFB92, :dual}, 0x06BA => {0xFB9E, :right}, 0x06C1 => {0xFBA6, :dual}, 0x06BE => {0xFBAA, :dual},
     0x06D2 => {0xFBAE, :right}, 0x06CC => {0xFBFC, :dual},
+    # Pashto's that are there (`Lepton.Wayland.Font.Joined` has the others)
+    0x06C0 => {0xFBA4, :right}, 0x06D0 => {0xFBE4, :dual},
     # the tatweel, a line between joined letters, has one form
     0x0640 => {0x0640, :line}
-  }
+  })
+
+  # The zero-width non-joiner and joiner: characters that aren't drawn, and
+  # say whether the letter beside them joins.
+  @joiner 0x200D
+  defguardp joiner?(cp) when cp in 0x200C..@joiner
 
   # The initial and medial forms: those that join to the next letter.
-  @joins_next Map.new([{0x0640, true} | for({_, {iso, :dual}} <- @arabic, form <- [iso + 2, iso + 3], do: {form, true})])
+  @joins_next Map.new([{0x0640, true}, {@joiner, true} | for({_, {iso, :dual}} <- @arabic, form <- [iso + 2, iso + 3], do: {form, true})])
 
   # lam + alef (آ أ إ ا) => the ligature's isolated form (its final form is next)
   @lam_alef %{0x0622 => 0xFEF5, 0x0623 => 0xFEF7, 0x0625 => 0xFEF9, 0x0627 => 0xFEFB}
@@ -214,19 +232,23 @@ defmodule Lepton.Visual do
     end
   end
 
+  # (marks go on a letter without parting it from the next; a joiner is no mark here)
+  defp skip_marks(cps), do: Enum.drop_while(cps, &(mark?(&1) and not joiner?(&1)))
+
   # The next letter after any marks: {cp, rest} or {nil, nil}.
   defp next_letter(rest) do
-    case Enum.drop_while(rest, &mark?/1) do
+    case skip_marks(rest) do
       [cp | more] -> {cp, more}
       [] -> {nil, nil}
     end
   end
 
+  defp joining?(@joiner), do: true
   defp joining?(cp), do: match?({_, k} when k in [:dual, :right, :line], @arabic[cp])
 
   # Does the letter before (already in its form, marks skipped) join to the next one?
   defp joins_next?(acc) do
-    case Enum.drop_while(acc, &mark?/1) do
+    case skip_marks(acc) do
       [prev | _] -> is_map_key(@joins_next, prev)
       [] -> false
     end

@@ -27,8 +27,8 @@ The sources:
   Japanese and English. Adding it downloads the dictionary conversion
   uses (SKK-JISYO.L, about 10 MB; without it, kana only).
 - `th` Thai, `hi` Hindi (InScript), `bn` Bengali, `ta` Tamil (InScript),
-  `km` Khmer, `lo` Lao, `my` Burmese, `ar` Arabic, `he` Hebrew, `vi`
-  Vietnamese: the layouts of xkeyboard-config, as on other Linux
+  `km` Khmer, `lo` Lao, `my` Burmese, `ar` Arabic, `ps` Pashto, `he`
+  Hebrew, `vi` Vietnamese, `ru` Russian, `uk` Ukrainian: the layouts of xkeyboard-config, as on other Linux
   desktops. At most three besides English (Korean and Japanese don't
   count).
 
@@ -89,6 +89,8 @@ capital; Space, or the accent key again, the accent alone. One key: Alt+c
     keyboard add ko
     keyboard set us ko th
     keyboard use ko
+    keyboard add ps
+    keyboard add ru uk
     keyboard list
     keyboard accents
     keyboard accents off

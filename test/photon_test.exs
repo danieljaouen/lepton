@@ -2537,6 +2537,46 @@ defmodule Lepton.PhotonTest do
     GenServer.stop(term)
   end
 
+  test "Pashto in a terminal window: typed with its layout, the letters joined, from right to left" do
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("termps"))
+
+    on_exit(fn ->
+      Lepton.Keyboard.set_sources(["us"])
+      System.delete_env("LEPTON_STATE_DIR")
+    end)
+
+    {:ok, _} = Lepton.Keyboard.set_sources(["us", "ps"])
+    {:ok, _} = Lepton.Keyboard.use("ps")
+    {ph, _out, env} = start_photon()
+    file = Path.join(tmp_dir("termpsfile"), "a.txt")
+    {:ok, term} = Photon.Term.start(env: env, user: "root", size: {10, 40}, command: "le #{file}")
+    tst = fn -> :sys.get_state(term) end
+    type = fn codes -> for code <- codes, down <- [true, false], do: Photon.input(ph, {:key, code, down}) end
+    shift = fn code -> Photon.input(ph, {:key, 42, true}); type.([code]); Photon.input(ph, {:key, 42, false}) end
+    assert eventually(fn -> tst.().commands end)
+
+    # The i key (ه) inserts. f is ب, A is ښ, d is ی, B the non-joiner, i ه.
+    type.([23])
+    assert eventually(fn -> not tst.().screen.commands end)
+    type.([33])
+    shift.(30)
+    type.([32])
+    shift.(48)
+    type.([23, 1])
+    assert eventually(fn -> tst.().screen.commands end)
+    # : w (Shift+; and ص), Return
+    shift.(39)
+    type.([17, 28])
+    assert eventually(fn -> File.read(file) == {:ok, "بښی\u200Cه\n"} end), Lepton.Screen.text(tst.().screen)
+
+    # Drawn from the right edge: ب initial, ښ medial (Lepton's own form), ی final, ه alone.
+    screen = tst.().screen
+    {cells, _} = Lepton.Bidi.visual(for(x <- 0..39, do: Lepton.Screen.cell(screen, x, 0)))
+    {iso, :dual} = Lepton.Wayland.Font.Joined.letters()[0x069A]
+    assert cells |> Enum.map(&elem(&1, 0)) |> Enum.take(-4) == ["ﻩ", "ﯽ\u200C", <<iso + 3::utf8>>, "ﺑ"]
+    GenServer.stop(term)
+  end
+
   test "terminal windows compose Korean and Japanese: the preedit at the cursor, the candidates under it" do
     System.put_env("LEPTON_STATE_DIR", tmp_dir("termime"))
     Lepton.Japanese.Dict.forget()
@@ -2651,11 +2691,15 @@ defmodule Lepton.PhotonTest do
 
     System.put_env("LEPTON_STATE_DIR", tmp_dir("ctxlook"))
     Lepton.Look.reload()
+    # (in a VM the real drive watcher runs: its next look would take the pretend drive away)
+    media = Process.whereis(Lepton.Media)
+    if media, do: :sys.suspend(media)
     prev = :persistent_term.get({Lepton.Media, :mounted}, [])
     :persistent_term.put({Lepton.Media, :mounted}, [%{dir: "/media/STICK"}])
 
     on_exit(fn ->
       :persistent_term.put({Lepton.Media, :mounted}, prev)
+      if media, do: :sys.resume(media)
       System.delete_env("LEPTON_STATE_DIR")
       default_keyboard()
     end)

@@ -61,6 +61,48 @@ defmodule Lepton.BidiTest do
     assert drawn("كتاب") |> String.trim_trailing() == "ﺏﺎﺘﻛ"
   end
 
+  test "Pashto: every letter of its own joins its neighbours, drawn with its ring, dots or tail" do
+    alias Lepton.Wayland.Font
+    form = fn letter, n -> {iso, _} = Font.Joined.letters()[hd(String.to_charlist(letter))]; <<iso + n::utf8>> end
+    bits = fn <<cp::utf8>> -> {8, rows} = Font.glyph(cp); :binary.bin_to_list(rows) end
+    right? = fn g -> Enum.any?(bits.(g), &(rem(&1, 2) == 1)) end
+    left? = fn g -> Enum.any?(bits.(g), &(&1 >= 128)) end
+
+    for l <- ~w[ټ ځ څ ښ ګ ڼ] do
+      assert Lepton.Visual.joined(["ب", l, l, "ب"]) == ["ﺑ", form.(l, 3), form.(l, 3), "ﺐ"], l
+      assert Lepton.Visual.joined([l, l]) == [form.(l, 2), form.(l, 1)], l
+      # the line reaches the cell's edge where a letter joins
+      assert right?.(form.(l, 1)) and left?.(form.(l, 2)) and left?.(form.(l, 3)) and right?.(form.(l, 3)), l
+    end
+
+    # these join only to the letter before
+    for l <- ~w[ډ ړ ږ ۍ] do
+      assert Lepton.Visual.joined(["ب", l, "ب"]) == ["ﺑ", form.(l, 1), "ﺏ"], l
+      assert right?.(form.(l, 1)), l
+    end
+
+    # alone, each is drawn as Unifont draws it; joined, not as the Arabic letter it is like
+    for {cp, {iso, _}} <- Font.Joined.letters(), do: assert(Font.glyph(iso) == Font.glyph(cp))
+    assert bits.(form.("ټ", 3)) != bits.("ﺘ") and bits.(form.("ښ", 2)) != bits.("ﺳ")
+
+    # Unicode has forms for ې and ۀ
+    assert Lepton.Visual.joined(["ب", "ې", "ب"]) == ["ﺑ", "ﯧ", "ﺐ"]
+    assert Lepton.Visual.joined(["ب", "ۀ"]) == ["ﺑ", "ﮥ"]
+
+    # the taskbar's text: all joined, so no gaps, right to left
+    assert Lepton.Visual.units("پښتو") == ["ﻮ", "ﺘ", form.("ښ", 3), "ﭘ"]
+    assert Lepton.Photon.Canvas.text_width("پښتو") > 16
+  end
+
+  test "a zero-width non-joiner keeps letters apart, a joiner joins" do
+    assert Lepton.Visual.joined(["م", "ی\u200C", "خ"]) == ["ﻣ", "ﯽ\u200C", "ﺥ"]
+    assert Lepton.Visual.joined(["ل\u200C", "ا"]) == ["ﻝ\u200C", "ﺍ"]
+    assert Lepton.Visual.arabic("ل\u200Cا") == "ﻝ\u200Cﺍ"
+    assert Lepton.Visual.joined(["ه\u200D"]) == ["ﻫ\u200D"]
+    # (and neither is drawn)
+    assert Lepton.Visual.units("ی\u200Cخ") == ["ﺥ", "ﯼ"]
+  end
+
   test "the direction of a line: by its first letter" do
     assert Bidi.direction("# 1. שלום hello") == :rtl
     assert Bidi.direction("- hello שלום") == :ltr

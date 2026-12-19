@@ -7,9 +7,9 @@ desktop's icon or Start menu. The first time, Firefox is installed
 are installed before it starts.
 
 Its fonts cover Chinese, Japanese and Korean (Noto CJK), and Thai,
-Hindi, Bengali, Tamil, Khmer, Lao, Myanmar, Arabic and Hebrew, besides
-Latin, Greek and Cyrillic. An install from before these fonts came with
-Firefox downloads them on its next start and uses them from the start
+Hindi, Bengali, Tamil, Khmer, Lao, Myanmar, Arabic (and Persian, Urdu and
+Pashto) and Hebrew, besides Latin, Greek and Cyrillic. An install from
+before these fonts came with Firefox downloads them on its next start and uses them from the start
 after that; `sudo app update firefox`, with Firefox closed, does it at
 once.
 

@@ -137,6 +137,12 @@ defmodule Lepton.DictationTest do
     assert Speech.detect("สวัสดี", "en") == "th"
     assert Speech.detect("नमस्ते", "en") == "hi"
     assert Speech.detect("مرحبا", "en") == "ar"
+    # Pashto by its own letters, or when that is what you type
+    assert Speech.detect("زه ښوونځی ته ځم", "en") == "ps"
+    assert Speech.detect("سلام", "ps") == "ps"
+    # Ukrainian and Russian likewise
+    assert Speech.detect("Привіт, як справи?", "en") == "uk" and Speech.detect("Добрый день", "uk") == "ru"
+    assert Speech.detect("Привет", "en") == "ru" and Speech.detect("Добре", "uk") == "uk"
     assert Speech.detect("שלום", "en") == "he"
     assert Speech.detect("Hello, world", "vi") == "vi"
 
@@ -146,8 +152,9 @@ defmodule Lepton.DictationTest do
     # (nothing said yet: not speaking, even with the monotonic clock below zero)
     :persistent_term.erase({Speech, :quiet_since})
     refute Speech.speaking?() or Speech.speaking?(400)
-    assert Speech.voice("km") == nil and Speech.voice("lo") == nil and Speech.voice("../x") == nil
-    assert length(Speech.languages()) == 13
+    assert Speech.voice("km") == nil and Speech.voice("lo") == nil and Speech.voice("ps") == nil and Speech.voice("../x") == nil
+    assert Speech.voice("ru") == "ru" and Speech.voice("uk") == "uk"
+    assert length(Speech.languages()) == 16
 
     assert Speech.chunks("One. Two!\n\nThree?") == ["One. Two! Three?"]
     long = String.duplicate("word ", 300)
@@ -166,7 +173,7 @@ defmodule Lepton.DictationTest do
     assert {_, 2} = sh("say -r 5 hello")
     assert {_, 2} = sh("say -v xx-!! hello")
     assert {out, 0} = sh("say --voices")
-    assert out =~ "ko  Korean" and out =~ "km  Khmer (no voice)"
+    assert out =~ "ko  Korean" and out =~ "km  Khmer (no voice)" and out =~ "ps  Pashto (no voice)"
     assert {_, 2} = sh("dictate frobnicate now")
     assert {out, 0} = sh("dictate commands")
     assert out =~ "new tab" and out =~ "~/.config/lepton/dictation"

@@ -4,6 +4,8 @@ defmodule Lepton.Photon.Canvas do
   buttons): rows of XRGB pixels with fills, 3D bevels, text and pixel art.
   """
 
+  import Lepton.Visual, only: [joined_form?: 1]
+
   alias Lepton.Photon.Render
   alias Lepton.Wayland.Font
 
@@ -104,7 +106,7 @@ defmodule Lepton.Photon.Canvas do
   # each a whole 16-pixel cell.
   # `{first column, width}`, or nil for the others.
   defp ink(<<cp::utf8, _::binary>> = unit) do
-    if cp in 0x0590..0x0DFF or cp in 0x1000..0x109F or cp in 0x1780..0x17FF or cp in 0xFB1D..0xFEFC do
+    if cp in 0x0590..0x0DFF or cp in 0x1000..0x109F or cp in 0x1780..0x17FF or cp in 0xFB1D..0xFEFC or joined_form?(cp) do
       mask = Font.grapheme_rows(unit, <<1>>, <<0>>)
 
       cols =
@@ -115,7 +117,7 @@ defmodule Lepton.Photon.Canvas do
 
       case cols do
         nil -> nil
-        {a, b} -> {a, b - a + 1 + if(cp in 0xFE70..0xFEFC or cp in 0x0900..0x09FF, do: 0, else: 1)}
+        {a, b} -> {a, b - a + 1 + if(cp in 0xFB50..0xFBFF or cp in 0xFE70..0xFEFC or joined_form?(cp) or cp in 0x0900..0x09FF, do: 0, else: 1)}
       end
     end
   end

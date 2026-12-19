@@ -75,15 +75,21 @@ defmodule Lepton.Editor.Langmap do
     end
   end
 
-  @doc "The layout a typed key shows to be in use (a small Latin letter: US), or nil when it could be any."
-  def layout(<<c>>) when c in ?a..?z, do: "us"
+  @doc """
+  The layout a typed key shows to be in use (a small Latin letter: US), or
+  nil when it could be any. A letter that several layouts have (Arabic's and
+  Pashto's) is of the one `current`, when that has it.
+  """
+  def layout(key, current \\ "us")
+  def layout(<<c>>, _current) when c in ?a..?z, do: "us"
 
-  def layout(<<cp::utf8, _::binary>>) when cp > 127 do
+  def layout(<<cp::utf8, _::binary>>, current) when cp > 127 do
     case @foreign do
+      %{^cp => _} when is_map_key(:erlang.map_get(current, @layouts), cp) -> current
       %{^cp => {id, _}} -> id
       _ -> if Lepton.Hangul.keys(<<cp::utf8>>), do: "us"
     end
   end
 
-  def layout(_), do: nil
+  def layout(_, _current), do: nil
 end

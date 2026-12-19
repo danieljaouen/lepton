@@ -232,11 +232,13 @@ In normal mode ㅑ is `i` at once, and after `i` you type Hangul.
 
 Over SSH, the letters come from the other computer, and `le` tells the
 layout from them. Characters that are on two keys (Hebrew's `/` is where
-`q` is) go by the letters you typed last.
+`q` is) go by the letters you typed last; so do the letters Arabic and
+Pashto share, once you have typed one that only Pashto has.
 
 ## Hebrew and Arabic
 
-In a terminal window, and in the Text Editor, Hebrew and Arabic run
+In a terminal window, and in the Text Editor, Hebrew and Arabic
+(Persian, Urdu and Pashto too) run
 [right to left](keyboard.html#right-to-left). In prose (text, Markdown,
 Org, Typst and commit messages) each line has its own direction, by its
 first letter: one that begins in Hebrew starts at the right edge, with

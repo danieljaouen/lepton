@@ -37,7 +37,7 @@ defmodule Lepton.Commands.Desktop do
     widevine(args, ctx)
   end
 
-  defcmd "keyboard", "input sources on the desktop: keyboard layouts (Thai, Hindi, Arabic, Hebrew, ...), Korean and Japanese; accents (Alt+e e: é); Caps Lock as Ctrl; Alt and Super (Cmd) swapped",
+  defcmd "keyboard", "input sources on the desktop: keyboard layouts (Thai, Hindi, Arabic, Pashto, Hebrew, Russian, Ukrainian, ...), Korean and Japanese; accents (Alt+e e: é); Caps Lock as Ctrl; Alt and Super (Cmd) swapped",
     usage: "keyboard [list] | use ID | next | add ID... | remove ID... | set ID... | accents [on | off] | caps [ctrl | lock] | swap-alt [on | off]" do
     keyboard(args, ctx)
   end

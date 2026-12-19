@@ -14,7 +14,7 @@ defmodule Lepton.Speech do
   Korean, kana Japanese, Thai, Devanagari, Arabic, Hebrew, ...:
   `detect/2`), else the input source in use (`Lepton.Keyboard`: what you
   type is what you'd have read to you), else English. espeak-ng has a
-  voice for every input source Lepton has but Khmer and Lao.
+  voice for every input source Lepton has but Khmer, Lao and Pashto.
 
   **Long text** is spoken a sentence or so at a time (`chunks/1`): the
   first is heard at once, and stopping (`stop/0`, Ctrl, the process that
@@ -44,7 +44,9 @@ defmodule Lepton.Speech do
     "my" => "my",
     "ar" => "ar",
     "he" => "he",
-    "vi" => "vi"
+    "vi" => "vi",
+    "ru" => "ru",
+    "uk" => "uk"
   }
 
   @language_names %{
@@ -59,8 +61,11 @@ defmodule Lepton.Speech do
     "lo" => "Lao",
     "my" => "Burmese",
     "ar" => "Arabic",
+    "ps" => "Pashto",
     "he" => "Hebrew",
-    "vi" => "Vietnamese"
+    "vi" => "Vietnamese",
+    "ru" => "Russian",
+    "uk" => "Ukrainian"
   }
 
   # -- the app --------------------------------------------------------------------------------------
@@ -102,12 +107,13 @@ defmodule Lepton.Speech do
 
   @doc """
   espeak-ng's voice for `lang` (a language code, or one of its own voice
-  names: `en-gb`, `fr`, `de`...), or nil when it has none (Khmer, Lao).
+  names: `en-gb`, `fr`, `de`...), or nil when it has none (Khmer, Lao,
+  Pashto).
   """
   def voice(lang) do
     cond do
       Map.has_key?(@voices, lang) -> @voices[lang]
-      lang in ["km", "lo"] -> nil
+      lang in ["km", "lo", "ps"] -> nil
       is_binary(lang) and lang =~ ~r/^[a-z]{2,3}(-[a-z0-9-]+)?$/i -> String.downcase(lang)
       true -> nil
     end
@@ -128,12 +134,19 @@ defmodule Lepton.Speech do
     {0x0B80, 0x0BFF, "ta"},
     {0x0600, 0x06FF, "ar"},
     {0x0750, 0x077F, "ar"},
-    {0x0590, 0x05FF, "he"}
+    {0x0590, 0x05FF, "he"},
+    {0x0400, 0x04FF, "ru"}
   ]
+
+  # The letters Pashto adds to Arabic's: ټ ځ څ ډ ړ ږ ښ ګ ڼ ې ۍ.
+  @pashto [0x067C, 0x0681, 0x0685, 0x0689, 0x0693, 0x0696, 0x069A, 0x06AB, 0x06BC, 0x06D0, 0x06CD]
 
   @doc """
   The language `text` is written in, from its script: the one most of its
   letters belong to (kanji with kana are Japanese), else `default`.
+  Arabic script is Pashto with one of Pashto's own letters in it, or when
+  `default` is Pashto. Cyrillic is Ukrainian by its letters (і ї є ґ, none
+  of Russian's own), or when `default` is, else Russian.
   Latin letters say nothing (English, Vietnamese, French...): `default`.
   """
   def detect(text, default) do
@@ -149,7 +162,19 @@ defmodule Lepton.Speech do
 
     case Enum.max_by(counts, &elem(&1, 1), fn -> nil end) do
       nil -> if(text =~ ~r/[\x{4E00}-\x{9FFF}]/u and default == "ja", do: "ja", else: default)
+      {"ar", _} -> if(default == "ps" or pashto?(text), do: "ps", else: "ar")
+      {"ru", _} -> cyrillic(text, default)
       {lang, _} -> lang
+    end
+  end
+
+  defp pashto?(text), do: for(<<cp::utf8 <- text>>, reduce: false, do: (found -> found or cp in @pashto))
+
+  defp cyrillic(text, default) do
+    cond do
+      text =~ ~r/[ыэёъ]/iu -> "ru"
+      default == "uk" or text =~ ~r/[іїєґ]/iu -> "uk"
+      true -> "ru"
     end
   end
 

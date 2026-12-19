@@ -218,6 +218,8 @@ defmodule Lepton.AppsTest do
     conf = File.read!(Path.join(prefix, "etc/fonts/lepton.conf"))
     assert conf =~ "<dir>#{prefix}/usr/share/fonts</dir>"
     assert conf =~ "<glob>*/DroidSansFallback*</glob>"
+    # Pashto pages: a font with all its letters
+    assert conf =~ ~r"<string>ps</string></test>\s*<edit name=.family. mode=.prepend. binding=.strong.><string>Droid Arabic Naskh<"
   end
 
   test "apps' libraries go on musl's search path, after the system's, once" do

@@ -125,6 +125,8 @@ defmodule Lepton.Wayland.Font do
     case :persistent_term.get({__MODULE__, :unifont}, nil) do
       nil ->
         map = unpack(:zlib.gunzip(@unifont_gz), %{})
+        # (and the joined forms of Pashto's letters, made from them)
+        map = Map.merge(map, __MODULE__.Joined.glyphs(map))
         :persistent_term.put({__MODULE__, :unifont}, map)
         map
 

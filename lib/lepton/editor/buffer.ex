@@ -116,7 +116,8 @@ defmodule Lepton.Editor.Buffer do
 
     cursor =
       if length(pieces) == 1,
-        do: {l, c + String.length(text)},
+        # (a mark joins the letter before it: no step further)
+        do: {l, c + String.length(before <> text) - String.length(before)},
         else: {l + length(pieces) - 1, String.length(last_piece)}
 
     {b, cursor}

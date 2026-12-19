@@ -894,10 +894,19 @@ defmodule Lepton.Apps do
           <glob>*/DroidSansJapanese*</glob>
         </rejectfont>
       </selectfont>
+      <!-- Pashto: DejaVu Sans lacks ۍ, which then came from another font, not
+           joined to the letter before. Droid's Naskh has all of Pashto's. -->
+      <match target="pattern">
+        <test name="lang" compare="contains"><string>ps</string></test>
+        <edit name="family" mode="prepend" binding="strong"><string>Droid Arabic Naskh</string></edit>
+      </match>
     </fontconfig>
     """
 
-    with :ok <- File.mkdir_p(Path.dirname(file)), do: File.write(file, conf)
+    # (written again when an app starts: only when it has changed)
+    if File.read(file) == {:ok, conf},
+      do: :ok,
+      else: with(:ok <- File.mkdir_p(Path.dirname(file)), do: File.write(file, conf))
   end
 
   defp run(prefix, exe, args, env) do
@@ -1057,6 +1066,7 @@ defmodule Lepton.Apps do
     # Firefox installed before a policy (or the input-method cache) was added gets it too.
     firefox_policies(prefix)
     if app[:gtk], do: im_modules(prefix, env)
+    if app[:gtk], do: fonts_conf(prefix)
     bus = if app[:bus], do: session_bus(name, user, ctx.env)
     # Passkeys: the user's virtual security key, there before Firefox looks for one.
     if name == "firefox", do: Lepton.Passkeys.Device.ensure(user, ctx.env)

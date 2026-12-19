@@ -299,8 +299,9 @@ reinstall cargo`.
 - Fonts cover the world's common scripts: DejaVu for Latin, Greek and
   Cyrillic; Noto Sans and Serif CJK for Chinese (Simplified and
   Traditional), Japanese and Korean; Droid's non-Latin fonts for Thai,
-  Hindi and other Devanagari languages, Tamil, Arabic, Hebrew, Georgian,
-  Armenian and Ethiopic; and Noto for Bengali, Khmer, Lao and Myanmar.
+  Hindi and other Devanagari languages, Tamil, Arabic (Persian, Urdu and
+  Pashto too), Hebrew, Georgian, Armenian and Ethiopic; and Noto for
+  Bengali, Khmer, Lao and Myanmar.
   These are most of the download's size (about 105 MB). A page in a script
   none of them has (Sinhala, Telugu or Tibetan, for example) shows boxes
   for its letters.

@@ -43,6 +43,43 @@ defmodule Lepton.KeyboardTest do
     assert Hangul.jamo("r") == "ㄱ" and Hangul.jamo("R") == "ㄲ" and Hangul.jamo("K") == "ㅏ" and Hangul.jamo("1") == nil
   end
 
+  test "Pashto: every letter of its alphabet is on a key, in Lepton's windows and for other programs" do
+    assert Keyboard.name("ps") == "Pashto" and Keyboard.native_name("ps") == "پښتو" and Keyboard.label(%{current: "ps"}) == "PS"
+    {_, table} = Layouts.get("ps")
+    typed = for {_, {a, b}} <- table, cp <- [a, b], do: cp
+    alphabet = "ا آ ب پ ت ټ ث ج چ ح خ څ ځ د ډ ذ ر ړ ز ژ ږ س ش ښ ص ض ط ظ ع غ ف ق ک ګ ل م ن ڼ و ه ی ې ي ۍ ئ ء ؤ أ ۰ ۱ ۲ ۳ ۴ ۵ ۶ ۷ ۸ ۹ ، ؛ ؟ ؋"
+    for <<cp::utf8>> <- String.split(alphabet), do: assert(cp in typed, <<cp::utf8>>)
+    # the non-joiner too (Shift+b)
+    assert 0x200C in typed
+    assert Keymap.xkb(["us", "ps"]) =~ "symbols[Group2] = [ U0634, U069A ]"
+  end
+
+  test "Russian and Ukrainian: their whole alphabets, small and capital; Caps Lock types capitals" do
+    for {id, name, native, letters} <- [
+          {"ru", "Russian", "Русский", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"},
+          {"uk", "Ukrainian", "Українська", "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя'"}
+        ] do
+      assert Keyboard.name(id) == name and Keyboard.native_name(id) == native
+      {_, table} = Layouts.get(id)
+      typed = for {_, {a, b}} <- table, cp <- [a, b], into: "", do: <<cp::utf8>>
+      for l <- String.graphemes(letters <> String.upcase(letters)), do: assert(typed =~ l, "#{id} #{l}")
+    end
+
+    {:ok, _} = Keyboard.set_sources(["us", "ru", "th"])
+    # q is й; 2 stays 2 with Caps Lock, and Thai has no capitals
+    assert Keymap.text(16, 0, 1) == "й" and Keymap.text(16, Keymap.shift(), 1) == "Й"
+    assert Keymap.text(16, Keymap.caps(), 1) == "Й" and Keymap.text(16, Keymap.caps() + Keymap.shift(), 1) == "й"
+    assert Keymap.text(3, Keymap.caps(), 1) == "2" and Keymap.text(16, Keymap.caps(), 2) == "ๆ"
+    xkb = Keymap.xkb(["us", "ru", "th"])
+    assert xkb =~ ~s(key <K16> { type[Group1] = "ALPHABETIC", type[Group2] = "ALPHABETIC", type[Group3] = "TWO_LEVEL", symbols[Group1] = [ q, Q ], symbols[Group2] = [ U0439, U0419 ])
+    assert xkb =~ ~s(key <K3> { type[Group1] = "TWO_LEVEL", type[Group2] = "TWO_LEVEL")
+  end
+
+  # (a keysym the generator didn't know left a key that typed nothing: Pashto's ه)
+  test "no layout has a key that types nothing" do
+    for id <- Layouts.ids(), {_, table} = Layouts.get(id), {code, {a, b}} <- table, do: assert(a != nil and b != nil, "#{id} #{code}")
+  end
+
   test "input sources: set, use, next, kept in the state directory; layouts become XKB groups" do
     assert {:ok, %{sources: ["us", "ko", "th"], current: "us"}} = Keyboard.set_sources(["us", "ko", "th"])
     assert {:ok, %{current: "ko", native: true}} = Keyboard.next()
