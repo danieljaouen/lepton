@@ -178,11 +178,69 @@ defmodule Lepton.CameraTest do
           assert round(String.to_float(mean)) in range, "#{db} dB in, #{mean} dB out"
         end
 
+        # Recording with the window's preview, as it happens (a pretend
+        # camera and microphone, in real time): the pictures keep coming.
+        # (a leveller that looked ahead froze them for seconds)
+        args = Camera.record_args("/dev/video0", @mode, plain, "#{dir}/live.mp4", preview: {320, 180}, seconds: 4)
+        {_, rest} = Enum.split(args, Enum.find_index(args, &(&1 == "lepton_mic")) + 1)
+        input = ~w(-hide_banner -loglevel error -y -re -f lavfi -i testsrc2=size=1280x720:rate=30,format=nv12 -re -f lavfi -i sine=frequency=300:sample_rate=48000)
+        exe = Lepton.FFmpeg.program("ffmpeg")
+        port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, args: input ++ rest, env: for({k, v} <- env, do: {to_charlist(k), to_charlist(v)})])
+        times = picture_times(port, 320 * 180 * 4)
+        assert length(times) >= 90
+        longest = Enum.zip_with(times, tl(times), &(&2 - &1)) |> Enum.max()
+        assert longest < 1_500, "the pictures stopped for #{longest} ms"
+
         for args <- [Camera.preview_args("/dev/no-camera", @mode, 64, 36), Camera.photo_args("/dev/no-camera", @mode, "#{dir}/p.jpg"), Camera.record_args("/dev/no-camera", @mode, plain, "#{dir}/v.mp4")] do
           {out, status} = run.(args)
           assert status != 0
           assert out =~ "No such file or directory" and not (out =~ ~r/option|Unrecognized/i), out
         end
+      end
+    end
+
+    # When each whole picture came (ms), until `port`'s program has written
+    # its file's length in pictures (-t is the file's: the preview goes on).
+    defp picture_times(port, size, buf \\ 0, times \\ []) do
+      receive do
+        {^port, {:data, d}} ->
+          n = buf + byte_size(d)
+          times = List.duplicate(System.monotonic_time(:millisecond), div(n, size)) ++ times
+
+          if length(times) >= 120 do
+            Port.command(port, "q")
+            assert_receive {^port, {:exit_status, 0}}, 5_000
+            Enum.reverse(times)
+          else
+            picture_times(port, size, rem(n, size), times)
+          end
+
+        {^port, {:exit_status, _}} ->
+          Enum.reverse(times)
+      after
+        8_000 -> Port.close(port); Enum.reverse([System.monotonic_time(:millisecond) | times])
+      end
+    end
+
+    test "a recorder that's stuck finishing is stopped; one still at work isn't" do
+      if File.exists?("/bin/sh") and File.exists?("/proc/self/io") do
+        port = Port.open({:spawn_executable, "/bin/sh"}, [:binary, :exit_status, args: ["-c", "echo ready; read x; echo $x; read y"]])
+        assert_receive {^port, {:data, "ready\n"}}, 2_000
+        {:os_pid, pid} = Port.info(port, :os_pid)
+        st = %{mode: :finishing, port: port}
+        before = Window.progress(pid)
+        assert is_integer(before)
+        assert Window.progress(nil) == nil
+
+        # It writes: left alone.
+        Port.command(port, "more\n")
+        assert_receive {^port, {:data, "more\n"}}, 2_000
+        assert {:noreply, ^st} = Window.handle_info({:finishing, port, before}, st)
+        refute_receive {^port, {:exit_status, _}}, 200
+
+        # Nothing since: stopped, and the window hears of it.
+        assert {:noreply, ^st} = Window.handle_info({:finishing, port, Window.progress(pid)}, st)
+        assert_receive {^port, {:exit_status, _}}, 2_000
       end
     end
 
@@ -210,9 +268,9 @@ defmodule Lepton.CameraTest do
       refute "-nostdin" in args
 
       # (a Mac's microphones are made louder as they're read; a USB one's sound is levelled here)
-      refute text =~ "dynaudnorm"
+      refute text =~ "compand"
       usb = Camera.record_args("/dev/video0", @mode, %{card: 1, device: 0, name: "USB", kind: :plain}, "/v.mp4")
-      assert Enum.join(usb, " ") =~ "-map 1:a -af aresample=async=1,highpass=f=80,dynaudnorm="
+      assert Enum.join(usb, " ") =~ "-map 1:a -af aresample=async=1,highpass=f=80,compand="
 
       silent = Camera.record_args("/dev/video0", @mode, nil, "/v.mp4", seconds: 5)
       refute Enum.any?(silent, &(&1 in ["-f alsa", "1:a", "aac"]))

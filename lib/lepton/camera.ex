@@ -240,15 +240,17 @@ defmodule Lepton.Camera do
 
   @doc false
   # A video's sound, brought to a normal level: speech comes from a USB
-  # microphone about 20 dB under what players expect. The gain follows
-  # the speech (up to 25 dB, over a few seconds, so that a pause's hiss
-  # isn't raised as much), then its peaks are evened out. (A Mac's
-  # microphones have their gain already: `mic_input/1`.)
+  # microphone about 20 dB under what players expect. What is quiet but
+  # over a room's hiss is raised most (a compander), what is loud little.
+  # (A Mac's microphones have their gain already: `mic_input/1`.)
+  #
+  # No filter here may look ahead: dynaudnorm held the sound back for
+  # seconds, and ffmpeg the pictures with it: the window froze, stuttered,
+  # and the recording could stop for good.
   def leveller(%{kind: :mac}), do: []
 
   def leveller(_mic) do
-    ["highpass=f=80", "dynaudnorm=f=250:g=15:p=0.7:m=25:t=0.005",
-     "acompressor=threshold=-24dB:ratio=3:attack=5:release=120:makeup=5dB", "alimiter=limit=0.9:level=0"]
+    ["highpass=f=80", "compand=attacks=0.02:decays=0.8:points=-90/-90|-58/-55|-45/-22|-30/-12|-12/-6|0/-3:delay=0.03", "alimiter=limit=0.9:level=0"]
   end
 
   @doc """

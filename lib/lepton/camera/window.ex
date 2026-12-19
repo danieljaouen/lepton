@@ -26,11 +26,14 @@ defmodule Lepton.Camera.Window do
 
   import Bitwise
 
+  require Logger
   alias Lepton.{Camera, FFmpeg}
   alias Lepton.Photon.Canvas
   alias Lepton.Wayland.{Client, Keymap}
 
   @bar 40
+  # How often a video being finished is looked at, to see that it goes on.
+  @finishing_ms 4_000
   @starting "Starting the camera..."
   @hint "Space: photo   R: record   Q: close"
   @bg <<0x2B, 0x2B, 0x2B, 0xFF>>
@@ -153,6 +156,22 @@ defmodule Lepton.Camera.Window do
   def handle_info({port, {:exit_status, status}}, %{port: port} = st), do: {:noreply, st |> exited(status) |> draw()}
   def handle_info({_port, {:data, _}}, st), do: {:noreply, st}
 
+  # Is the video still being finished? A recorder that reads and writes
+  # nothing more is stuck: it's stopped, or the window would wait forever.
+  def handle_info({:finishing, port, before}, %{mode: :finishing, port: port} = st) do
+    os_pid = with {:os_pid, pid} <- Port.info(port, :os_pid), do: pid, else: (_ -> nil)
+    now = progress(os_pid)
+
+    if now != nil and now == before do
+      Logger.warning("camera: the recorder was stuck: stopped")
+      Lepton.Sys.shim("kill", ["-KILL", to_string(os_pid)])
+    else
+      Process.send_after(self(), {:finishing, port, now}, @finishing_ms)
+    end
+
+    {:noreply, st}
+  end
+
   def handle_info(:tick, st) do
     st = if st.flash > 0, do: %{st | flash: st.flash - 1}, else: st
     {:noreply, draw(%{st | dirty: true})}
@@ -166,6 +185,19 @@ defmodule Lepton.Camera.Window do
     stop_port(st)
     Client.close(st.c)
     :ok
+  end
+
+  @doc false
+  # What a program has read and written so far, in bytes; nil if that can't be told.
+  def progress(nil), do: nil
+
+  def progress(os_pid) do
+    with {:ok, text} <- File.read("/proc/#{os_pid}/io"),
+         [_, r, w] <- Regex.run(~r/rchar: (\d+)\nwchar: (\d+)/, text) do
+      String.to_integer(r) + String.to_integer(w)
+    else
+      _ -> nil
+    end
   end
 
   # Closing while a video is recorded: it's finished first.
@@ -261,6 +293,7 @@ defmodule Lepton.Camera.Window do
 
   defp stop_recording(st) do
     Port.command(st.port, "q")
+    Process.send_after(self(), {:finishing, st.port, nil}, @finishing_ms)
     %{st | mode: :finishing, status: "Finishing the video...", dirty: true}
   catch
     _, _ -> st
