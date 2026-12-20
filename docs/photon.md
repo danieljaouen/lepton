@@ -62,7 +62,9 @@ connect.
 
 - Compose with the GPU, or show programs that draw with EGL. (Firefox can
   [use a Mac's GPU](apple-silicon-hardware.html#the-gpu) for its pages.)
-- Transparency, HiDPI scaling and touch.
+- Transparency and touch.
+- Telling programs to draw finer on a [scaled display](displays.html#scale):
+  they draw at 100%, and Photon scales the picture.
 - Pasting the selection with the middle button.
 - Arranging displays other than left to right, or changing their
   resolution.

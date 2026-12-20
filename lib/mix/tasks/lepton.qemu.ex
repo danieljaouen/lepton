@@ -5,6 +5,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
 
       mix lepton.qemu              # GUI window (display + USB keyboard), like UTM
       mix lepton.qemu --displays 2 # ... with a second display (photon display)
+      mix lepton.qemu --displays 2 --run "cmd"  # ... headless, for trying the desktop (photon &)
       mix lepton.qemu --print      # print a command line for a serial-console session
       mix lepton.qemu --test       # headless: boot, run `lepton-test`, report
       mix lepton.qemu --run "cmd"  # headless: boot, run shell commands, print output
@@ -57,7 +58,7 @@ defmodule Mix.Tasks.Lepton.Qemu do
       cmds = Keyword.get_values(opts, :run) |> then(&if(&1 == [], do: nil, else: &1)) ->
         # (--stick: the self-tests' USB sticks, as with --test)
         sticks = if opts[:stick], do: usb_stick(opts), else: []
-        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ sticks ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-run.wav"])}"), cmds, opts[:timeout] || 120_000, login, opts[:disk_password])
+        output = LeptonBuild.QemuHarness.session(qemu(), base_args(iso, opts) ++ sticks ++ run_displays(opts[:displays] || 0) ++ sound("wav,path=#{Path.join([File.cwd!(), "_build", "lepton", "sound-run.wav"])}"), cmds, opts[:timeout] || 120_000, login, opts[:disk_password])
         IO.write(output)
 
       true ->
@@ -74,6 +75,9 @@ defmodule Mix.Tasks.Lepton.Qemu do
   end
 
   def qemu, do: System.find_executable("qemu-system-aarch64") || Mix.raise("qemu-system-aarch64 not found (brew install qemu)")
+
+  # Displays for --run, the second bigger than the first (nothing shows them).
+  defp run_displays(n), do: Enum.flat_map(1..n//1, &["-device", "virtio-gpu-pci,xres=#{640 + 640 * &1},yres=#{400 + 400 * &1}"])
 
   # The self-tests' second display, a virtio-gpu one (headless), for the
   # tests of Photon through DRM (test/drm_test.exs): when this QEMU has

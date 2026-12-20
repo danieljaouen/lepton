@@ -37,7 +37,7 @@ defmodule Lepton.DRMTest do
   test "the library is named after its contents, and kept when it's there already" do
     lib = FD.library()
     assert <<0x7F, "ELF", 2, 1, 1, _::binary>> = lib
-    # six functions in the entry (close, ioctl, mount, syscall, poke, peek)
+    # seven functions in the entry (close, ioctl, mount, syscall, poke, peek, scale)
     assert :binary.match(lib, "nif_peek") != :nomatch
     assert :binary.match(lib, "memcpy") != :nomatch
   end
@@ -71,5 +71,84 @@ defmodule Lepton.DRMTest do
     assert DRM.card_for("/dev/fb2", sys) == "/dev/dri/card1"
     assert DRM.card_for("/dev/fb9", sys) == nil
     assert DRM.card_for(Path.join(sys, "fb"), sys) == nil
+  end
+
+  describe "Scaler (a display at another scale)" do
+    alias Lepton.Photon.Scaler
+
+    test "what each display pixel covers: 256 in all, the edges shared" do
+      assert Scaler.axis(3, 1, 2, 6) == {2, [{0, [128, 128]}, {2, [128, 128]}, {4, [128, 128]}]}
+      assert Scaler.axis(4, 2, 1, 2) == {1, [{0, [256]}, {0, [256]}, {1, [256]}, {1, [256]}]}
+      assert Scaler.axis(3, 3, 2, 2) == {2, [{0, [256, 0]}, {0, [128, 128]}, {0, [0, 256]}]}
+
+      for {num, den} <- [{1, 2}, {3, 4}, {17, 20}, {5, 4}, {9, 5}, {3, 1}, {27, 64}], size <- [10, 37] do
+        n = div(size * num + den - 1, den)
+        {taps, entries} = Scaler.axis(n, num, den, size)
+        assert length(entries) == n
+        for {first, ws} <- entries, do: assert(length(ws) == taps and Enum.sum(ws) == 256 and Enum.min(ws) >= 0 and first >= 0 and first + taps <= size)
+      end
+    end
+
+    test "the pixels: the same sums as in Elixir, whole, in part and in bands" do
+      if nif?() do
+        for {w, h, {num, den} = scale} <- [{40, 30, {1, 2}}, {41, 31, {1, 2}}, {20, 15, {2, 1}}, {37, 23, {3, 2}}, {32, 24, {3, 4}}, {77, 41, {17, 20}}] do
+          {ow, oh} = {div(w * num + den - 1, den), div(h * num + den - 1, den)}
+          src = :crypto.strong_rand_bytes(w * h * 4)
+          s = Scaler.open(w, h, ow, oh, scale)
+          Scaler.put(s, for(y <- 0..(h - 1), do: {0, y, binary_part(src, y * w * 4, w * 4)}))
+          assert Scaler.read(s, 0, 0, w, h) == src
+          assert Scaler.read(s, 3, 2, 2, 1) == binary_part(src, (2 * w + 3) * 4, 8)
+
+          {_, xs} = Scaler.axis(ow, num, den, w)
+          {_, ys} = Scaler.axis(oh, num, den, h)
+
+          want =
+            for {y0, wy} <- ys, {x0, wx} <- xs, ch <- 0..3, into: <<>> do
+              sum = for {a, j} <- Enum.with_index(wy), {b, i} <- Enum.with_index(wx), reduce: 0, do: (t -> t + a * b * :binary.at(src, ((y0 + j) * w + x0 + i) * 4 + ch))
+              <<div(sum + 32768, 65536)>>
+            end
+
+          assert for({0, _, px} <- Scaler.pixels(s, {0, 0, ow, oh}), into: <<>>, do: px) == want
+          for {3, y, px} <- Scaler.pixels(s, {3, 5, 7, 4}), do: assert(px == binary_part(want, (y * ow + 3) * 4, 28))
+          assert Scaler.pixels(s, {0, 0, 0, 5}) == []
+          Scaler.close(s)
+        end
+
+        # a whole display: made in bands, every row there once, in order
+        s = Scaler.open(960, 540, 1920, 1080, {2, 1})
+        Scaler.put(s, for(y <- 0..539, do: {0, y, :binary.copy(<<rem(y, 256), div(y, 256), 7, 255>>, 960)}))
+        rows = Scaler.pixels(s, {0, 0, 1920, 1080})
+        assert Enum.map(rows, &elem(&1, 1)) == Enum.to_list(0..1079)
+        assert Enum.all?(rows, fn {0, y, px} -> px == :binary.copy(<<rem(div(y, 2), 256), div(div(y, 2), 256), 7, 255>>, 1920) end)
+        Scaler.close(s)
+      else
+        assert Scaler.open(10, 10, 5, 5, {1, 2}) == nil
+      end
+    end
+  end
+
+  test "a display's scale is kept by its device and its monitor's identity" do
+    alias Lepton.Photon.{Output, Scales}
+    sys = tmp_dir("edidsys")
+    File.mkdir_p!(Path.join(sys, "devices/usb1"))
+    for d <- ["graphics/fb1", "drm/card1", "drm/card1-HDMI-A-1"], do: File.mkdir_p!(Path.join(sys, d))
+    for d <- ["graphics/fb1", "drm/card1"], do: File.ln_s!(Path.join(sys, "devices/usb1"), Path.join([sys, d, "device"]))
+    out = %Output{path: "/dev/fb1", width: 1920, height: 1080}
+    edid = Path.join(sys, "drm/card1-HDMI-A-1/edid")
+    File.write!(edid, "")
+    assert Output.id(out, sys) == "fb1"
+    File.write!(edid, <<0, 255, 255, 255, 255, 255, 255, 0, 0x10, 0xAC, 1, 2, 3, 4, 5, 6, 0::size(112 * 8)>>)
+    assert Output.id(out, sys) == "fb1-10ac010203040506"
+
+    file = Path.join(sys, "state/displays")
+    out = %{out | path: "fbX"}
+    assert Scales.apply(out, file).scale == 100
+    Scales.save(%{out | scale: 75}, file)
+    assert Scales.apply(out, file).scale == 75
+    # (one that no longer fits the display is left out)
+    File.write!(file, "scale fbX 300\nnonsense\n")
+    assert Scales.apply(%{out | width: 1280, height: 800}, file).scale == 100
+    Scales.save(out, file)
+    assert File.read!(file) == ""
   end
 end

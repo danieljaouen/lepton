@@ -6,7 +6,7 @@ defmodule Lepton.Commands.Desktop do
   alias Lepton.Photon.{Output, Term}
 
   defcmd "photon", "the graphical desktop (Photon, a Wayland compositor) and its terminal windows",
-    usage: "photon [start] | term [COMMAND...] | info | stats | display [extend|mirror] | screenshot FILE.png | stop" do
+    usage: "photon [start] | term [COMMAND...] | info | stats | display [extend|mirror|scale PERCENT [N]] | screenshot FILE.png | stop" do
     photon(args, ctx)
   end
 
@@ -1147,18 +1147,26 @@ defmodule Lepton.Commands.Desktop do
         1
 
       pid ->
-        info = if mode == [], do: Photon.displays(pid), else: Photon.display_mode(pid, String.to_existing_atom(hd(mode)))
-        n = length(info.displays)
-        how = if n > 1, do: ", #{if info.mode == :mirror, do: "mirrored", else: "extended side by side"}", else: ""
-        IO.puts(ctx, "#{n} display#{if n != 1, do: "s"}#{how}:")
+        show_displays(ctx, if(mode == [], do: Photon.displays(pid), else: Photon.display_mode(pid, String.to_existing_atom(hd(mode)))))
+    end
+  end
 
-        for {d, i} <- Enum.with_index(info.displays) do
-          where = if info.mode == :extend, do: " at #{d.x},#{d.y}", else: ""
-          primary = if i == 0, do: " (primary)", else: ""
-          IO.puts(ctx, "  #{d.path}  #{d.width}x#{d.height}  #{d.driver || "framebuffer"}#{via(d.via)}#{where}#{primary}")
-        end
+  # display scale PERCENT [N]: how big things are on display N (from 1).
+  defp photon(["display", "scale", pct | which], ctx) when length(which) <= 1 do
+    pid = Process.whereis(Photon)
+    count = if pid, do: length(Photon.displays(pid).displays), else: 0
 
-        0
+    with {:running, true} <- {:running, pid != nil},
+         {:percent, {pct, rest}} when rest in ["", "%"] <- {:percent, Integer.parse(pct)},
+         {:which, {n, ""}} when n >= 1 and n <= count <- {:which, if(which == [] and count == 1, do: {1, ""}, else: Integer.parse(Enum.join(which)))},
+         {:ok, info} <- Photon.display_scale(pid, n - 1, pct) do
+      show_displays(ctx, info)
+    else
+      {:running, _} -> photon_error(ctx, "not running", 1)
+      {:percent, _} -> photon_error(ctx, "#{pct}: not a percentage, such as 75", 2)
+      {:which, _} when which == [] -> photon_error(ctx, "which display? Say its number (1 to #{count}): photon display scale #{pct} 2", 2)
+      {:which, _} -> photon_error(ctx, "no display #{hd(which)} (photon display lists them)", 1)
+      {:error, message} -> photon_error(ctx, message, 1)
     end
   end
 
@@ -1205,13 +1213,35 @@ defmodule Lepton.Commands.Desktop do
   end
 
   defp photon(_args, ctx) do
-    IO.err(ctx, "usage: photon [start] | term [COMMAND...] | info | stats | display [extend|mirror] | screenshot FILE.png | stop")
+    IO.err(ctx, "usage: photon [start] | term [COMMAND...] | info | stats | display [extend|mirror|scale PERCENT [N]] | screenshot FILE.png | stop")
     2
   end
 
   defp via(:kms), do: ", through KMS"
   defp via(:fbdev), do: ", through its framebuffer device"
   defp via(_), do: ""
+
+  defp show_displays(ctx, info) do
+    n = length(info.displays)
+    how = if n > 1, do: ", #{if info.mode == :mirror, do: "mirrored", else: "extended side by side"}", else: ""
+    IO.puts(ctx, "#{n} display#{if n != 1, do: "s"}#{how}:")
+
+    for {d, i} <- Enum.with_index(info.displays) do
+      where = if info.mode == :extend, do: " at #{d.x},#{d.y}", else: ""
+      primary = if i == 0, do: " (primary)", else: ""
+      # (mirrored, the others show the first one's picture, as big as fits)
+      {w, h} = d.desktop
+      scale = if d.scale != 100 and (info.mode == :extend or i == 0), do: ", at #{d.scale}% (#{w}x#{h})", else: ""
+      IO.puts(ctx, "  #{i + 1}  #{d.path}  #{d.width}x#{d.height}#{scale}  #{d.driver || "framebuffer"}#{via(d.via)}#{where}#{primary}")
+    end
+
+    0
+  end
+
+  defp photon_error(ctx, message, status) do
+    IO.err(ctx, "photon: #{message}")
+    status
+  end
 
   defp group(n), do: n |> Integer.to_string() |> String.reverse() |> String.replace(~r/(\d{3})(?=\d)/, "\\1,") |> String.reverse()
 
@@ -1228,7 +1258,7 @@ defmodule Lepton.Commands.Desktop do
       keep = fn wins -> save_windows(ctx, wins) end
       # PHOTON_KMS=0: the displays through their framebuffer devices, as before 1.69
       kms = ctx.env["PHOTON_KMS"] not in ["0", "no", "off"]
-      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, screenshot: save, save_session: keep, kms: kms, pictures: Path.join(Lepton.Ctx.home(ctx), "Pictures"), user: ctx.user]
+      opts = [output: out, displays: :auto, socket: Path.join(dir, "wayland-0"), input: :evdev, spawn: open, name: Photon, console: true, session: self(), wm: wm, scales: Lepton.Photon.Scales.path(), screenshot: save, save_session: keep, kms: kms, pictures: Path.join(Lepton.Ctx.home(ctx), "Pictures"), user: ctx.user]
 
       case Photon.start(opts) do
         {:ok, pid} ->

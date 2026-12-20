@@ -8,9 +8,9 @@ defmodule Lepton.Photon.WM do
       (what a point of a frame is: `:title`, `:close`, `:maximize`,
       `:minimize`, `:corner`, `:border` or `:content`), `decorations/4`
       (the frame's rows above the content) and `frame_layer/7`
-    * the desktop: `init/3` (the desktop's size, and the primary
-      display's when the desktop extends across several), `background/1`
-      and `work_area/1` (where windows go and maximize to, on each display)
+    * the desktop: `init/3` (the desktop's size, and each display's part
+      of it, the primary's first), `background/1` and `work_area/2` (the
+      part of a display windows go and maximize to)
     * its own surfaces: `layers/2` returns `{below_windows, above_windows}`
       (desktop icons; a taskbar and menus), redrawn whenever `signature/2`
       changes
@@ -40,14 +40,16 @@ defmodule Lepton.Photon.WM do
   # (`part`, optional: `n` pixels of row `r` from `x`, as iodata, without making the whole row)
   @type layer :: %{required(:x) => integer, required(:y) => integer, required(:w) => integer, required(:h) => integer, required(:row) => (integer -> binary), optional(:part) => (integer, integer, integer -> iodata)}
 
-  @callback init(width :: integer, height :: integer, primary :: {integer, integer}) :: term
+  @type rect :: {integer, integer, integer, integer}
+
+  @callback init(width :: integer, height :: integer, displays :: [rect]) :: term
   @callback frame_size(integer, integer) :: {integer, integer}
   @callback content_offset() :: {integer, integer}
   @callback frame_part(integer, integer, integer, integer) :: atom
   @callback decorations(String.t(), integer, boolean, boolean) :: [binary]
   @callback frame_layer(integer, integer, integer, integer, [binary], boolean, (integer -> binary)) :: layer
   @callback background(term) :: (integer -> binary)
-  @callback work_area(term) :: {integer, integer, integer, integer}
+  @callback work_area(term, rect) :: rect
   @callback layers(term, list) :: {[layer], [layer]}
   @callback signature(term, list) :: term
   @callback click(term, list, {number, number}, integer, boolean) :: {:handled | :pass, term, list}
@@ -75,7 +77,7 @@ defmodule Lepton.Photon.WM.Default do
   @help "Photon   Alt+Return: terminal   Alt+Tab: next window   Alt+F4: close   Ctrl+Alt+Backspace: quit"
 
   @impl true
-  def init(w, h, _primary), do: %{w: w, h: h}
+  def init(w, _h, [{_, _, _, ph} | _]), do: %{w: w, h: ph}
 
   @impl true
   def frame_size(w, h), do: Render.frame_size(w, h)
@@ -96,7 +98,7 @@ defmodule Lepton.Photon.WM.Default do
   def background(s), do: Render.background(s.w, s.h, @help)
 
   @impl true
-  def work_area(s), do: {0, 0, s.w, s.h}
+  def work_area(_s, display), do: display
 
   @impl true
   def layers(_s, _info), do: {[], []}

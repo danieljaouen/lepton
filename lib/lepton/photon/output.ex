@@ -21,7 +21,8 @@ defmodule Lepton.Photon.Output do
 
   alias Lepton.DRM
 
-  defstruct [:file, :path, :width, :height, :stride, :drm, bpp: 32]
+  # scale: display pixels per desktop pixel, in percent (`photon display scale`)
+  defstruct [:file, :path, :width, :height, :stride, :drm, bpp: 32, scale: 100]
 
   @doc """
   Describe the framebuffer device. Like `file/3`, this only checks it can
@@ -100,6 +101,27 @@ defmodule Lepton.Photon.Output do
 
     case File.read(Path.join(sys, "name")) do
       {:ok, name} -> name |> String.trim() |> String.replace_suffix("drmfb", "") |> String.replace_suffix("fb", "")
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Which display this is, for remembering its scale (`Lepton.Photon.Scales`):
+  the device, and the monitor's own identity (its EDID's maker, model and
+  serial number) when it gives one, as `fb1-1234abcd00000000`.
+  """
+  def id(%__MODULE__{path: path}, sys \\ "/sys/class") do
+    with "/dev/dri/" <> card <- DRM.card_for(path, sys),
+         <<_::binary-8, maker_model_serial::binary-8, _::binary>> <- Enum.find_value(Path.wildcard(Path.join([sys, "drm", card <> "-*", "edid"])), "", &edid/1) do
+      Path.basename(path) <> "-" <> Base.encode16(maker_model_serial, case: :lower)
+    else
+      _ -> Path.basename(path)
+    end
+  end
+
+  defp edid(file) do
+    case File.read(file) do
+      {:ok, <<_::binary-16, _::binary>> = edid} -> edid
       _ -> nil
     end
   end

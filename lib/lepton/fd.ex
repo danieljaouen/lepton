@@ -19,8 +19,12 @@ defmodule Lepton.FD do
   raw addresses: a wrong one takes the whole VM down, so only code that
   checks its bounds (`Lepton.DRM`) uses them.
 
-  The library is about 1.5 KB: an ELF header, three program headers, a
-  dynamic table and six functions of aarch64 code. `nif_init` fills in
+  `scale/1` draws a rectangle of a display from a copy of the desktop of
+  another size (`Lepton.Photon.Scaler`): millions of small sums a frame,
+  too many for Elixir.
+
+  The library is about 2 KB: an ELF header, three program headers, a
+  dynamic table and seven functions of aarch64 code. `nif_init` fills in
   the `ErlNifEntry` (its pointers are computed with PC-relative `adr`).
   `close(Fd)` shifts the small-integer term to a number and calls `svc #0`
   with `x8 = 57`. `ioctl(Fd, Request, Binary)` copies the binary into a
@@ -214,6 +218,21 @@ defmodule Lepton.FD do
   @doc false
   def nif_peek(_addr, _len), do: :erlang.nif_error(:unsupported)
 
+  @doc """
+  Pixels resampled, as a new binary of `w * h` of them (4 bytes each).
+  `job` is eight 64-bit little-endian numbers: the source's address and
+  the bytes in a row of it, `w`, `h`, the weights in an entry of the
+  column and the row table, where in `job` the row table starts, and 0;
+  then the tables. An entry is 32-bit numbers: the byte offset of the
+  first source pixel (of the first row), then the weights, which sum to
+  256. Nothing is checked, as with `poke/2` (`Lepton.Photon.Scaler` makes
+  the jobs).
+  """
+  def scale(job) when is_binary(job) and byte_size(job) >= 64, do: nif_scale(job)
+
+  @doc false
+  def nif_scale(_job), do: :erlang.nif_error(:unsupported)
+
   @errnos %{1 => :eperm, 2 => :enoent, 4 => :eintr, 5 => :eio, 9 => :ebadf, 11 => :eagain, 12 => :enomem, 13 => :eacces, 16 => :ebusy, 19 => :enodev, 22 => :einval,
             25 => :enotty, 28 => :enospc, 32 => :epipe, 38 => :enosys, 77 => :ebadfd, 95 => :eopnotsupp}
   defp errno(n), do: Map.get(@errnos, n, n)
@@ -360,6 +379,101 @@ defmodule Lepton.FD do
     ]
   end
 
+  # nif_scale(env, argc, argv): see scale/1. For each pixel, the sum over
+  # the rows of its block of (the row's weight times the sum over the
+  # columns of the column's weight times the pixel), four channels at a
+  # time (v1 a row's sum, v0 the block's), over 65536.
+  #
+  #   x1 source, x2 bytes a row, x3 w, x4 rows left, x5 columns a block,
+  #   x6 rows a block, x7 column table, x8 row table, x9 pixels left,
+  #   x10 column entry, x11 the block's row, x12 its pixel
+  defp scale_fn(at, got) do
+    [
+      stp_pre(29, 30, 31, -80),
+      0x910003FD,
+      stp(19, 20, 31, 16),
+      mov(19, 0),
+      ldr(1, 2, 0),
+      # (an ErlNifBinary at sp + 32, the new binary's term at sp + 72)
+      add(2, 31, 32),
+      ldr_literal(16, got + 0 * 8, at + 6 * 4),
+      blr16(),
+      # cbz x0, badarg (word 64)
+      cbz(0, (64 - 8) * 4),
+      ldr(20, 31, 40),
+      ldr(9, 20, 16),
+      ldr(10, 20, 24),
+      # mul x1, x9, x10 ; lsl x1, x1, #2
+      0x9B007C00 ||| 10 <<< 16 ||| 9 <<< 5 ||| 1,
+      0xD37EF400 ||| 1 <<< 5 ||| 1,
+      mov(0, 19),
+      add(2, 31, 72),
+      ldr_literal(16, got + 1 * 8, at + 16 * 4),
+      blr16(),
+      ldr(1, 20, 0),
+      ldr(2, 20, 8),
+      ldr(3, 20, 16),
+      ldr(4, 20, 24),
+      ldr(5, 20, 32),
+      ldr(6, 20, 40),
+      add(7, 20, 64),
+      ldr(8, 20, 48),
+      add_reg(8, 20, 8),
+      # a row (word 27)
+      ldr_w_post4(11, 8),
+      add_reg(11, 1, 11),
+      mov(9, 3),
+      mov(10, 7),
+      # a pixel (word 31)
+      ldr_w_post4(12, 10),
+      add_reg(12, 11, 12),
+      # movi v0.2d, #0
+      0x6F00E400,
+      mov(13, 8),
+      mov(14, 6),
+      # a row of its block (word 36)
+      mov(15, 12),
+      mov(16, 10),
+      mov(17, 5),
+      # movi v1.2d, #0
+      0x6F00E401,
+      # a pixel of that (word 40): ldr s2, [x15], #4 ; uxtl v2.8h, v2.8b
+      ldr_s_post4(2, 15),
+      0x2F08A400 ||| 2 <<< 5 ||| 2,
+      # ldr s3, [x16], #4 ; umlal v1.4s, v2.4h, v3.h[0]
+      ldr_s_post4(3, 16),
+      0x2F402000 ||| 3 <<< 16 ||| 2 <<< 5 ||| 1,
+      subs1(17),
+      b_ne(40 - 45),
+      # ldr s3, [x13], #4 ; mla v0.4s, v1.4s, v3.s[0]
+      ldr_s_post4(3, 13),
+      0x6F800000 ||| 3 <<< 16 ||| 1 <<< 5 ||| 0,
+      add_reg(12, 12, 2),
+      subs1(14),
+      b_ne(36 - 50),
+      # rshrn v0.4h, v0.4s, #16 ; xtn v0.8b, v0.8h ; str s0, [x0], #4
+      0x0F108C00,
+      0x0E212800,
+      0xBC004400,
+      mov(10, 16),
+      subs1(9),
+      b_ne(31 - 56),
+      mov(8, 13),
+      subs1(4),
+      b_ne(27 - 59),
+      ldr(0, 31, 72),
+      # out (word 61)
+      ldp(19, 20, 31, 16),
+      ldp_post(29, 30, 31, 80),
+      ret(),
+      # badarg (word 64)
+      mov(0, 19),
+      ldr_literal(16, got + 3 * 8, at + 65 * 4),
+      blr16(),
+      b(61 - 67)
+    ]
+  end
+
   @doc "The NIF library's bytes (an ELF64 aarch64 shared object)."
   def library do
     # Layout (one RWX load segment at address 0):
@@ -383,8 +497,9 @@ defmodule Lepton.FD do
     strings = dynamic + dyn_count * 16
 
     # {name, arity, flags}: flags 2 runs it on a dirty I/O scheduler
-    # (ioctl may block, draining sound say; so may mount and syscall).
-    nifs = [{"close", 1, 0}, {"ioctl", 3, 2}, {"mount", 1, 2}, {"syscall", 7, 2}, {"poke", 2, 0}, {"peek", 2, 0}]
+    # (ioctl may block, draining sound say; so may mount and syscall), 1 on
+    # a dirty CPU one (scale: milliseconds for a whole display).
+    nifs = [{"close", 1, 0}, {"ioctl", 3, 2}, {"mount", 1, 2}, {"syscall", 7, 2}, {"poke", 2, 0}, {"peek", 2, 0}, {"scale", 1, 1}]
     strs = [module: @module, variant: "beam.vanilla", min_erts: "erts-14.0"] ++ for({n, _, _} <- nifs, do: {String.to_atom(n), "nif_" <> n})
 
     {str_off, strings_end} =
@@ -425,7 +540,8 @@ defmodule Lepton.FD do
     syscall_at = mount_at + length(@mount_code) * 4
     poke_at = syscall_at + length(syscall_fn()) * 4
     peek_at = poke_at + length(poke_fn(0, 0)) * 4
-    at = %{"close" => close_at, "ioctl" => ioctl_at, "mount" => mount_at, "syscall" => syscall_at, "poke" => poke_at, "peek" => peek_at}
+    scale_at = peek_at + length(peek_fn(0, 0)) * 4
+    at = %{"scale" => scale_at, "close" => close_at, "ioctl" => ioctl_at, "mount" => mount_at, "syscall" => syscall_at, "poke" => poke_at, "peek" => peek_at}
 
     head = [
       {:adr, 0, entry},
@@ -470,7 +586,7 @@ defmodule Lepton.FD do
     code_bin =
       # (@ioctl_code ends with room for four GOT slots; the fifth is padding)
       pad(pad(words.(init ++ close_fn), ioctl_at - code) <> words.(@ioctl_code), mount_at - code) <> words.(mount_fn) <>
-        words.(syscall_fn()) <> words.(poke_fn(poke_at, got)) <> words.(peek_fn(peek_at, got))
+        words.(syscall_fn()) <> words.(poke_fn(poke_at, got)) <> words.(peek_fn(peek_at, got)) <> words.(scale_fn(scale_at, got))
     size = code + byte_size(code_bin)
 
     header =
@@ -571,5 +687,12 @@ defmodule Lepton.FD do
   defp movz(d, imm), do: 0xD2800000 ||| imm <<< 5 ||| d
   defp blr16, do: 0xD63F0200
   defp cbz(t, off), do: 0xB4000000 ||| (div(off, 4) &&& 0x7FFFF) <<< 5 ||| t
+  defp add_reg(d, n, m), do: 0x8B000000 ||| m <<< 16 ||| n <<< 5 ||| d
+  # ldr wT, [xN], #4 and ldr sT, [xN], #4
+  defp ldr_w_post4(t, n), do: 0xB8404400 ||| n <<< 5 ||| t
+  defp ldr_s_post4(t, n), do: 0xBC404400 ||| n <<< 5 ||| t
+  # subs xD, xD, #1
+  defp subs1(d), do: 0xF1000400 ||| d <<< 5 ||| d
+  defp b_ne(words), do: 0x54000001 ||| (words &&& 0x7FFFF) <<< 5
   defp b(words), do: 0x14000000 ||| (words &&& 0x3FFFFFF)
 end

@@ -19,7 +19,12 @@ For a Windows 95-style desktop with a taskbar and Start menu, run
   and writing them (on average and at most), pixels changed per frame,
   and how each display is driven.
 - `display extend`, `display mirror`: with two displays, put them side
-  by side or show the same picture on both.
+  by side or show the same picture on both. `display` alone lists them,
+  with their numbers.
+- `display scale PERCENT [N]`: how big things are on display N (from 1;
+  it can be left out with one display), from 50 to 300 percent. At 50,
+  everything is half the size and twice as much fits each way; 100 is
+  normal. Kept across restarts.
 - `screenshot FILE.png`: save the screen as a PNG (`screenshot`(1) does
   more: a window, a region, a delay).
 - `stop`: quit the desktop.
@@ -68,6 +73,16 @@ Programs in Photon's windows get `WAYLAND_DISPLAY` and
 (`/dev/fbN`) rather than DRM/KMS, as Photon did before 1.69 (for a
 display that stays dark).
 
+## EXAMPLES
+
+    photon display
+    photon display scale 75 2
+    photon display scale 100 2
+
+## FILES
+
+- `/var/lib/lepton/displays`: the displays' scales.
+
 ## DISPLAYS
 
 Each display with a DRM driver (virtio-gpu in a VM, USB display
@@ -75,7 +90,15 @@ adapters) is driven through KMS: Photon keeps the display's mode,
 draws into a buffer the display shows, and tells the kernel which
 rectangles of each frame changed, all at once. Other displays get their
 rows through `/dev/fbN`. Quitting gives each display back to the text
-console. A MacBook Pro's Touch Bar (a display to the Asahi kernel) isn't
+console.
+
+Displays side by side can have different sizes: each is used whole, tops
+aligned, and the pointer stays on what they show. Scaled, 100, 200 and
+300 percent are sharp; other scales blend neighbouring pixels, so text
+is softer. Mirrored displays all show the first one's picture, at the
+first one's scale.
+
+A MacBook Pro's Touch Bar (a display to the Asahi kernel) isn't
 part of the desktop.
 
 ## SEE ALSO

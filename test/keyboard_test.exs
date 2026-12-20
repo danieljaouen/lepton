@@ -116,7 +116,7 @@ defmodule Lepton.KeyboardTest do
   test "the classic taskbar: a keyboard and the source in use; its menu, each source in its own language, picks one (adding it)" do
     alias Lepton.Photon.WM.Classic
     Keyboard.set_sources(["us"])
-    s = Classic.init(1024, 768, {1024, 768})
+    s = Classic.init(1024, 768, [{0, 0, 1024, 768}])
     # Always there (to add a source), with what it types.
     x = Classic.tray(s).keyboard
     assert is_integer(x) and Keyboard.label(Keyboard.state()) == "EN"

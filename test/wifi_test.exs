@@ -151,7 +151,7 @@ defmodule Lepton.WifiTest do
     nets = [%{ssid: "home", signal: -50, security: "WPA2", frequency: 2437}, %{ssid: "Bob's café", signal: -80, security: "open", frequency: 5180}]
     :persistent_term.put(key, %{iface: "wlan0", state: "COMPLETED", ssid: "home", ip: "192.168.1.5", signal: -50, networks: nets, scanning: false, saved: ["home"]})
 
-    s = Classic.init(1024, 768, {1024, 768})
+    s = Classic.init(1024, 768, [{0, 0, 1024, 768}])
     tray = Classic.tray(s)
     assert tray.wifi != nil and tray.speaker == tray.wifi + 20
     assert {:handled, %{wifi: true} = s, []} = Classic.click(s, [], {tray.wifi + 4, 760}, 0x110, false)

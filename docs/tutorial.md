@@ -246,7 +246,9 @@ Give the VM a second display (UTM: add a **Display** whose card is
 in a terminal window, `photon display` lists them, `photon display
 mirror` shows the same picture on both and `photon display extend` makes
 them one desktop again. **Alt+Shift+Right** moves a window to the next
-display.
+display. If things look too big on one, `photon display scale 75 2`
+makes them smaller on display 2, and `photon display scale 100 2` puts
+them back.
 
 More: [More than one display](displays.html).
 

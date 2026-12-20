@@ -48,7 +48,8 @@ latest release first: see
   and hidden networks don't work.
 - **Bluetooth** in a VM needs a USB adapter. There is no file transfer.
 - **Displays**: newer DisplayLink docks need a driver Lepton doesn't
-  have. See [Displays](displays.html).
+  have. Text on a display scaled to anything but 100%, 200% or 300% is a
+  little soft. See [Displays](displays.html).
 - **Macs with Apple silicon**: new and tried on few Macs. No external
   displays through USB-C yet. See
   [What works on a Mac](apple-silicon-hardware.html).

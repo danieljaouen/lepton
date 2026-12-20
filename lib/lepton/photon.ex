@@ -40,7 +40,7 @@ defmodule Lepton.Photon do
 
   require Logger
 
-  alias Lepton.Photon.{Notices, Output, Render, Screen, WM}
+  alias Lepton.Photon.{Notices, Output, Render, Scales, Screen, WM}
   alias Lepton.Wayland.{Conn, Keymap, Protocol, Wire}
   alias Lepton.Photon.Shot
 
@@ -111,6 +111,7 @@ defmodule Lepton.Photon do
 
   defstruct [
     :output,
+    :scales,
     :socket_path,
     :listener,
     :keymap,
@@ -196,6 +197,8 @@ defmodule Lepton.Photon do
     * `:displays` - more displays: a list of `Output`s, or `:auto` for
       every framebuffer, including ones plugged in later (default: none)
     * `:mode` - `:extend` (default) or `:mirror` for more than one display
+    * `:scales` - a file that keeps the displays' scales (`Lepton.Photon.Scales`;
+      default: they aren't kept)
     * `:socket` - the socket path (required)
     * `:input` - `:evdev` to read the kernel's input devices (default: none)
     * `:spawn` - a function of options (`:command`) that opens a terminal
@@ -359,7 +362,10 @@ defmodule Lepton.Photon do
   @doc "Forget the notifications shown (the history)."
   def clear_notifications(server), do: GenServer.call(server, :clear_notifications)
 
-  @doc "The displays: `%{mode, displays: [%{path, driver, width, height, x, y}]}`."
+  @doc """
+  The displays: `%{mode, displays: [%{path, driver, width, height, scale, x,
+  y, desktop}]}` (`desktop`: the size of the part of the desktop on it).
+  """
   def displays(server), do: GenServer.call(server, :displays)
 
   @doc """
@@ -381,6 +387,12 @@ defmodule Lepton.Photon do
   @doc "Extend the desktop across the displays (`:extend`) or mirror it (`:mirror`)."
   def display_mode(server, mode) when mode in [:extend, :mirror], do: GenServer.call(server, {:display_mode, mode}, 30_000)
 
+  @doc """
+  Show the desktop on display `n` (0 the primary) at `pct` percent:
+  `{:ok, displays}` (as `displays/1`) or `{:error, message}`.
+  """
+  def display_scale(server, n, pct), do: GenServer.call(server, {:display_scale, n, pct}, 30_000)
+
   @doc "Wait until everything damaged so far is on the output."
   def sync(server), do: GenServer.call(server, :sync, 10_000)
 
@@ -398,7 +410,7 @@ defmodule Lepton.Photon do
         nil -> []
       end
 
-    screen = Screen.new([out | extra], opts[:mode] || :extend)
+    screen = [out | extra] |> Enum.map(&Scales.apply(&1, opts[:scales])) |> Screen.new(opts[:mode] || :extend) |> Screen.open()
     path = Keyword.fetch!(opts, :socket)
 
     case Conn.listen(path) do
@@ -428,6 +440,7 @@ defmodule Lepton.Photon do
         st = %__MODULE__{
           output: screen,
           kms: kms,
+          scales: opts[:scales],
           auto_displays: opts[:displays] == :auto,
           socket_path: path,
           listener: listener,
@@ -436,8 +449,8 @@ defmodule Lepton.Photon do
           kb: kb,
           spawn: opts[:spawn],
           wm: WM.get(opts[:wm]),
-          wm_state: WM.get(opts[:wm]).init(screen.width, screen.height, {out.width, out.height}),
-          pointer: {out.width / 2, out.height / 2},
+          wm_state: WM.get(opts[:wm]).init(screen.width, screen.height, Screen.rects(screen)),
+          pointer: middle(hd(Screen.rects(screen))),
           started: System.monotonic_time(:millisecond),
           owner: opts[:owner],
           console: opts[:console] == true,
@@ -454,6 +467,8 @@ defmodule Lepton.Photon do
         {:stop, "cannot listen on #{path}: #{inspect(reason)}"}
     end
   end
+
+  defp middle({x, y, w, h}), do: {x + w / 2, y + h / 2}
 
   # linux-dmabuf, with a GPU (opts[:gpu]: a render node's %{dev}, or false;
   # by default Lepton.GPU.render_node/0): its device and the format table
@@ -495,6 +510,7 @@ defmodule Lepton.Photon do
     if st.auto_displays, do: Enum.each(tl(Screen.outputs(st.output)), &Output.clear/1)
     # (a display driven through DRM shows the console's framebuffer again)
     Enum.each(Screen.outputs(st.output), &Output.close/1)
+    Screen.close(st.output)
     if st.console, do: Output.text_console(true)
     :ok
   end
@@ -567,17 +583,7 @@ defmodule Lepton.Photon do
 
   def handle_call({:frame, :screen}, _from, st) do
     %{width: w, height: h} = st.output
-
-    # (one display showing the whole desktop, as usual: its pixels as they
-    # are, in one piece; ten times a second, a row at a time would make
-    # tens of megabytes of garbage here, in the compositor)
-    frame =
-      case st.output.displays do
-        [%{out: out, rect: {0, 0, ^w, ^h}, origin: {0, 0}, scale: {1, 1}}] -> Output.read(out, 0, 0, w, h)
-        _ -> Screen.read(st.output, 0, 0, w, h)
-      end
-
-    {:reply, {w, h, frame}, st}
+    {:reply, {w, h, Screen.read(st.output, 0, 0, w, h)}, st}
   end
 
   def handle_call({:capture, target}, _from, st) do
@@ -610,6 +616,17 @@ defmodule Lepton.Photon do
   def handle_call({:display_mode, mode}, _from, st) do
     st = set_screen(st, Screen.relayout(st.output, mode)) |> repaint()
     {:reply, displays_info(st.output), st}
+  end
+
+  def handle_call({:display_scale, n, pct}, _from, st) do
+    with %Output{} = out <- Enum.at(Screen.outputs(st.output), n) || {:error, "no display #{n + 1}"},
+         :ok <- Scales.check(out, pct) do
+      Scales.save(%{out | scale: pct}, st.scales)
+      st = if out.scale == pct, do: st, else: set_screen(st, Screen.rescale(st.output, n, pct)) |> repaint()
+      {:reply, {:ok, displays_info(st.output)}, st}
+    else
+      {:error, _} = error -> {:reply, error, st}
+    end
   end
 
   def handle_call(:sync, _from, st), do: {:reply, :ok, repaint(st)}
@@ -673,7 +690,7 @@ defmodule Lepton.Photon do
     [primary | others] = Screen.outputs(st.output)
     found = Output.framebuffers()
     keep = Enum.filter(others, &(&1.path in found))
-    added = open_displays(found -- [primary.path | Enum.map(others, & &1.path)], st.kms)
+    added = open_displays(found -- [primary.path | Enum.map(others, & &1.path)], st.kms) |> Enum.map(&Scales.apply(&1, st.scales))
     gone = others -- keep
 
     if added == [] and gone == [] do
@@ -1922,9 +1939,10 @@ defmodule Lepton.Photon do
   defp keep_in_work_area(st, key) do
     case {window(st, key), surface(st, key)} do
       {%Win{kind: :toplevel, maximized: nil, fullscreen: nil} = w, %Surface{} = s} ->
-        {ax, ay, aw, ah} = st.wm.work_area(st.wm_state)
         {_, _, fw, fh} = window_rect(st, w, s)
-        x = w.x |> min(ax + aw - fw) |> max(ax)
+        # (across displays side by side it may stay; up and down, the display's its title bar is on)
+        x = w.x |> min(st.output.width - fw) |> max(0)
+        {_, ay, _, ah} = display_area(st, {x + 40, w.y + 8})
         y = w.y |> min(ay + ah - fh) |> max(ay)
         if {x, y} == {w.x, w.y}, do: st, else: st |> damage_window(key) |> put_window(%{w | x: x, y: y})
 
@@ -1937,14 +1955,7 @@ defmodule Lepton.Photon do
 
   # Where windows maximize to: the work area on the display a window is on
   # (with several displays side by side, the one its title bar is on).
-  defp display_area(st, {x, y}) do
-    {ax, ay, aw, ah} = st.wm.work_area(st.wm_state)
-    {dx, dy, dw, dh} = Screen.rect_at(st.output, {x, y})
-    x0 = max(ax, dx)
-    y0 = max(ay, dy)
-    {x0, y0, max(min(ax + aw, dx + dw) - x0, 1), max(min(ay + ah, dy + dh) - y0, 1)}
-  end
-
+  defp display_area(st, {_, _} = point), do: st.wm.work_area(st.wm_state, Screen.rect_at(st.output, point))
   defp display_area(st, %Win{x: x, y: y}), do: display_area(st, {x + 40, y + 8})
 
   # The part of a display's work area a maximized window fills: all of it
@@ -2013,7 +2024,7 @@ defmodule Lepton.Photon do
           case w.maximized do
             {x, y, pw, ph} ->
               st = damage_window(st, key) |> put_window(%{w | maximized: nil, tile: nil, x: x, y: y})
-              configure(st, key, pw, ph, [@activated]) |> redecorate(key)
+              configure(st, key, pw, ph, [@activated]) |> redecorate(key) |> damage_window(key)
 
             nil ->
               st
@@ -2042,7 +2053,7 @@ defmodule Lepton.Photon do
         if w.maximized do
           st |> reconfigure(key) |> redecorate(key) |> damage_window(key)
         else
-          configure(st, key, pw, ph, if(key == st.keyboard_focus, do: [@activated], else: [])) |> redecorate(key)
+          configure(st, key, pw, ph, if(key == st.keyboard_focus, do: [@activated], else: [])) |> redecorate(key) |> damage_window(key)
         end
 
       _ ->
@@ -2067,30 +2078,33 @@ defmodule Lepton.Photon do
 
   defp displays_info(%Screen{mode: mode, displays: ds}) do
     list =
-      for %{out: o, rect: {x, y, _, _}} <- ds,
-          do: %{path: o.path, driver: Output.driver(o.path), width: o.width, height: o.height, x: x, y: y, via: Output.via(o)}
+      for %{out: o, rect: {x, y, w, h}} <- ds,
+          do: %{path: o.path, driver: Output.driver(o.path), width: o.width, height: o.height, scale: o.scale, x: x, y: y, desktop: {w, h}, via: Output.via(o)}
 
     %{mode: mode, displays: list}
   end
 
-  # A new screen (displays added or removed, or another mode). When the
-  # desktop's size changes, the window manager starts over at the new size,
-  # maximized windows fill their display again and the rest stay on screen.
+  # A new screen (displays added or removed, another mode or scale). When
+  # the displays' places on the desktop change, the window manager starts
+  # over, windows go along with their display, maximized ones fill it
+  # again and the rest stay on screen.
   defp set_screen(st, screen) do
     old = st.output
+    Screen.close(old)
+    screen = Screen.open(screen)
     Screen.clear(screen)
     # (damage so far is in the old desktop's coordinates: all of it is redrawn below)
     st = %{st | output: screen, damage: []}
 
     st =
-      if {old.width, old.height} == {screen.width, screen.height} do
+      if Screen.rects(old) == Screen.rects(screen) do
         st
       else
-        [primary | _] = Screen.outputs(screen)
-        wm_state = st.wm.init(screen.width, screen.height, {primary.width, primary.height})
+        wm_state = st.wm.init(screen.width, screen.height, Screen.rects(screen))
         {px, py} = st.pointer
-        st = %{st | wm_state: wm_state, wm_sig: nil, wm_layers: {[], []}, pointer: {min(px, screen.width - 1.0), min(py, screen.height - 1.0)}}
-        st = %{st | background: st.wm.background(st.wm_state)}
+        {px, py} = Screen.clamp(screen, {px + moved(old, screen, st.pointer), py})
+        st = %{st | wm_state: wm_state, wm_sig: nil, wm_layers: {[], []}, pointer: {px / 1, py / 1}}
+        st = %{st | background: st.wm.background(st.wm_state), windows: Enum.map(st.windows, &along(&1, old, screen))}
 
         Enum.reduce(st.windows, st, fn
           %Win{kind: :toplevel, fullscreen: f} = w, st when f != nil ->
@@ -2111,6 +2125,27 @@ defmodule Lepton.Photon do
       end
 
     damage(st, {0, 0, screen.width, screen.height})
+  end
+
+  # How far the display that shows `point` moved along the desktop (the one
+  # before it got another scale, or was unplugged); 0 when it's gone.
+  defp moved(%Screen{mode: :extend} = old, %Screen{mode: :extend} = screen, point) do
+    rect = Screen.rect_at(old, point)
+    %{out: out} = Enum.find(old.displays, &(&1.rect == rect))
+
+    case Enum.find(screen.displays, &(&1.out.path == out.path)) do
+      %{rect: {x, _, _, _}} -> x - elem(rect, 0)
+      nil -> 0
+    end
+  end
+
+  defp moved(_old, _new, _point), do: 0
+
+  # A window moved along with its display (and the place it goes back to).
+  defp along(%Win{} = w, old, screen) do
+    dx = moved(old, screen, {w.x + 40, w.y + 8})
+    back = fn {x, y, pw, ph} -> {x + dx, y, pw, ph}; other -> other end
+    %{w | x: w.x + dx, maximized: back.(w.maximized), fullscreen: back.(w.fullscreen)}
   end
 
   # -- damage and painting -------------------------------------------------------------------
@@ -2389,9 +2424,8 @@ defmodule Lepton.Photon do
 
   # The SPICE agent's mouse: pixels on display n (Lepton.VDAgent).
   defp handle_input({:abs_px, px, py, n}, st) do
-    rects = Screen.rects(st.output)
-    {rx, ry, rw, rh} = Enum.at(rects, n) || hd(rects)
-    move_pointer(st, rx + min(px, rw - 1), ry + min(py, rh - 1))
+    {x, y} = Screen.from_display(st.output, n, {px, py})
+    move_pointer(st, x, y)
   end
 
   # The wheel arrives as it turns (positive: down, or right); natural
@@ -2443,8 +2477,7 @@ defmodule Lepton.Photon do
   end
 
   defp move_pointer(st, x, y) do
-    x = x |> max(0) |> min(st.output.width - 1)
-    y = y |> max(0) |> min(st.output.height - 1)
+    {x, y} = Screen.clamp(st.output, {x, y})
     st = damage_cursor(st)
     st = %{st | pointer: {x / 1, y / 1}} |> damage_cursor()
 
@@ -3421,7 +3454,8 @@ defmodule Lepton.Photon do
       with {mod, state} <- st.compose,
            {_, _, _} = c <- mod.candidates(state),
            {sock, _} = key <- st.keyboard_focus do
-        Lepton.Photon.Candidates.layer(c, candidate_place(st, sock, key), {st.output.width, st.output.height})
+        at = candidate_place(st, sock, key)
+        Lepton.Photon.Candidates.layer(c, at, Screen.rect_at(st.output, at))
       else
         _ -> nil
       end

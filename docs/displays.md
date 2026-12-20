@@ -2,7 +2,7 @@
 title: More than one display
 order: 2
 section: hardware
-summary: Give a VM a second display or plug in a USB one, and extend or mirror the desktop.
+summary: Give a VM a second display or plug in a USB one, extend or mirror the desktop, and make things bigger or smaller on each.
 ---
 
 # More than one display
@@ -14,10 +14,33 @@ plug in while it runs:
 photon display           # the displays, and how they're arranged
 photon display extend    # one desktop across them, side by side (the default)
 photon display mirror    # the same picture on all
+photon display scale 75 2    # things on display 2 at 75% of their size
 ```
 
 Extended, the first display is at the left, with the taskbar. Drag a
 window across, or press Alt+Shift+Right to move it to the next one.
+
+The displays can differ in size. Each is used whole, with their tops
+aligned.
+
+## Make things bigger or smaller {#scale}
+
+Displays differ in how fine their pixels are, so a window can look much
+bigger on one than on the other. Give a display its own scale, from 50%
+to 300%:
+
+```sh
+photon display               # the displays and their numbers
+photon display scale 75 2    # smaller things on display 2, and more of them
+photon display scale 200 1   # everything twice as big on display 1
+photon display scale 100 1   # back to normal
+```
+
+With one display, leave its number out: `photon display scale 150`.
+
+100%, 200% and 300% are sharp. Other scales blend neighbouring pixels,
+so text looks softer. Lepton remembers each display's scale. Mirrored
+displays all use the first one's.
 
 ## A second display in UTM
 

@@ -78,8 +78,9 @@ defmodule Lepton.Photon.WM.Classic do
   ]
 
   @impl true
-  # The taskbar is on the primary display (`bar_w` wide); the desktop may extend past it.
-  def init(w, h, {pw, _ph}), do: %{w: w, h: h, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil, spot: nil, keyboard: false, context: nil}
+  # The taskbar is on the primary display (`bar_w` wide, `h` high); the
+  # desktop (`desk`) may extend past it.
+  def init(w, h, [{_, _, pw, ph} | _] = displays), do: %{desk: {w, h}, displays: displays, h: ph, bar_w: pw, menu: false, hover: nil, selected: nil, volume: false, wifi: false, bluetooth: false, emoji: nil, spot: nil, keyboard: false, context: nil}
 
   # -- frames ----------------------------------------------------------------------------------
 
@@ -171,23 +172,26 @@ defmodule Lepton.Photon.WM.Classic do
 
   @impl true
   # The wallpaper (Lepton.Look): a colour, a gradient or a picture.
-  def background(s), do: Lepton.Look.rows(Lepton.Look.state().wallpaper, s.w, s.h)
+  def background(%{desk: {w, h}}), do: Lepton.Look.rows(Lepton.Look.state().wallpaper, w, h)
 
   # A role's colour in the theme in use (Lepton.Photon.Theme: light or dark).
   defp pal(role), do: Lepton.Photon.Theme.color(role)
 
   @impl true
-  def work_area(s), do: {0, 0, s.w, s.h - @taskbar}
+  # (the taskbar is on the primary display only)
+  def work_area(_s, {0, 0, w, h}), do: {0, 0, w, h - @taskbar}
+  def work_area(_s, display), do: display
 
   @impl true
   def signature(s, info) do
-    {s.menu, s.hover, s.selected, s.context, Lepton.Look.state(), s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.w, s.h, s.bar_w, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.VPN.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Lepton.Dictation.status(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
+    {s.menu, s.hover, s.selected, s.context, Lepton.Look.state(), s.spot, s.volume, s.wifi, s.bluetooth, s.emoji, s.keyboard, s.desk, s.displays, clock(), battery(), Lepton.Media.mounted(), sound(), Lepton.Wifi.summary(), Lepton.VPN.summary(), Lepton.Bluetooth.summary(), Lepton.Keyboard.state(), Lepton.Postgres.installed?(), Lepton.Dictation.status(), Enum.map(info, &{&1.key, &1.title, &1.focused, &1.minimized})}
   end
 
   @impl true
   def layers(s, info) do
     # (a picture not decoded yet: Photon draws the icons again once it is)
-    wall = Lepton.Look.rows(Lepton.Look.state().wallpaper, s.w, s.h, cached: true)
+    {w, h} = s.desk
+    wall = Lepton.Look.rows(Lepton.Look.state().wallpaper, w, h, cached: true)
 
     icons =
       for {{label, kind, _}, i} <- Enum.with_index(icons()) do
@@ -1253,13 +1257,15 @@ defmodule Lepton.Photon.WM.Classic do
   defp row_h(:separator), do: @separator_h
   defp row_h(_), do: @ctx_row
 
-  # Opened at the pointer, moved left or up to stay on the screen (above the taskbar).
+  # Opened at the pointer, moved left or up to stay on its display (above the taskbar).
   defp context_at(s, {px, py}, items) do
     h = Enum.reduce(items, 6, &(&2 + row_h(&1)))
     {px, py} = {trunc(px), trunc(py)}
-    x = if px + @ctx_w > s.w, do: max(px - @ctx_w, 0), else: px
-    bottom = s.h - @taskbar
-    y = if py + h > bottom, do: max(min(py, bottom) - h, 0), else: py
+    display = Enum.find(s.displays, hd(s.displays), fn {x, y, w, h} -> px >= x and px < x + w and py >= y and py < y + h end)
+    {dx, dy, dw, dh} = work_area(s, display)
+    x = if px + @ctx_w > dx + dw, do: max(px - @ctx_w, dx), else: px
+    bottom = dy + dh
+    y = if py + h > bottom, do: max(min(py, bottom) - h, dy), else: py
     %{x: x, y: y, w: @ctx_w, h: h, items: items, hover: nil}
   end
 

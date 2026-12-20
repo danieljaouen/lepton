@@ -839,7 +839,7 @@ defmodule Lepton.PhotonTest do
     pw = Enum.find(st.windows, &(&1.kind == :toplevel))
     {dx, dy} = st.wm.content_offset()
     {ox, oy} = {pw.x + dx, pw.y + dy}
-    {_, _, aw, ah} = st.wm.work_area(st.wm_state)
+    {_, _, aw, ah} = st.wm.work_area(st.wm_state, {0, 0, st.output.width, st.output.height})
 
     # Firefox's context menu: anchored at the pointer (top-left corner,
     # growing right and down), 200 x 150; `adjust`: 1 slide x, 2 slide y,
@@ -1554,7 +1554,7 @@ defmodule Lepton.PhotonTest do
     alias Lepton.Photon.WM.Classic
 
     # Beside the speaker, before the clock; it opens and closes the picker.
-    s = Classic.init(640, 400, {640, 400})
+    s = Classic.init(640, 400, [{0, 0, 640, 400}])
     tray = Classic.tray(s)
     assert tray.emoji == tray.speaker + 20
     assert {:handled, %{emoji: %{tab: 0}} = open, []} = Classic.click(s, [], {tray.emoji + 6, 390}, 0x110, false)
@@ -1815,6 +1815,124 @@ defmodule Lepton.PhotonTest do
     # Twice the size, centred (1280x800 in 1280x1000): each pixel twice, each row twice.
     doubled = for <<p::binary-4 <- binary_part(px, 0, 8)>>, into: <<>>, do: p <> p
     assert Screen.place(mc, {0, 1, binary_part(px, 0, 8)}) == [{0, 102, doubled}, {0, 103, doubled}]
+  end
+
+  test "screens: a taller display is used whole, the pointer keeps to what shows, each display's scale" do
+    out = fn w, h, pct -> %Output{path: "d#{w}", width: w, height: h, stride: w * 4, scale: pct} end
+
+    # The desktop is as high as the tallest display.
+    s = Screen.new([out.(2560, 1600, 100), out.(3840, 2160, 100)])
+    assert {s.width, s.height} == {6400, 2160}
+    assert Screen.rects(s) == [{0, 0, 2560, 1600}, {2560, 0, 3840, 2160}]
+    px = <<1, 2, 3, 255>>
+    assert Screen.place(List.last(s.displays), {2560, 2159, px}) == [{0, 2159, px}]
+    # Below the first one nothing shows: the pointer stays on the nearest display.
+    assert Screen.clamp(s, {100.5, 1700}) == {100.5, 1599}
+    assert Screen.clamp(s, {2550, 2000}) == {2560, 2000}
+    assert Screen.clamp(s, {-5, -5}) == {0, 0}
+    # (between two displays it isn't held back: a slow mouse gets across)
+    assert Screen.clamp(s, {2559.7, 10}) == {2559.7, 10}
+
+    # Scales: half the size is twice the desktop; a monitor pixel as a point of it.
+    s = Screen.rescale(s, 1, 50)
+    assert Screen.rects(s) == [{0, 0, 2560, 1600}, {2560, 0, 7680, 4320}]
+    assert Screen.from_display(s, 1, {100, 50}) == {2760.0, 100.0}
+    s = Screen.new([out.(2560, 1600, 200), out.(1921, 1080, 150)])
+    assert Screen.rects(s) == [{0, 0, 1280, 800}, {1280, 0, 1281, 720}]
+    # Mirrored, the first one's: the others show its picture as big as fits.
+    s = Screen.relayout(s, :mirror)
+    assert {s.width, s.height} == {1280, 800}
+    assert [%{scale: {2, 1}, origin: {0, 0}}, %{scale: {27, 20}, origin: {96, 0}}] = s.displays
+  end
+
+  test "a second display taller than the first, at another scale: windows fill it and go along with it" do
+    dir = runtime_dir()
+    second = Output.file(Path.join(dir, "fb1"), 1280, 800)
+    scales = Path.join(dir, "displays")
+    {ph, out, env} = start_photon(displays: [second], scales: scales)
+    assert Photon.info(ph).output == {1920, 800}
+    Photon.sync(ph)
+    assert pixel_at(out, 0, 399) == pixel_at(second, 0, 799), "the background, to the bottom of both"
+
+    red = Render.px(200, 0, 0)
+    a = window(env, 60, 40, red)
+    {bw, bh} = Render.frame_size(0, 0)
+    key = fn mods, code -> for {k, d} <- Enum.map(mods, &{&1, true}) ++ [{code, true}, {code, false}] ++ Enum.map(mods, &{&1, false}), do: Photon.input(ph, {:key, k, d}) end
+    told = fn c, size ->
+      {evs, c} = events(c)
+      assert Enum.any?(evs, fn {id, _, :configure, [w, h, _]} -> id == a.top and [w, h] == size; _ -> false end), inspect({size, evs})
+      c
+    end
+
+    # To the second display, its bottom half: down to its last row.
+    key.([56, 42], 106)
+    key.([29, 56], 36)
+    c = told.(a.c, [1280 - bw, 400 - bh])
+    assert [%{x: 640, y: 400, tile: :bottom}] = Photon.info(ph).windows
+
+    if match?({:ok, _}, Lepton.FD.syscall(172, [])) do
+      # At 50% the display shows 2560x1600 of the desktop.
+      assert {:ok, %{displays: [%{scale: 100}, %{scale: 50, desktop: {2560, 1600}, x: 640}]}} = Photon.display_scale(ph, 1, 50)
+      assert Photon.info(ph).output == {3200, 1600}
+      c = told.(c, [2560 - bw, 800 - bh])
+      assert [%{x: 640, y: 800}] = Photon.info(ph).windows
+      assert File.read!(scales) == "scale fb1 50\n"
+
+      # Back to its own size: its content, at half size, in the right place; a screenshot has it whole.
+      key.([29, 56], 36)
+      _ = told.(c, [60, 40])
+      Photon.sync(ph)
+      [%{x: x, y: y}] = Photon.info(ph).windows
+      assert x >= 640
+      {cx, cy} = Render.content_origin(x, y)
+      assert pixel_at(second, div(cx - 640 + 30, 2), div(cy + 20, 2)) == red
+      {w, h, data} = Photon.frame(ph, {:rect, cx, cy, 60, 40})
+      assert {w, h} == {60, 40}
+      assert IO.iodata_to_binary(data) == :binary.copy(red, 60 * 40)
+
+      # The first display twice as big isn't possible (too small a desktop is left)...
+      assert {:error, "200% would leave a desktop of only 320x200" <> _} = Photon.display_scale(ph, 0, 200)
+      assert {:error, "a scale is from 50% to 300%"} = Photon.display_scale(ph, 0, 10)
+      assert {:error, "no display 3"} = Photon.display_scale(ph, 2, 100)
+      # ... at 50%, the window moves along with the second display.
+      assert {:ok, _} = Photon.display_scale(ph, 0, 50)
+      assert [%{x: x2, y: ^y}] = Photon.info(ph).windows
+      assert x2 == x + 640
+      # The pointer, by the display's own pixels (the SPICE agent's mouse).
+      Photon.input(ph, {:abs_px, 100, 50, 1})
+      assert %{pointer: {1480.0, 100.0}} = Photon.info(ph)
+      Photon.stop(ph)
+
+      # Started again, each display has its scale back.
+      {:ok, ph} = Photon.start(output: out, displays: [second], scales: scales, socket: Path.join(dir, "wayland-1"))
+      assert %{displays: [%{scale: 50}, %{scale: 50, x: 1280}]} = Photon.displays(ph)
+      assert {:ok, _} = Photon.display_scale(ph, 0, 100)
+      assert File.read!(scales) == "scale fb1 50\n"
+      Photon.stop(ph)
+    end
+  end
+
+  test "classic on displays of different sizes: the taskbar on the first only, menus on the pointer's" do
+    alias Lepton.Photon.WM.Classic
+    first = {0, 0, 1280, 800}
+    second = {1280, 0, 1920, 1080}
+    s = Classic.init(3200, 1080, [first, second])
+    assert {0, 0, 1280, h} = Classic.work_area(s, first)
+    assert h < 800
+    assert Classic.work_area(s, second) == second
+    {_, [bar]} = Classic.layers(s, [])
+    assert {bar.x, bar.y, bar.w} == {0, h, 1280}
+
+    menu = fn at ->
+      {s, _} = Classic.desktop_menu(s, [], at)
+      s.context
+    end
+
+    # Near the second display's bottom right corner, and the first one's right edge.
+    m = menu.({3190, 1070})
+    assert m.x + m.w <= 3200 and m.x > 1280 and m.y + m.h <= 1080 and m.y > h
+    m = menu.({1270, 780})
+    assert m.x + m.w <= 1280 and m.y + m.h <= h
   end
 
   # After a restart, the classic desktop opens the apps that had windows
@@ -2710,7 +2828,7 @@ defmodule Lepton.PhotonTest do
       default_keyboard()
     end)
 
-    s = Classic.init(1280, 800, {1280, 800})
+    s = Classic.init(1280, 800, [{0, 0, 1280, 800}])
 
     # The empty desktop: the wallpapers (the one in use checked), Dark mode, Settings.
     {s1, []} = Classic.desktop_menu(s, [], {1000, 100})
@@ -2808,7 +2926,7 @@ defmodule Lepton.PhotonTest do
     assert eventually(fn -> Enum.any?(Photon.notifications(ph), &(&1.summary =~ "Dictation")) end)
 
     # The classic tray's microphone, after the emoji picker: the same.
-    s = Classic.init(640, 400, {640, 400})
+    s = Classic.init(640, 400, [{0, 0, 640, 400}])
     tray = Classic.tray(s)
     assert tray.mic == tray.emoji + 20
     assert {:handled, _, [:dictation]} = Classic.click(s, [], {tray.mic + 6, 390}, 0x110, false)

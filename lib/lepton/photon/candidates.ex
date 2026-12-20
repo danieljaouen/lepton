@@ -13,8 +13,8 @@ defmodule Lepton.Photon.Candidates do
   @pad 4
   @num_w 20
 
-  @doc "The list as a layer at `{x, y}` (its top-left, moved to fit on a `{w, h}` screen)."
-  def layer({words, sel, label}, {x, y}, {sw, sh}) do
+  @doc "The list as a layer at `{x, y}` (its top-left, moved to fit on the display `{x, y, w, h}`)."
+  def layer({words, sel, label}, {x, y}, {dx, dy, dw, dh}) do
     face = Render.rgb(Theme.color(:field))
     dark = Render.rgb(Theme.color(:text))
     dim = Render.rgb(Theme.color(:dim))
@@ -48,8 +48,8 @@ defmodule Lepton.Photon.Candidates do
     c = Canvas.text(c, w - @pad - Canvas.text_width(label) - 2, @pad + @row * length(words) + 2, label, dim, face)
 
     # On the screen: above the cursor line when it would go off the bottom.
-    x = x |> min(sw - w) |> max(0)
-    y = if y + h > sh, do: max(y - h - 24, 0), else: y
+    x = x |> min(dx + dw - w) |> max(dx)
+    y = if y + h > dy + dh, do: max(y - h - 24, dy), else: y
     rows = Canvas.rows(c) |> List.to_tuple()
     %{x: x, y: y, w: w, h: h, row: &elem(rows, &1)}
   end

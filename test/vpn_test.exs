@@ -142,7 +142,7 @@ defmodule Lepton.VPNTest do
 
     # (no Wi-Fi hardware: the icon is there for the VPNs alone)
     :persistent_term.put(key, %{iface: nil, state: nil, ssid: nil, ip: nil, signal: nil, networks: [], scanning: false, saved: []})
-    s = Classic.init(1024, 768, {1024, 768})
+    s = Classic.init(1024, 768, [{0, 0, 1024, 768}])
     assert Classic.tray(s).wifi == nil
 
     {:ok, _} = VPN.add("home", conf())

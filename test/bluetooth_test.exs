@@ -258,7 +258,7 @@ defmodule Lepton.BluetoothTest do
 
     :persistent_term.put(key, %{installed: true, running: true, controllers: ["hci0"], adapter: %{path: "/org/bluez/hci0", address: "00:11:22:33:44:55", name: "lepton", powered: true, discovering: true}, devices: devices, outputs: []})
 
-    s = Classic.init(1024, 768, {1024, 768})
+    s = Classic.init(1024, 768, [{0, 0, 1024, 768}])
     tray = Classic.tray(s)
     assert tray.bluetooth != nil and tray.speaker == tray.bluetooth + 20
     assert {:handled, %{bluetooth: true} = s, []} = Classic.click(s, [], {tray.bluetooth + 8, 760}, 0x110, false)

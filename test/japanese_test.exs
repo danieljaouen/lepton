@@ -163,13 +163,13 @@ defmodule Lepton.JapaneseTest do
 
   test "the candidates list: numbered, the selected one highlighted, kept on the screen" do
     alias Lepton.Photon.Candidates
-    l = Candidates.layer({["漢字", "幹事", "感じ"], 1, "2/3"}, {100, 200}, {1024, 768})
+    l = Candidates.layer({["漢字", "幹事", "感じ"], 1, "2/3"}, {100, 200}, {0, 0, 1024, 768})
     assert %{x: 100, y: 200, w: w, h: h} = l
     assert w > 40 and h == 4 * 2 + 20 * 4
     # The selected row is navy.
     assert :binary.match(l.row.(4 + 20 + 10), Lepton.Photon.Render.rgb("#000080")) != :nomatch
     # Off the bottom right: moved in, above the cursor.
-    l = Candidates.layer({["漢字"], 0, "1/1"}, {1020, 760}, {1024, 768})
+    l = Candidates.layer({["漢字"], 0, "1/1"}, {1020, 760}, {0, 0, 1024, 768})
     assert l.x + l.w <= 1024 and l.y + l.h <= 768
   end
 
