@@ -755,6 +755,76 @@ defmodule Lepton.PhotonTest do
     assert {_, 2} = sh("settings")
   end
 
+  test "settings: a scale for each display the desktop is on, and only those" do
+    alias Lepton.Settings
+    kb = %{speed: 5, scroll: :natural, caps: :lock, swap_alt: false}
+    look = %{theme: :light, wallpaper: "teal"}
+    mac = %{name: "Built-in", width: 2560, height: 1600, scale: 150, desktop: {1707, 1067}}
+    dell = %{name: "DELL U2720Q", width: 3840, height: 2160, scale: 100, desktop: {3840, 2160}}
+
+    # No desktop: nothing about displays. One: its line, without a number.
+    refute Enum.join(Settings.lines(0, Settings.values(kb, look), 80)) =~ "scale"
+    one = Settings.values(kb, look, [mac])
+    assert [line] = Enum.filter(Settings.lines(0, one, 80), &(&1 =~ "scale"))
+    assert line == "  Display scale         ◀ 150% ▶  Built-in, 2560x1600"
+    assert {%{sel: 6}, nil} = Settings.key(%{sel: 6}, "<down>", one)
+
+    # Two: a line each.
+    two = Settings.values(kb, look, [mac, dell])
+    text = Settings.lines(7, two, 80) |> Enum.join("\n")
+    assert text =~ "  Display 1 scale       ◀ 150% ▶  Built-in, 2560x1600\n"
+    assert text =~ "\e[7m  Display 2 scale       ◀ 100% ▶  DELL U2720Q, 3840x2160"
+    assert text =~ "3840x2160 fits"
+
+    # 25% a step, to what the display can have; its own line's display.
+    st = %{sel: 7}
+    assert {^st, {:scale, 1, 125}} = Settings.key(st, "<right>", two)
+    assert {^st, {:scale, 1, 75}} = Settings.key(st, "<left>", two)
+    assert {_, {:scale, 0, 175}} = Settings.key(%{sel: 6}, "RET", two)
+    at = fn d, pct -> Settings.values(kb, look, [%{d | scale: pct}]) end
+    assert {_, nil} = Settings.key(%{sel: 6}, "<left>", at.(mac, 50))
+    assert {_, nil} = Settings.key(%{sel: 6}, "<right>", at.(mac, 300))
+    assert {_, {:scale, 0, 125}} = Settings.key(%{sel: 6}, "<right>", at.(mac, 110))
+    assert {_, {:scale, 0, 100}} = Settings.key(%{sel: 6}, "<left>", at.(mac, 110))
+    assert {_, nil} = Settings.key(%{sel: 6}, "<right>", at.(%{mac | width: 1280, height: 800}, 200))
+    # Clicks: the arrows a step down or up; elsewhere only chooses the line.
+    click = fn x, row -> Settings.key(%{sel: 0}, {:mouse, :press, :left, x, row, ""}, two) end
+    assert {%{sel: 7}, {:scale, 1, 75}} = click.(24, 9)
+    assert {%{sel: 7}, {:scale, 1, 125}} = click.(31, 9)
+    assert {%{sel: 7}, nil} = click.(5, 9)
+    assert {%{sel: 0}, nil} = click.(5, 10)
+  end
+
+  test "settings on the screen: the running desktop's displays, gone when the desktop is" do
+    dir = runtime_dir()
+    second = Output.file(Path.join(dir, "fb1"), 1280, 800)
+    {ph, _out, _env} = start_photon(name: Photon, displays: [second])
+    {:ok, tty} = Lepton.TTY.start(backend: {Lepton.TTY.Capture, nil})
+    run = Task.async(fn -> Lepton.Settings.run(%Lepton.Ctx{cwd: "/", env: %{}, tty: tty, stdin: tty, stdout: tty, stderr: tty}) end)
+    {_, agent} = :sys.get_state(tty).backend
+    # (what's on the screen: since it was last cleared)
+    screen = fn -> Lepton.TTY.Capture.output(agent) |> String.split("\e[H\e[2J") |> List.last() end
+    shows? = fn want -> eventually(fn -> screen.() =~ want end) end
+
+    assert shows?.("Display 2 scale       ◀ 100% ▶  1280x800")
+    assert screen.() =~ "Display 1 scale"
+    # Down to the second one, a step up.
+    for _ <- 1..7, do: Lepton.TTY.input(tty, "\e[B")
+    Lepton.TTY.input(tty, "\e[C")
+    assert shows?.("\e[7m  Display 2 scale       ◀ 125% ▶  1280x800")
+    assert [%{scale: 100}, %{scale: 125}] = Photon.displays(ph).displays
+    # Mirrored: the first one's counts.
+    Photon.display_mode(ph, :mirror)
+    assert shows?.("\e[7m  Display scale         ◀ 100% ▶  640x400")
+    refute screen.() =~ "Display 2"
+    # No desktop, no displays; the line before is chosen.
+    Photon.stop(ph)
+    assert shows?.("\e[7m  Wallpaper")
+    refute screen.() =~ "Display"
+    Lepton.TTY.input(tty, "q")
+    assert Task.await(run) == 0
+  end
+
   test "input sources: Korean composes over text-input v3, layouts are XKB groups, Super+Space switches" do
     System.put_env("LEPTON_STATE_DIR", tmp_dir("kbstate"))
 

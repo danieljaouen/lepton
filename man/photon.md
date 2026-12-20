@@ -24,7 +24,7 @@ For a Windows 95-style desktop with a taskbar and Start menu, run
 - `display scale PERCENT [N]`: how big things are on display N (from 1;
   it can be left out with one display), from 50 to 300 percent. At 50,
   everything is half the size and twice as much fits each way; 100 is
-  normal. Kept across restarts.
+  normal. Kept across restarts. Settings (settings(1)) has it too.
 - `screenshot FILE.png`: save the screen as a PNG (`screenshot`(1) does
   more: a window, a region, a delay).
 - `stop`: quit the desktop.
@@ -93,7 +93,9 @@ rows through `/dev/fbN`. Quitting gives each display back to the text
 console.
 
 Displays side by side can have different sizes: each is used whole, tops
-aligned, and the pointer stays on what they show. Scaled, 100, 200 and
+aligned, and the pointer stays on what they show. A display whose
+monitor is unplugged leaves the desktop within a few seconds, and its
+windows move to what is left; plugged in again, it comes back. Scaled, 100, 200 and
 300 percent are sharp; other scales blend neighbouring pixels, so text
 is softer. Mirrored displays all show the first one's picture, at the
 first one's scale.

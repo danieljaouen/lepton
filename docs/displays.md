@@ -27,7 +27,7 @@ aligned.
 
 Displays differ in how fine their pixels are, so a window can look much
 bigger on one than on the other. Give a display its own scale, from 50%
-to 300%:
+to 300%, in [Settings](settings.html#displays) (Start menu) or with:
 
 ```sh
 photon display               # the displays and their numbers

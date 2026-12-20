@@ -147,6 +147,8 @@ defmodule Lepton.Photon do
     wm_layers: {[], []},
     last_click: nil,
     auto_displays: false,
+    # displays whose monitor was unplugged at the last look
+    unplugged: [],
     # the clipboard: nil, {:client, {sock, wl_data_source}} or :lepton
     # (Lepton.Clipboard's text); the text last read from a client, and the
     # read under way ({token, source, mime})
@@ -363,8 +365,9 @@ defmodule Lepton.Photon do
   def clear_notifications(server), do: GenServer.call(server, :clear_notifications)
 
   @doc """
-  The displays: `%{mode, displays: [%{path, driver, width, height, scale, x,
-  y, desktop}]}` (`desktop`: the size of the part of the desktop on it).
+  The displays: `%{mode, displays: [%{path, name, driver, width, height,
+  scale, x, y, desktop}]}` (`name`: `Output.monitor_name/2`; `desktop`:
+  the size of the part of the desktop on it).
   """
   def displays(server), do: GenServer.call(server, :displays)
 
@@ -405,7 +408,7 @@ defmodule Lepton.Photon do
     out = Output.open(Keyword.fetch!(opts, :output), kms: kms)
     extra =
       case opts[:displays] do
-        :auto -> open_displays(Output.framebuffers() -- [out.path], kms)
+        :auto -> (Output.framebuffers() -- [out.path]) |> Enum.filter(&Output.connected?/1) |> open_displays(kms)
         list when is_list(list) -> Enum.map(list, &Output.open(&1, kms: kms))
         nil -> []
       end
@@ -684,14 +687,18 @@ defmodule Lepton.Photon do
     {:noreply, schedule(st)}
   end
 
-  # Displays plugged in or out (a USB display adapter, a second virtual display).
+  # Displays plugged in or out (a USB display adapter, the monitor on one,
+  # a second virtual display). A monitor is gone when it is at two looks in
+  # a row: one bad answer doesn't move every window off it.
   def handle_info(:displays, st) do
     Process.send_after(self(), :displays, @display_check)
     [primary | others] = Screen.outputs(st.output)
     found = Output.framebuffers()
-    keep = Enum.filter(others, &(&1.path in found))
-    added = open_displays(found -- [primary.path | Enum.map(others, & &1.path)], st.kms) |> Enum.map(&Scales.apply(&1, st.scales))
+    unplugged = Enum.reject(found -- [primary.path], &Output.connected?/1)
+    keep = Enum.filter(others, &(&1.path in found and not (&1.path in unplugged and &1.path in st.unplugged)))
+    added = open_displays((found -- unplugged) -- [primary.path | Enum.map(others, & &1.path)], st.kms) |> Enum.map(&Scales.apply(&1, st.scales))
     gone = others -- keep
+    st = %{st | unplugged: unplugged}
 
     if added == [] and gone == [] do
       {:noreply, st}
@@ -2079,7 +2086,7 @@ defmodule Lepton.Photon do
   defp displays_info(%Screen{mode: mode, displays: ds}) do
     list =
       for %{out: o, rect: {x, y, w, h}} <- ds,
-          do: %{path: o.path, driver: Output.driver(o.path), width: o.width, height: o.height, scale: o.scale, x: x, y: y, desktop: {w, h}, via: Output.via(o)}
+          do: %{path: o.path, name: Output.monitor_name(o.path), driver: Output.driver(o.path), width: o.width, height: o.height, scale: o.scale, x: x, y: y, desktop: {w, h}, via: Output.via(o)}
 
     %{mode: mode, displays: list}
   end

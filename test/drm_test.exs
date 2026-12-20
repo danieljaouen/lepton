@@ -140,11 +140,40 @@ defmodule Lepton.DRMTest do
     File.write!(edid, <<0, 255, 255, 255, 255, 255, 255, 0, 0x10, 0xAC, 1, 2, 3, 4, 5, 6, 0::size(112 * 8)>>)
     assert Output.id(out, sys) == "fb1-10ac010203040506"
 
+    # Its name (plain characters only), and whether it's plugged in at all.
+    name = fn text -> <<0, 0, 0, 0xFC, 0, String.pad_trailing(text, 13)::binary>> end
+    plain = fn d -> <<0, 255, 255, 255, 255, 255, 255, 0, 0::size(46 * 8), 1::size(18 * 8), d::binary, 0::size(38 * 8)>> end
+    assert Output.monitor_name("/dev/fb1", sys) == nil
+    File.write!(edid, plain.(name.("DELL U2720Q\n")))
+    assert Output.monitor_name("/dev/fb1", sys) == "DELL U2720Q"
+    File.write!(edid, plain.(name.("\e[31mred\n")))
+    assert Output.monitor_name("/dev/fb1", sys) == "[31mred"
+    status = Path.join(sys, "drm/card1-HDMI-A-1/status")
+    assert Output.connected?("/dev/fb1", sys)
+    File.write!(status, "connected\n")
+    assert Output.connected?("/dev/fb1", sys)
+    File.write!(status, "disconnected\n")
+    refute Output.connected?("/dev/fb1", sys)
+    assert Output.monitor_name("/dev/fb1", sys) == nil
+    # (two connectors: one with a monitor is enough; no card to ask: plugged in)
+    File.mkdir_p!(Path.join(sys, "drm/card1-eDP-1"))
+    File.write!(Path.join(sys, "drm/card1-eDP-1/status"), "connected\n")
+    assert Output.connected?("/dev/fb1", sys)
+    assert Output.monitor_name("/dev/fb1", sys) == "Built-in"
+    assert Output.connected?("/dev/fb7", sys)
+
     file = Path.join(sys, "state/displays")
     out = %{out | path: "fbX"}
     assert Scales.apply(out, file).scale == 100
     Scales.save(%{out | scale: 75}, file)
     assert Scales.apply(out, file).scale == 75
+    # A monitor that doesn't say which it is: the only one known on its device, until it's set anew.
+    File.write!(file, "scale fbX-10ac010203040506 125\nscale fbY-1 50\n")
+    assert Scales.apply(out, file).scale == 125
+    Scales.save(%{out | scale: 150}, file)
+    assert File.read!(file) == "scale fbX 150\nscale fbY-1 50\n"
+    File.write!(file, "scale fbX-1 125\nscale fbX-2 75\n")
+    assert Scales.apply(out, file).scale == 100
     # (one that no longer fits the display is left out)
     File.write!(file, "scale fbX 300\nnonsense\n")
     assert Scales.apply(%{out | width: 1280, height: 800}, file).scale == 100

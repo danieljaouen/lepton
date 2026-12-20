@@ -1,11 +1,11 @@
 ---
-title: Settings: pointer, scrolling and keys
+title: Settings: pointer, scrolling, keys and displays
 order: 5
 section: desktop
-summary: Set the pointer's speed, the scrolling direction, Caps Lock as Ctrl, and swap Alt and Cmd.
+summary: Set the pointer's speed, the scrolling direction, Caps Lock as Ctrl, how big things are on each display, and swap Alt and Cmd.
 ---
 
-# Settings: pointer, scrolling and keys
+# Settings: pointer, scrolling, keys and displays
 
 **Settings**, in the Start menu (or `settings` in a terminal), has these
 on one screen. Choose with the arrow keys and change with ← and →. The
@@ -20,6 +20,14 @@ commands do the same. Changes take effect at once and are kept.
 | swap Alt and Super | `keyboard swap-alt on` (or `off`) |
 | dark mode | `theme dark` (or `light`) |
 | wallpaper | `wallpaper NAME` |
+| how big things are on a display | `photon display scale 150 1` |
+
+## Displays {#displays}
+
+**Display scale** sets how big things are, in steps of 25%. With more
+than one display there is a line for each, such as **Display 2 scale**,
+with the monitor's name and size. A monitor's line is there only while
+it's plugged in. See [More than one display](displays.html#scale).
 
 ## Caps Lock as Ctrl
 

@@ -111,16 +111,66 @@ defmodule Lepton.Photon.Output do
   serial number) when it gives one, as `fb1-1234abcd00000000`.
   """
   def id(%__MODULE__{path: path}, sys \\ "/sys/class") do
-    with "/dev/dri/" <> card <- DRM.card_for(path, sys),
-         <<_::binary-8, maker_model_serial::binary-8, _::binary>> <- Enum.find_value(Path.wildcard(Path.join([sys, "drm", card <> "-*", "edid"])), "", &edid/1) do
+    with <<_::binary-8, maker_model_serial::binary-8, _::binary>> <- Enum.find_value(connectors(path, sys), &edid/1) do
       Path.basename(path) <> "-" <> Base.encode16(maker_model_serial, case: :lower)
     else
       _ -> Path.basename(path)
     end
   end
 
-  defp edid(file) do
+  # The display's connectors (`/sys/class/drm/card1-HDMI-A-1`), when it has a DRM card.
+  defp connectors(path, sys) do
+    case DRM.card_for(path, sys) do
+      "/dev/dri/" <> card -> Enum.sort(Path.wildcard(Path.join([sys, "drm", card <> "-*"])))
+      nil -> []
+    end
+  end
+
+  @doc """
+  Is a monitor plugged into the display `path` (`/dev/fb1`)? An adapter
+  keeps its framebuffer when its monitor is unplugged; the kernel says so
+  on its connector. A display that can't tell counts as plugged in.
+  """
+  def connected?(path, sys \\ "/sys/class") do
+    case connectors(path, sys) do
+      [] -> true
+      dirs -> Enum.any?(dirs, &(read_line(Path.join(&1, "status")) != "disconnected"))
+    end
+  end
+
+  @doc "What to call the monitor on display `path`: `Built-in`, the name it gives itself (`DELL U2720Q`), or nil."
+  def monitor_name(path, sys \\ "/sys/class") do
+    dirs = connectors(path, sys) |> Enum.reject(&(read_line(Path.join(&1, "status")) == "disconnected"))
+
+    if Enum.any?(dirs, &(Path.basename(&1) =~ ~r/^card\d+-(eDP|LVDS|DSI)-/)),
+      do: "Built-in",
+      else: Enum.find_value(dirs, &edid_name(edid(&1)))
+  end
+
+  # (the EDID's four descriptors, 18 bytes each; type 0xFC is the name, ended by a newline)
+  defp edid_name(<<_::binary-54, descriptors::binary-72, _::binary>>) do
+    names = for <<d::binary-18 <- descriptors>>, <<0, 0, 0, 0xFC, 0, text::binary-13>> <- [d], do: text
+
+    with [text | _] <- names,
+         # (a monitor says what it likes: only plain characters go to a terminal)
+         name when name != "" <- for(<<c <- hd(String.split(text, "\n"))>>, c in 0x20..0x7E, into: "", do: <<c>>) |> String.trim() do
+      name
+    else
+      _ -> nil
+    end
+  end
+
+  defp edid_name(_), do: nil
+
+  defp read_line(file) do
     case File.read(file) do
+      {:ok, text} -> String.trim(text)
+      _ -> nil
+    end
+  end
+
+  defp edid(connector) do
+    case File.read(Path.join(connector, "edid")) do
       {:ok, <<_::binary-16, _::binary>> = edid} -> edid
       _ -> nil
     end

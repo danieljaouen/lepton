@@ -3,6 +3,10 @@ defmodule Lepton.Photon.Scales do
   The displays' scales (`photon display scale`), kept in the state
   directory (`displays`) across restarts: a line `scale ID PERCENT` for
   each display that isn't at 100%, its ID from `Lepton.Photon.Output.id/2`.
+
+  A monitor doesn't always say which it is (plugged in again, a virtual
+  one's identity is empty): it then gets the scale of the only monitor
+  known on its device.
   """
 
   alias Lepton.Photon.Output
@@ -26,11 +30,17 @@ defmodule Lepton.Photon.Scales do
     end
   end
 
+  @doc "The scale a step (25%) above (`d` 1) or below (-1) `pct` that a `w` x `h` display can have, or nil."
+  def step(w, h, pct, d) do
+    new = if d > 0, do: (div(pct, 25) + 1) * 25, else: (div(pct + 24, 25) - 1) * 25
+    if check(%Output{width: w, height: h}, new) == :ok, do: new
+  end
+
   @doc "The display with the scale kept for it in `file` (nil: none are kept)."
   def apply(out, nil), do: out
 
   def apply(%Output{} = out, file) do
-    pct = load(file)[Output.id(out)]
+    pct = find(load(file), Output.id(out))
     if pct && check(out, pct) == :ok, do: %{out | scale: pct}, else: out
   end
 
@@ -38,10 +48,22 @@ defmodule Lepton.Photon.Scales do
   def save(_out, nil), do: :ok
 
   def save(%Output{scale: pct} = out, file) do
-    scales = if pct == 100, do: Map.delete(load(file), Output.id(out)), else: Map.put(load(file), Output.id(out), pct)
+    id = Output.id(out)
+    scales = Map.reject(load(file), fn {other, _} -> other == id or of_device?(other, id) end)
+    scales = if pct == 100, do: scales, else: Map.put(scales, id, pct)
     File.mkdir_p(Path.dirname(file))
     File.write(file, for({id, pct} <- Enum.sort(scales), do: "scale #{id} #{pct}\n"))
   end
+
+  defp find(scales, id) do
+    case {scales[id], for({other, pct} <- scales, of_device?(other, id), do: pct)} do
+      {nil, [pct]} -> pct
+      {pct, _} -> pct
+    end
+  end
+
+  # Is `other` a monitor on the device `id` (`fb1-10ac...` on `fb1`)?
+  defp of_device?(other, id), do: String.starts_with?(other, id <> "-")
 
   defp load(file) do
     case File.read(file) do

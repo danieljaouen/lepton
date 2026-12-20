@@ -1,24 +1,32 @@
 defmodule Lepton.Settings do
   @moduledoc """
-  `settings` (the Desktop's Start menu: Settings): the mouse's and the
-  keyboard's settings on one screen, changed with the arrow keys, Enter
-  or a click, at once and for good (`Lepton.Keyboard` keeps them, Photon
-  follows them):
+  `settings` (the Desktop's Start menu: Settings): the mouse's, the
+  keyboard's and the displays' settings on one screen, changed with the
+  arrow keys, Enter or a click, at once and for good (`Lepton.Keyboard`
+  keeps the first ones, Photon follows them):
 
     * the pointer's speed, 1 to 10 (`mouse speed`);
     * scrolling, natural or traditional (`mouse scroll`);
     * Caps Lock as another Ctrl (`keyboard caps`);
     * Alt and Super (a Mac's Cmd) swapped (`keyboard swap-alt`);
     * the classic desktop's dark mode (`theme`) and wallpaper
-      (`wallpaper`), which `Lepton.Look` keeps.
+      (`wallpaper`), which `Lepton.Look` keeps;
+    * each display's scale (`photon display scale`): a line for every
+      display the desktop is on now, which come and go as monitors are
+      plugged in and out (looked at every second), and none without a
+      desktop. Mirrored displays share the first one's.
 
   `key/3` (what a key does) is pure; `run/1` reads keys and applies what
   they change.
   """
 
-  alias Lepton.{Keyboard, TTY}
+  alias Lepton.{Keyboard, Photon, TTY}
+  alias Lepton.Photon.Scales
 
+  # (then {:scale, i} for each display: items/1)
   @items [:speed, :scroll, :caps, :swap_alt, :dark, :wallpaper]
+  # How often to look for displays plugged in or out.
+  @look 1000
   # Where the items' lines start (screen rows, from 0), the labels' width,
   # and the column of the speed bar's first cell.
   @first 2
@@ -27,7 +35,7 @@ defmodule Lepton.Settings do
 
   def main(_args, ctx) do
     if ctx.tty == nil do
-      Lepton.IO.err(ctx, "settings: needs a terminal (without one: mouse speed N, mouse scroll ..., keyboard caps ..., keyboard swap-alt ..., theme ..., wallpaper ...)")
+      Lepton.IO.err(ctx, "settings: needs a terminal (without one: mouse speed N, mouse scroll ..., keyboard caps ..., keyboard swap-alt ..., theme ..., wallpaper ..., photon display scale ...)")
       2
     else
       run(ctx)
@@ -41,7 +49,7 @@ defmodule Lepton.Settings do
     TTY.write(tty, "\e[?1049h\e[?25l" <> Lepton.ListMouse.on())
 
     try do
-      loop(%{tty: tty, sel: 0})
+      loop(%{tty: tty, sel: 0, drawn: nil})
     after
       TTY.write(tty, Lepton.ListMouse.off() <> "\e[0m\e[?25h\e[?1049l")
       TTY.set_mode(tty, :cooked)
@@ -49,11 +57,15 @@ defmodule Lepton.Settings do
   end
 
   defp loop(st) do
-    values = values(Keyboard.state(), Lepton.Look.state())
-    {_rows, cols} = TTY.size(st.tty)
-    TTY.write(st.tty, ["\e[H\e[2J", Enum.join(lines(st.sel, values, cols), "\r\n")])
+    values = values(Keyboard.state(), Lepton.Look.state(), displays())
+    # (the display it was on may be gone)
+    st = %{st | sel: min(st.sel, length(items(values)) - 1)}
+    {_rows, cols} = size = TTY.size(st.tty)
+    lines = lines(st.sel, values, cols)
+    if st.drawn != {size, lines}, do: TTY.write(st.tty, ["\e[H\e[2J", Enum.join(lines, "\r\n")])
+    st = %{st | drawn: {size, lines}}
 
-    case key(st, TTY.read_key(st.tty), values) do
+    case key(st, TTY.read_key(st.tty, @look), values) do
       :quit ->
         0
 
@@ -73,22 +85,39 @@ defmodule Lepton.Settings do
   defp apply_change({:dark, on?}), do: Lepton.Look.set_theme(if(on?, do: :dark, else: :light))
   defp apply_change({:wallpaper, id}), do: Lepton.Look.set_wallpaper(id)
 
-  @doc false
-  # The settings shown, from Lepton.Keyboard's state and Lepton.Look's.
-  def values(kb, look \\ %{theme: :light, wallpaper: "teal"}) do
-    %{speed: Map.get(kb, :speed, 5), scroll: Map.get(kb, :scroll, :natural), caps: Map.get(kb, :caps, :lock), swap_alt: Map.get(kb, :swap_alt, false),
-      dark: look.theme == :dark, wallpaper: look.wallpaper}
+  defp apply_change({:scale, i, pct}), do: Photon.display_scale(Photon, i, pct)
+
+  # The displays whose scale can be set: those of the desktop that's running.
+  defp displays do
+    case Photon.displays(Photon) do
+      %{mode: :mirror, displays: [first | _]} -> [first]
+      %{displays: ds} -> ds
+    end
+  catch
+    :exit, _ -> []
   end
+
+  @doc false
+  # The settings shown, from Lepton.Keyboard's state, Lepton.Look's and
+  # the displays (Lepton.Photon.displays/1).
+  def values(kb, look \\ %{theme: :light, wallpaper: "teal"}, displays \\ []) do
+    %{speed: Map.get(kb, :speed, 5), scroll: Map.get(kb, :scroll, :natural), caps: Map.get(kb, :caps, :lock), swap_alt: Map.get(kb, :swap_alt, false),
+      dark: look.theme == :dark, wallpaper: look.wallpaper, displays: displays}
+  end
+
+  defp items(%{displays: ds}), do: @items ++ for({_, i} <- Enum.with_index(ds), do: {:scale, i})
 
   @doc """
   What a key does, given `values` (`values/1`): `:quit`, or `{st, change}`
   where `change` is nil or the setting to make (`{:speed, 7}`,
   `{:scroll, :traditional}`, `{:caps, :ctrl}`, `{:swap_alt, true}`,
-  `{:dark, true}`, `{:wallpaper, "dusk"}`).
+  `{:dark, true}`, `{:wallpaper, "dusk"}`, `{:scale, 0, 150}`: the first
+  display).
   """
   def key(st, k, values) do
-    item = Enum.at(@items, st.sel)
-    n = length(@items)
+    items = items(values)
+    item = Enum.at(items, st.sel)
+    n = length(items)
 
     case k do
       k when k in ["q", "ESC", "C-c", "C-g"] -> :quit
@@ -104,14 +133,25 @@ defmodule Lepton.Settings do
   end
 
   # A click on an item selects it; on the speed bar, sets the speed there;
-  # on the others, changes them.
-  defp click(st, x, i, values) when i >= 0 and i < length(@items) do
-    st = %{st | sel: i}
+  # on a scale's ◀ or ▶, a step down or up; on the others, changes them.
+  defp click(st, x, i, values) when i >= 0 do
+    st = if i < length(items(values)), do: %{st | sel: i}, else: st
 
-    case Enum.at(@items, i) do
+    case Enum.at(items(values), i) do
+      nil ->
+        {st, nil}
+
       :speed ->
         cell = x - @bar_col
         if cell in 0..9 and cell + 1 != values.speed, do: {st, {:speed, cell + 1}}, else: {st, nil}
+
+      # (◀ 150% ▶: the arrows with the space beside each)
+      {:scale, _} = item ->
+        cond do
+          x - @bar_col in 0..1 -> {st, change(item, -1, values)}
+          x - @bar_col in 6..8 -> {st, change(item, 1, values)}
+          true -> {st, nil}
+        end
 
       item ->
         {st, change(item, 1, values)}
@@ -131,6 +171,11 @@ defmodule Lepton.Settings do
   defp change(:swap_alt, _d, %{swap_alt: on?}), do: {:swap_alt, not on?}
   defp change(:dark, _d, %{dark: on?}), do: {:dark, not on?}
 
+  defp change({:scale, i}, d, %{displays: ds}) do
+    %{width: w, height: h, scale: pct} = Enum.at(ds, i)
+    if new = Scales.step(w, h, pct, d), do: {:scale, i, new}
+  end
+
   # The built-in wallpapers in turn (from a picture: the first or the last).
   defp change(:wallpaper, d, %{wallpaper: w}) do
     ids = Enum.map(Lepton.Look.wallpapers(), &elem(&1, 0))
@@ -143,14 +188,14 @@ defmodule Lepton.Settings do
   @doc false
   def lines(sel, values, cols) do
     items =
-      for {item, i} <- Enum.with_index(@items) do
+      for {item, i} <- Enum.with_index(items(values)) do
         {label, value} = row(item, values)
         text = "  " <> String.pad_trailing(label, @label_w) <> value
         if i == sel, do: "\e[7m" <> String.pad_trailing(text, max(cols, 1)) <> "\e[0m", else: text
       end
 
     ["\e[1m Settings\e[0m", "" | items] ++
-      ["", " " <> about(Enum.at(@items, sel)), "",
+      ["", " " <> about(Enum.at(items(values), sel), values), "",
        "\e[2m ↑↓: choose   ←→, Enter or a click: change   q: done   (kept at once, across reboots)\e[0m"]
   end
 
@@ -160,6 +205,20 @@ defmodule Lepton.Settings do
   defp row(:swap_alt, %{swap_alt: on?}), do: {"Swap Alt and Cmd", if(on?, do: "On (Cmd is Alt)", else: "Off")}
   defp row(:dark, %{dark: on?}), do: {"Dark mode", if(on?, do: "On", else: "Off")}
   defp row(:wallpaper, %{wallpaper: w}), do: {"Wallpaper", "◀ " <> Lepton.Look.wallpaper_name(w) <> " ▶"}
+
+  defp row({:scale, i}, %{displays: ds}) do
+    d = Enum.at(ds, i)
+    label = if length(ds) > 1, do: "Display #{i + 1} scale", else: "Display scale"
+    # (as wide whatever the number: the ▶ stays under the pointer)
+    {label, "◀ " <> String.pad_leading("#{d.scale}%", 4) <> " ▶  " <> Enum.join(Enum.reject([d.name, "#{d.width}x#{d.height}"], &is_nil/1), ", ")}
+  end
+
+  defp about({:scale, i}, %{displays: ds}) do
+    {w, h} = Enum.at(ds, i).desktop
+    "How big things are here: #{w}x#{h} fits. Sharpest at 100%, 200% and 300%."
+  end
+
+  defp about(item, _values), do: about(item)
 
   defp about(:speed), do: "How fast the pointer moves, for the mouse and the touchpad (faster on a wide display)."
   defp about(:scroll), do: "Natural: the content follows your fingers. Traditional: the wheel moves the view."

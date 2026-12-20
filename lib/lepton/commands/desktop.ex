@@ -152,7 +152,7 @@ defmodule Lepton.Commands.Desktop do
     end
   end
 
-  defcmd "settings", "the mouse's and keyboard's settings on one screen (the Start menu's Settings): pointer speed, scrolling, Caps Lock as Ctrl, Alt and Cmd swapped",
+  defcmd "settings", "the mouse's, keyboard's and displays' settings on one screen (the Start menu's Settings): pointer speed, scrolling, Caps Lock as Ctrl, Alt and Cmd swapped, how big things are",
     usage: "settings" do
     Lepton.Settings.main(args, ctx)
   end
