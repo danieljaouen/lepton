@@ -386,7 +386,7 @@ defmodule Lepton.Commands.Core do
           1
 
         not File.exists?(path) and not symlink?(path) ->
-          if opts["f"], do: status, else: (IO.err(ctx, "rm: cannot remove '#{f}': No such file || directory"); 1)
+          if opts["f"], do: status, else: (IO.err(ctx, "rm: cannot remove '#{f}': No such file or directory"); 1)
 
         File.dir?(path) && not symlink?(path) && !(opts["r"] || opts["R"]) ->
           IO.err(ctx, "rm: cannot remove '#{f}': Is a directory")

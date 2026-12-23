@@ -306,7 +306,13 @@ defmodule Lepton.Users do
     1
   end
 
-  @doc "May `ctx` write (create, change or remove) `path`? `:ok` or `{:error, :eacces}`."
+  @doc """
+  May `ctx` write (create, change or remove) `path`? `:ok` or
+  `{:error, :eacces}`. In their home and the temp folders, what is theirs,
+  and what isn't there yet in a folder that is theirs (or everyone's to
+  write), as `mkdir -p` makes as `www-data` in `/srv/site` when
+  `/srv/site` is www-data's.
+  """
   def check_write(nil, _path), do: :ok
   def check_write(%Ctx{user: "root"}, _path), do: :ok
 
@@ -319,8 +325,25 @@ defmodule Lepton.Users do
       user && Lepton.Home.locked?(user.name) && (path == user.home or String.starts_with?(path, user.home <> "/")) -> {:error, :eacces}
       Enum.any?(allowed, &(path == &1 or String.starts_with?(path, &1 <> "/"))) -> :ok
       owner(path) != nil and user != nil and owner(path) == user.uid -> :ok
+      user != nil and owner(path) == nil and new_in_own_folder?(Path.expand(path), user) -> :ok
       user != nil and String.starts_with?(path, "/media/") and drive_writable?(path, user) -> :ok
       true -> {:error, :eacces}
+    end
+  end
+
+  # Nothing at `path` yet: the nearest folder above it that is there (its
+  # link followed: one to a folder of root's leads there) is the user's, or
+  # everyone's to write. Not a link to nothing on the way, which would make
+  # its target wherever it points.
+  defp new_in_own_folder?(path, user) do
+    parent = Path.dirname(path)
+
+    with {:ok, _} <- File.lstat(path),
+         {:ok, %{type: :directory} = s} <- File.stat(path) do
+      s.uid == user.uid or Bitwise.band(s.mode, 0o002) != 0
+    else
+      {:error, :enoent} when parent != path -> not match?({:ok, _}, File.lstat(path)) and new_in_own_folder?(parent, user)
+      _ -> false
     end
   end
 

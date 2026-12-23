@@ -20,7 +20,9 @@ password hashes never, but to root), and only from inside DIR: a
 symbolic link leading out of it is refused (403). `/sub/page/` serves
 `sub/page.html` when there's no `sub/page/index.html` (the address
 stays). Hidden files (`.git`, `.env`) aren't served, but for
-`/.well-known/`, and folders aren't listed. Ports below 1024 (80,
+`/.well-known/`, and folders aren't listed. An escaped slash in the
+path (`%2F`, `%2f`) is a slash, for files, for the app behind `-x` and in
+the log; the query is kept as it came. Ports below 1024 (80,
 443) need root: `sudo httpd -p 80`. The app behind `-x` runs as itself;
 as a service it can run as the `www-data` account (`User=www-data`, see
 svc(1)).

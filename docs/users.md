@@ -8,8 +8,9 @@ summary: Your account, logging in, sudo for administration, and managing account
 # Users and sudo
 
 An installed Lepton has an account of your own, made by `lepton-install`.
-You log in to your home, `/home/NAME`. Your files are yours to change; the
-rest of the system needs root. The live ISO has no accounts, and logs in
+You log in to your home, `/home/NAME`. Your files are yours to change, and
+so are folders you own elsewhere (made yours with `sudo chown`); the rest
+of the system needs root. The live ISO has no accounts, and logs in
 `root` by itself.
 
 ## sudo
@@ -44,7 +45,9 @@ there.
 - Changing the system: `poweroff`, `mount`, `useradd`, `hostname NAME`
   and the like.
 - Changing services, packages, apps and Wi-Fi. Looking at them doesn't.
-- Writing outside your home, `/tmp` and `/var/tmp`.
+- Writing outside your home, `/tmp`, `/var/tmp` and the files and folders
+  that are yours (`sudo chown -R www-data /srv/site` lets
+  `sudo -u www-data mkdir -p /srv/site/test` work).
 
 ## Managing accounts
 

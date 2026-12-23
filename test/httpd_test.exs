@@ -330,6 +330,12 @@ defmodule Lepton.HTTPDTest do
     end
 
     assert {200, _, "Contact: x"} = get(port, "/.well-known/security.txt")
+    # (an escaped slash is a slash: no way around the hidden files either)
+    assert {200, _, "Contact: x"} = get(port, "/.well-known%2fsecurity.txt")
+    assert {200, _, "page"} = get(port, "/sub%2Fpage/")
+    assert {301, %{"location" => "/sub/page/"}, _} = get(port, "/sub%2fpage")
+    for p <- ["/%2f.git%2fconfig", "/sub%2f..%2f.env", "/%2f%2eenv"], do: assert({code, _, _} = get(port, p)) && assert(code in [403, 404], p)
+    assert HTTPD.slashes("/a%2Fb%2fc/?next=%2Fd%2f") == "/a/b/c/?next=%2Fd%2f"
     assert {404, _, _} = get(port, "/%zz")
     assert {400, _, _} = get(port, "/a%00b")
     assert HTTPD.hidden?([".well-known", "acme-challenge", "t"]) == false and HTTPD.hidden?(["a", ".b"])
@@ -381,6 +387,9 @@ defmodule Lepton.HTTPDTest do
     {200, _, body} = get(port, "/live?x=1", [{"Host", "myapp.test"}, {"X-Forwarded-For", "10.0.0.9"}])
     seen = JSON.decode!(body)
     assert seen["line"] == "GET /live?x=1 HTTP/1.1"
+    # (an escaped slash reaches the app as a slash: it sees the path httpd judged; the query as it came)
+    {200, _, body} = get(port, "/live%2fsocket%2Fx?next=%2Fhome", [{"Host", "myapp.test"}])
+    assert JSON.decode!(body)["line"] == "GET /live/socket/x?next=%2Fhome HTTP/1.1"
     assert seen["headers"]["host"] == "myapp.test"
     assert seen["headers"]["x-forwarded-for"] == "10.0.0.9, 127.0.0.1"
     assert seen["headers"]["x-forwarded-proto"] == "http"

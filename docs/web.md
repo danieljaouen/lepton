@@ -38,6 +38,10 @@ A folder's `index.html` is its page. `/sub/page/` also finds
 These are never served: anything outside the folder, hidden files (`.git`,
 `.env`), except `/.well-known/`, and lists of a folder's files.
 
+An escaped slash, `%2F`, in an address is a slash: `/docs%2Fpage/` is
+`/docs/page/`, for files and for an app behind httpd (the query is passed
+on as it came).
+
 ## Keeping it running
 
 As a [service](services.html), `httpd` starts at boot. The one that comes

@@ -397,6 +397,18 @@ defmodule Lepton.HTTPD do
     close(conn)
   end
 
+  @doc """
+  The request's path with each `%2F` (or `%2f`) in it a `/`: an escaped
+  slash is a slash, for files and for an app behind httpd alike, so both
+  (and the log, and bans) see one path. The query is kept as it came.
+  """
+  def slashes(target) do
+    case String.split(target, "?", parts: 2) do
+      [path, query] -> String.replace(path, ["%2F", "%2f"], "/") <> "?" <> query
+      [path] -> String.replace(path, ["%2F", "%2f"], "/")
+    end
+  end
+
   defp linger(conn) do
     with {:gen_tcp, sock} <- conn, do: :gen_tcp.shutdown(sock, :write)
     setopts(conn, packet: :raw)
@@ -418,8 +430,8 @@ defmodule Lepton.HTTPD do
         # site, as for any request), or * for OPTIONS; nothing else.
         path =
           case target do
-            {:abs_path, "/" <> _ = p} -> p
-            {:absoluteURI, _, _, _, "/" <> _ = p} -> p
+            {:abs_path, "/" <> _ = p} -> slashes(p)
+            {:absoluteURI, _, _, _, "/" <> _ = p} -> slashes(p)
             :* when method == :OPTIONS -> "*"
             _ -> nil
           end

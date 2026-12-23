@@ -26,6 +26,26 @@ defmodule Lepton.UsersTest do
     dir
   end
 
+  # Somewhere no one but root may write: nothing there yet, in root's
+  # folders (on the host the tests' own folders are alice's, when the
+  # tester's uid is 1000 as hers is).
+  defp not_theirs do
+    if Lepton.Sys.native?(), do: outside(), else: "/usr/lepton-outside-#{System.unique_integer([:positive])}"
+  end
+
+  # An account that owns `dir`: alice (the folder made hers) inside
+  # Lepton, where the tests run as root; on the host, the tester's uid.
+  defp owner_of(dir, alice, state) do
+    if Lepton.Sys.native?() do
+      File.chown!(dir, alice.uid)
+      "alice"
+    else
+      uid = File.stat!(dir).uid
+      File.write!(Path.join(state, "passwd"), "tester:x:#{uid}:#{uid}:Tester:/home/tester:/bin/lsh\n", [:append])
+      "tester"
+    end
+  end
+
   defp run(cmd, opts \\ []) do
     {:ok, err} = StringIO.open("")
     {out, status} = sh(cmd, Keyword.put(opts, :stderr, err))
@@ -99,6 +119,32 @@ defmodule Lepton.UsersTest do
     assert Users.check_read(ctx, Path.join(Lepton.Persist.state_dir(), "shadow")) == {:error, :eacces}
   end
 
+  # mkdir -p test as www-data in /srv/danieljaouen.com, www-data's, was
+  # refused: only what already was the user's could be written.
+  test "users make what's new in folders of their own, or everyone's; not through links out of them", %{alice: alice, state: state} do
+    dir = outside()
+    user = owner_of(dir, alice, state)
+    ctx = %Ctx{user: user, cwd: dir, env: %{}}
+
+    assert {_, "", 0} = run("mkdir -p test/a/b && touch new.txt && echo hi > test/a/b/c", user: user, cwd: dir)
+    assert File.read!(Path.join(dir, "test/a/b/c")) == "hi\n"
+    assert Users.check_write(ctx, Path.join(dir, "x/y/z")) == :ok
+
+    # (not through a link to root's folder, nor one to nothing; not in a folder of root's)
+    File.ln_s!("/etc", Path.join(dir, "etc"))
+    File.ln_s!("/etc/not-there", Path.join(dir, "dangling"))
+    for p <- ["etc/new", "etc/a/b", "dangling/x"], do: assert(Users.check_write(ctx, Path.join(dir, p)) == {:error, :eacces}, p)
+    assert Users.check_write(ctx, "/etc/lepton-new") == {:error, :eacces}
+
+    # (a folder everyone may write in)
+    open = Path.join(dir, "open")
+    File.mkdir!(open)
+    File.chmod!(open, 0o777)
+    if Lepton.Sys.native?(), do: File.chown!(open, 0)
+    alice_ctx = Users.as(%Ctx{env: %{}}, alice)
+    assert Users.check_write(alice_ctx, Path.join(open, "new")) == :ok
+  end
+
   # neofetch's first line and ssh-keygen's default comment were root@HOST
   # for every account.
   test "neofetch and a new key's comment name the account: alice@host, root@host", %{homes: homes} do
@@ -113,7 +159,7 @@ defmodule Lepton.UsersTest do
   end
 
   test "commands as a user: identity, refusals, file permissions" do
-    dir = outside()
+    dir = not_theirs()
     assert {"alice\n", _, 0} = run("whoami", user: "alice")
     assert {"uid=1000(alice) gid=1000(alice) groups=1000(alice),27(sudo)\n", _, 0} = run("id", user: "alice")
     # The USER variable is not who you are.
