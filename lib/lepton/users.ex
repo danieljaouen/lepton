@@ -312,22 +312,68 @@ defmodule Lepton.Users do
   and what isn't there yet in a folder that is theirs (or everyone's to
   write), as `mkdir -p` makes as `www-data` in `/srv/site` when
   `/srv/site` is www-data's.
+
+  Judged where the write lands, with the links on the way followed: a
+  link in the home to `/etc` doesn't make `/etc` the user's. With
+  `link: true`, for what acts on a link itself (`rm`, `mv`, `ln`), the
+  last part's link isn't followed (only those in the folders above it),
+  and anything in a folder of the user's may be removed or replaced.
   """
-  def check_write(nil, _path), do: :ok
-  def check_write(%Ctx{user: "root"}, _path), do: :ok
+  def check_write(ctx, path, opts \\ [])
+  def check_write(nil, _path, _opts), do: :ok
+  def check_write(%Ctx{user: "root"}, _path, _opts), do: :ok
 
-  def check_write(ctx, path) do
+  def check_write(ctx, path, opts) do
     user = lookup(ctx.user)
-    allowed = [user && user.home, "/tmp", "/var/tmp", "/dev/null"] |> Enum.reject(&is_nil/1)
+    allowed = [user && user.home, "/tmp", "/var/tmp", "/dev/null"] |> Enum.reject(&is_nil/1) |> Enum.map(&resolved(&1, true))
+    home = user && resolved(user.home, true)
 
+    case resolved(path, !opts[:link]) do
+      nil -> {:error, :eacces}
+      # (removing or renaming what is in a folder of one's own, whoever's it is, as on Unix)
+      path -> if opts[:link] && user && own_folder?(Path.dirname(path), user), do: :ok, else: writable(user, home, allowed, path)
+    end
+  end
+
+  defp own_folder?(dir, user), do: match?({:ok, %{type: :directory, uid: uid}} when uid == user.uid, File.lstat(dir))
+
+  defp writable(user, home, allowed, path) do
     cond do
       # (a locked encrypted home is an empty folder: what is written there would be hidden once it opens)
-      user && Lepton.Home.locked?(user.name) && (path == user.home or String.starts_with?(path, user.home <> "/")) -> {:error, :eacces}
+      user && Lepton.Home.locked?(user.name) && (path == home or String.starts_with?(path, home <> "/")) -> {:error, :eacces}
       Enum.any?(allowed, &(path == &1 or String.starts_with?(path, &1 <> "/"))) -> :ok
       owner(path) != nil and user != nil and owner(path) == user.uid -> :ok
-      user != nil and owner(path) == nil and new_in_own_folder?(Path.expand(path), user) -> :ok
+      user != nil and owner(path) == nil and new_in_own_folder?(path, user) -> :ok
       user != nil and String.starts_with?(path, "/media/") and drive_writable?(path, user) -> :ok
       true -> {:error, :eacces}
+    end
+  end
+
+  @doc """
+  `path`, made absolute, with every symbolic link in it followed, as far
+  as there is anything (a link to nothing: where it points); with `last?`
+  false, all but a link at its end. nil for a loop.
+  """
+  def resolved(path, last? \\ true) do
+    path = Path.expand(path)
+
+    cond do
+      last? -> follow(Path.split(path), "/", 0)
+      path == "/" -> "/"
+      true -> with dir when dir != nil <- follow(Path.split(Path.dirname(path)), "/", 0), do: Path.join(dir, Path.basename(path))
+    end
+  end
+
+  defp follow(_parts, _acc, 40), do: nil
+  defp follow([], acc, _n), do: acc
+  defp follow(["/" | rest], _acc, n), do: follow(rest, "/", n)
+
+  defp follow([part | rest], acc, n) do
+    p = Path.join(acc, part)
+
+    case File.read_link(p) do
+      {:ok, target} -> follow(Path.split(Path.expand(target, acc)) ++ rest, "/", n + 1)
+      _ -> follow(rest, p, n)
     end
   end
 
@@ -375,7 +421,8 @@ defmodule Lepton.Users do
   above it is made `ctx`'s user's. Returns what `fun` returns.
   """
   def own_new(ctx, path, fun) do
-    first_new = first_missing(Path.expand(path))
+    # (where it lands: through a link, its target)
+    first_new = first_missing(resolved(path) || Path.expand(path))
     result = fun.()
     if first_new && match?({:ok, _}, File.lstat(first_new)), do: give(ctx, first_new, :all)
     result

@@ -365,7 +365,7 @@ defmodule Lepton.Commands.Core do
     Enum.reduce(args, 0, fn d, status ->
       path = Ctx.path(ctx, d)
 
-      case with(:ok <- Lepton.Users.check_write(ctx, path), do: File.rmdir(path)) do
+      case with(:ok <- Lepton.Users.check_write(ctx, path, link: true), do: File.rmdir(path)) do
         :ok -> status
         {:error, r} ->
           IO.err(ctx, "rmdir: failed to remove '#{d}': #{:file.format_error(r)}")
@@ -392,7 +392,8 @@ defmodule Lepton.Commands.Core do
           IO.err(ctx, "rm: cannot remove '#{f}': Is a directory")
           1
 
-        Lepton.Users.check_write(ctx, path) != :ok ->
+        # (a link is removed, not what it leads to)
+        Lepton.Users.check_write(ctx, path, link: true) != :ok ->
           IO.err(ctx, "rm: cannot remove '#{f}': permission denied")
           1
 
@@ -457,7 +458,7 @@ defmodule Lepton.Commands.Core do
         checks = if name == "mv", do: [src_path, target], else: [target]
 
         result =
-          if Enum.all?(checks, &(Lepton.Users.check_write(ctx, &1) == :ok)), do: Lepton.Users.own_new(ctx, target, fn -> fun.(src_path, target) end), else: {:error, :eacces}
+          if Enum.all?(checks, &(Lepton.Users.check_write(ctx, &1, link: name == "mv") == :ok)), do: Lepton.Users.own_new(ctx, target, fn -> fun.(src_path, target) end), else: {:error, :eacces}
 
         case result do
           :ok ->
@@ -485,7 +486,7 @@ defmodule Lepton.Commands.Core do
         link_path = Ctx.path(ctx, link)
 
         result =
-          with :ok <- Lepton.Users.check_write(ctx, link_path) do
+          with :ok <- Lepton.Users.check_write(ctx, link_path, link: true) do
             if opts["f"], do: File.rm(link_path)
             # A symbolic link is the user's; a hard link is the file it links (whose owner stays).
             if opts["s"], do: Lepton.Users.own_new(ctx, link_path, fn -> File.ln_s(target, link_path) end), else: File.ln(Ctx.path(ctx, target), link_path)

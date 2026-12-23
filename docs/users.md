@@ -49,6 +49,10 @@ there.
   that are yours (`sudo chown -R www-data /srv/site` lets
   `sudo -u www-data mkdir -p /srv/site/test` work).
 
+What you write goes where links lead: a link in your home to `/etc`
+doesn't let you write in `/etc`. A link itself is yours to remove or
+replace.
+
 ## Managing accounts
 
 ```sh

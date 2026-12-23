@@ -214,7 +214,8 @@ defmodule Lepton.Rsync.Session do
     end
   end
 
-  defp writable?(s, path), do: Lepton.Users.check_write(s.ctx, path) == :ok
+  # (rsync replaces and removes what is at `path`, a link itself: the links above it are followed)
+  defp writable?(s, path), do: Lepton.Users.check_write(s.ctx, path, link: true) == :ok
 
   # Needs sending? (rsync's quick check: size and modification time)
   defp stale?(s, e, path) do

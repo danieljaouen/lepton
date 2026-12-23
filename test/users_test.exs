@@ -145,6 +145,41 @@ defmodule Lepton.UsersTest do
     assert Users.check_write(alice_ctx, Path.join(open, "new")) == :ok
   end
 
+  # A link in a folder of one's own (the home, /tmp) to root's /etc made
+  # /etc writable: `echo x > ~/etc/hosts` wrote /etc/hosts.
+  test "writes go where links lead: not through one to a folder or file of root's; removing a link is the link's", %{alice: alice, state: state} do
+    dir = outside()
+    user = owner_of(dir, alice, state)
+    ctx = %Ctx{user: user, cwd: dir, env: %{}}
+    tmp = "/tmp/lepton-link-#{System.unique_integer([:positive])}"
+    on_exit(fn -> File.rm(tmp) end)
+    File.ln_s!("/etc", tmp)
+    File.ln_s!("/etc", Path.join(dir, "etc"))
+    File.ln_s!("/etc/hostname", Path.join(dir, "hostname"))
+    File.ln_s!("/etc/lepton-not-there", Path.join(dir, "nowhere"))
+    File.ln_s!(Path.join(dir, "loop"), Path.join(dir, "loop"))
+    File.write!(Path.join(dir, "mine.txt"), "mine")
+    if Lepton.Sys.native?(), do: File.chown!(Path.join(dir, "mine.txt"), alice.uid)
+    File.ln_s!("mine.txt", Path.join(dir, "to-mine"))
+
+    for p <- [Path.join(tmp, "hosts"), Path.join(tmp, "new"), Path.join(dir, "etc/hosts"), Path.join(dir, "hostname"), Path.join(dir, "nowhere"), Path.join(dir, "loop")] do
+      assert Users.check_write(ctx, p) == {:error, :eacces}, p
+    end
+    assert {_, err, 1} = run("echo x > nowhere", user: user, cwd: dir)
+    assert err =~ "permission denied"
+    refute File.exists?("/etc/lepton-not-there")
+
+    # (through a link to what is theirs, as ever; the links themselves are theirs to remove or replace)
+    assert {_, "", 0} = run("echo more >> to-mine", user: user, cwd: dir)
+    assert File.read!(Path.join(dir, "mine.txt")) == "minemore\n"
+    assert Users.check_write(ctx, Path.join(dir, "etc"), link: true) == :ok
+    assert Users.check_write(ctx, Path.join(dir, "etc/hosts"), link: true) == {:error, :eacces}
+    assert {_, "", 0} = run("rm etc nowhere && mv hostname host-link && ln -sf /etc/passwd host-link", user: user, cwd: dir)
+    refute match?({:ok, _}, File.lstat(Path.join(dir, "etc"))) or match?({:ok, _}, File.lstat(Path.join(dir, "nowhere")))
+    assert File.read_link!(Path.join(dir, "host-link")) == "/etc/passwd" and File.dir?("/etc")
+    assert Users.resolved(Path.join(dir, "to-mine")) == Users.resolved(Path.join(dir, "mine.txt"))
+  end
+
   # neofetch's first line and ssh-keygen's default comment were root@HOST
   # for every account.
   test "neofetch and a new key's comment name the account: alice@host, root@host", %{homes: homes} do
