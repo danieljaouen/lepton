@@ -365,7 +365,7 @@ lib/lepton/            the operating system
 lib/lepton_build/      image and docs build tooling (not shipped in the image)
 lib/mix/tasks/         mix lepton.iso | qemu | shell | publish | official | docs
 docs/                  the user guides (Markdown; published to trylepton.app/docs)
-  tutorial/            the Tutorial in 28 more languages (LANG.md; kept in step by test/docs_test.exs)
+  tutorial/            the Tutorial in 30 more languages (LANG.md; kept in step by test/docs_test.exs)
 man/                   a manual page per command (Markdown; compiled into man, published with the docs)
 rootfs/etc/            /etc files (lshrc, motd, hostname, lepton/services, ssh/ssh_known_hosts, ...)
 rootfs/usr/share/      the Terminus console fonts Photon draws text with, and Unifont's glyphs (tools/unifont.exs)
