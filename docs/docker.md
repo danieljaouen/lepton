@@ -26,6 +26,11 @@ docker build -t myapp .
 Images need an `arm64` build. The official ones, and most others, have
 one.
 
+A port that `-p` publishes is open to other machines even while the
+[firewall](firewall.html) is on: Docker forwards it to the container,
+which the firewall doesn't filter. To publish it to this machine only,
+give the loopback address: `-p 127.0.0.1:8080:80`.
+
 Root and the members of the `sudo` group may use Docker. It gives them
 root's rights, which they have already.
 

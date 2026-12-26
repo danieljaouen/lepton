@@ -47,7 +47,8 @@ PostgreSQL's other tools are there too.
 
 ## Connecting your app
 
-PostgreSQL listens on `localhost:5432`, for this machine only. The
+PostgreSQL listens on `localhost:5432`, for this machine only
+(`127.0.0.1` and `[::1]`, IPv6's `127.0.0.1`). The
 `postgres` role's password is `postgres`, as a new
 [Phoenix](phoenix.html) app expects. In the shell, no password is asked.
 

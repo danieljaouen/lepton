@@ -114,6 +114,10 @@ defmodule LeptonBuild.Image do
     macvlan ipvlan vxlan
   )
 
+  # The firewall (Lepton.Firewall): nftables and its conntrack expression
+  # (with their dependencies), loaded when it starts.
+  @firewall_modules ~w(nf_tables nft_ct nf_conntrack)
+
   # A VPN (Lepton.VPN): WireGuard, loaded when one connects.
   @vpn_modules ~w(wireguard)
 
@@ -656,7 +660,7 @@ defmodule LeptonBuild.Image do
     root = modules_root(src, kver)
 
     deps = module_deps(root)
-    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @input_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules ++ @container_modules ++ @vpn_modules)
+    wanted = module_closure(root, @kernel_modules ++ @usb_modules ++ @touchpad_modules ++ @input_modules ++ @storage_modules ++ @sound_modules ++ @bluetooth_modules ++ @wifi_modules ++ @container_modules ++ @firewall_modules ++ @vpn_modules)
     shipped = MapSet.new(wanted, &module_name/1)
 
     # Aliases of the shipped modules only, for loading drivers by hardware

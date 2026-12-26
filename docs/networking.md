@@ -68,6 +68,7 @@ To give a name an address of your own, add it to `/etc/hosts`. Don't edit
 
 - [Proxies](proxy.html) and [VPN](vpn.html)
 - [SSH](ssh.html), to log in to other machines
+- [The firewall](firewall.html), to choose which ports other machines can reach
 - [The web server](web.html)
 - [Post-quantum encryption](post-quantum.html) {#post-quantum-encryption}
 

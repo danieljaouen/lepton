@@ -59,7 +59,8 @@ Trackers and other people downloading the same files see your address. A
 only in part: UDP trackers and the DHT, BitTorrent's shared directory, are
 reached directly.
 
-Others can connect to you on port 6881. Behind a router they can't, but
-downloading works the same.
+Others can connect to you on port 6881. Behind a router they can't, nor
+while the [firewall](firewall.html) is on unless you allow the ports
+(`sudo firewall allow 6881-6889`), but downloading works the same.
 
 <!-- commands: torrent -->

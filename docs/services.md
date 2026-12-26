@@ -96,6 +96,7 @@ sudo chown -R www-data /srv/myapp
 | `ntpd` | [the clock and time zone](time.html) | yes |
 | `cups` | [printing](printing.html) | yes |
 | `sshd` | [the SSH server](ssh-server.html) | no |
+| `firewall` | [the firewall](firewall.html): other machines reach only the ports allowed | no |
 | `httpd` | [the web server](web.html), on `/root/public` and port 8080 | no |
 | `postgresql` | [PostgreSQL](postgresql.html), once set up | no |
 | `hello` | says hello every two seconds, to try things with | no |

@@ -36,7 +36,8 @@ keys, never passwords.
    The first time, compare the fingerprint with the one in the log.
 
 To use another port, run `sudo svc edit sshd` and change the command to
-`sshd -p 2222`. To turn it off, `sudo svc disable --now sshd`.
+`sshd -p 2222`. If the [firewall](firewall.html) is on, allow that port
+too: `sudo firewall allow 2222`. It allows port 22 from the start. To turn it off, `sudo svc disable --now sshd`.
 
 ## In UTM
 

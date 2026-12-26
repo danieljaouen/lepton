@@ -1346,6 +1346,136 @@ defmodule Lepton.Commands.Network do
   defp vpn_endpoint({ip, port}), do: "#{Lepton.Net.DNS.format(ip)}:#{port}"
   defp vpn_endpoint(nil), do: "(no address yet)"
 
+  # -- firewall ---------------------------------------------------------------------------------
+
+  @firewall_usage "usage: firewall [status] | allow PORT[/udp]... | deny PORT[/udp]... | rules | server"
+
+  defcmd "firewall", "turn away connections from other machines but to the ports you allow (off until you turn it on)",
+    usage: "firewall [status] | allow PORT[/udp]... | deny PORT[/udp]... | rules | server" do
+    firewall(args, ctx)
+  end
+
+  defp firewall([cmd | _], ctx) when cmd in ~w(allow deny server) and ctx.user != "root", do: Lepton.Users.denied(ctx, "firewall #{cmd}")
+
+  defp firewall(args, ctx) when args in [[], ["status"]] do
+    alias Lepton.Firewall
+
+    on? = Firewall.running?() or Lepton.Firewall.Nft.table?() == true
+    allowed = Firewall.allowed()
+    svc = Lepton.Services.status("firewall")
+    state = if is_map(svc), do: svc.state, else: :inactive
+    boot = if Lepton.Services.enabled?("firewall"), do: "starts at boot", else: "not started at boot"
+
+    if on? do
+      IO.puts(ctx, "Firewall: on. Other machines can connect only to the ports allowed.")
+    else
+      IO.puts(ctx, "Firewall: off. Other machines can connect to every port a program listens on.")
+    end
+
+    IO.puts(ctx, "  service:  firewall, #{state}, #{boot}")
+    IO.puts(ctx, "  allowed:  #{Firewall.describe(allowed)}#{if on?, do: "", else: " (once it's on)"}")
+    IO.puts(ctx, "  always:   answers to this machine's own connections, itself (loopback), ICMP (ping), DHCP, mDNS answers")
+
+    listening = Firewall.listening()
+    owners = if listening == [], do: %{}, else: Lepton.Net.Sockets.owners()
+
+    if listening == [] do
+      IO.puts(ctx, "No program listens for other machines.")
+    else
+      IO.puts(ctx, "Listening for other machines:")
+
+      for l <- listening do
+        who = l.inodes |> Enum.find_value(&(case owners[&1] do
+          [{name, _pid, _fd} | _] -> name
+          _ -> nil
+        end)) || "?"
+
+        port = "#{l.port}/#{l.proto}"
+        spec = if l.proto == :udp, do: port, else: "#{l.port}"
+
+        verdict =
+          cond do
+            Firewall.covers?(allowed, l.proto, l.port) -> if on?, do: "let in", else: "open (and allowed)"
+            on? -> "turned away (sudo firewall allow #{spec} lets them in)"
+            true -> "open (turned away once it's on, unless you allow it: sudo firewall allow #{spec})"
+          end
+
+        IO.puts(ctx, "  " <> String.pad_trailing(port, 12) <> String.pad_trailing(who, 12) <> verdict)
+      end
+    end
+
+    unless on?, do: IO.puts(ctx, "Turn it on with: sudo svc enable --now firewall (now and at every boot)")
+    if on?, do: 0, else: 3
+  end
+
+  defp firewall([cmd | specs], ctx) when cmd in ~w(allow deny) do
+    alias Lepton.Firewall
+
+    parsed = Enum.map(specs, &Firewall.parse/1)
+
+    case {specs, Enum.find(parsed, &match?({:error, _}, &1))} do
+      {[], _} ->
+        IO.err(ctx, @firewall_usage)
+        2
+
+      {_, {:error, why}} ->
+        IO.err(ctx, "firewall: #{why}")
+        2
+
+      _ ->
+        specs = Enum.map(parsed, &elem(&1, 1))
+        result = if cmd == "allow", do: Firewall.allow(specs), else: Firewall.deny(specs)
+        on? = Firewall.running?()
+
+        case {cmd, result} do
+          {_, {:error, why}} ->
+            IO.err(ctx, "firewall: #{why}")
+            1
+
+          {"allow", {:ok, added, already}} ->
+            if already != [], do: IO.puts(ctx, "Already allowed: #{Firewall.describe(already)}.")
+
+            if added != [] do
+              IO.puts(ctx, "Allowed: #{Firewall.describe(added)}. " <>
+                if(on?, do: "Other machines can connect to it now.", else: "(The firewall is off: sudo svc enable --now firewall turns it on.)"))
+            end
+
+            0
+
+          {"deny", {:ok, removed, absent}} ->
+            if absent != [], do: IO.puts(ctx, "Not allowed already: #{Firewall.describe(absent)}.")
+
+            if removed != [] do
+              IO.puts(ctx, "No longer allowed: #{Firewall.describe(removed)}. " <>
+                if(on?, do: "New connections from other machines are turned away now (those open stay open).",
+                  else: "(The firewall is off: sudo svc enable --now firewall turns it on.)"))
+            end
+
+            0
+        end
+    end
+  end
+
+  defp firewall(["rules"], ctx) do
+    alias Lepton.Firewall
+
+    unless Firewall.running?(), do: IO.puts(ctx, "# The firewall is off; when it's on, these are its rules:")
+    IO.write(ctx, Firewall.ruleset_text(Firewall.allowed()))
+    0
+  end
+
+  defp firewall(["server"], ctx) do
+    case Lepton.Firewall.serve(&IO.write(ctx, &1)) do
+      {:error, why} -> IO.err(ctx, "firewall: #{why}"); 1
+      _ -> 0
+    end
+  end
+
+  defp firewall(_, ctx) do
+    IO.err(ctx, @firewall_usage)
+    2
+  end
+
   defcmd "nc", "connect to a TCP port and pass standard input and output (netcat), optionally through a proxy",
     usage: "nc [-x PROXY[:PORT]] [-X 4|5|connect] [-w SECONDS] [-z] [-v] HOST PORT" do
     {opts, operands} = getopt(args, "x:X:w:zvN")

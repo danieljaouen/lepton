@@ -53,6 +53,9 @@ sudo svc edit httpd            # ExecStart=httpd -f /etc/lepton/httpd.toml
 sudo svc enable --now httpd
 ```
 
+If the [firewall](firewall.html) is on, let other machines reach it:
+`sudo firewall allow 80 443` (or the ports you chose).
+
 ## The config file
 
 Each `[site.NAME]` has a `host` and one of `root` (files), `proxy` (an

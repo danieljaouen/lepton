@@ -1,0 +1,12 @@
+# Lepton's firewall (see: firewall): other machines can connect only to
+# the ports allowed, 22 (SSH) at first. Off until you turn it on:
+#   sudo svc enable --now firewall     (now and at every boot)
+#   sudo firewall allow 80             (a web server too)
+# Stopping it turns the firewall off.
+[Unit]
+Description=Firewall: other machines reach only the ports allowed (firewall status)
+
+[Service]
+ExecStart=firewall server
+Restart=on-failure
+RestartSec=2
