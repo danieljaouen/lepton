@@ -183,10 +183,27 @@ defmodule Lepton.Net.Sockets do
     end
   end
 
+  @doc """
+  Show the sockets of `group`'s processes (a process and those under it,
+  such as OTP's SSH daemon, which runs in OTP's supervision tree rather
+  than under whoever started it) as `owner`'s, until `unclaim/1`.
+  """
+  def claim(group, owner \\ self()), do: :persistent_term.put({__MODULE__, :claims}, Map.put(claims(), group, owner))
+
+  def unclaim(group) do
+    claims = claims()
+    if Map.has_key?(claims, group), do: :persistent_term.put({__MODULE__, :claims}, Map.delete(claims, group))
+    :ok
+  end
+
+  defp claims, do: :persistent_term.get({__MODULE__, :claims}, %{})
+
   # An Erlang process -> the Lepton process it runs for ({cmd, lepton pid}),
-  # else its registered name (or an ancestor's) and no PID.
+  # else its registered name (or an ancestor's) and no PID. (A process
+  # claimed, or one of its ancestors, runs for its claimer.)
   defp describe(pid) do
-    chain = [pid | ancestors(pid)]
+    claims = claims()
+    chain = Enum.flat_map([pid | ancestors(pid)], &(if claimer = claims[&1], do: [claimer, &1], else: [&1]))
 
     case Enum.find_value(chain, &(is_pid(&1) && Proc.lookup_beam(&1))) do
       %{cmd: cmd, pid: lpid} ->
@@ -205,7 +222,7 @@ defmodule Lepton.Net.Sockets do
     end
   end
 
-  defp registered(a) when is_atom(a), do: a |> inspect() |> String.replace_prefix("Elixir.", "")
+  defp registered(a) when is_atom(a), do: a |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
 
   defp registered(pid) when is_pid(pid) do
     case safe(fn -> Process.info(pid, :registered_name) end) do

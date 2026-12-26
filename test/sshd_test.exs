@@ -163,6 +163,31 @@ defmodule Lepton.SSHDTest do
     assert Enum.any?(1..50, fn _ -> free.() || (Process.sleep(100) && false) end)
   end
 
+  # (Linux: /proc) OTP's daemon runs in OTP's tree (sshd_sup): its socket
+  # is shown as its starter's, as ss -p and firewall show it.
+  @tag :native
+  test "the daemon's socket belongs to the process that started it, not to OTP's sshd_sup", ctx do
+    me = self()
+
+    owner =
+      spawn(fn ->
+        Process.register(self(), :sshd_claim_test)
+        {:ok, d} = SSHD.start(0, host_key: Path.join(ctx.state, "ssh/ssh_host_ed25519_key"), home: &Path.join(ctx.homes, &1.name))
+        SSHD.bind_to(d)
+        {:ok, info} = :ssh.daemon_info(d)
+        send(me, {:port, info[:port]})
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive {:port, port}, 5000
+    alias Lepton.Net.Sockets
+    inode = Enum.find_value(Sockets.list([:tcp]), &(&1.local_port == port and &1.state == "LISTEN" and &1.inode))
+    assert [{"sshd_claim_test", nil, _fd}] = Sockets.owners()[inode]
+    # (the claim goes with the starter)
+    Process.exit(owner, :kill)
+    claimed = fn -> owner in Map.values(:persistent_term.get({Sockets, :claims}, %{})) end
+    assert Enum.any?(1..50, fn _ -> not claimed.() || (Process.sleep(100) && false) end)
+  end
   test "keepalives both ways: a quiet session isn't dropped on the way (UTM's NAT)", ctx do
     assert {:options, o} = :ssh.daemon_info(ctx.daemon, :options)
     assert o[:alive] == %{count_max: 4, interval: 30_000}

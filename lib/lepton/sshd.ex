@@ -105,14 +105,20 @@ defmodule Lepton.SSHD do
   linked to whoever started it: the sshd service's process, killed
   rather than asked to stop (its tree killed when the process it ran in
   ended first), left the daemon listening, and every start after it then
-  found port 22 taken (`eaddrinuse`) until Lepton restarted.
+  found port 22 taken (`eaddrinuse`) until Lepton restarted. Its
+  sockets show as `owner`'s (`ss -p`, `firewall`: `sshd`, not OTP's
+  `sshd_sup`).
   """
   def bind_to(daemon, owner \\ self()) do
+    Lepton.Net.Sockets.claim(daemon, owner)
+
     spawn(fn ->
       ref = Process.monitor(owner)
 
       receive do
-        {:DOWN, ^ref, :process, _, _} -> :ssh.stop_daemon(daemon)
+        {:DOWN, ^ref, :process, _, _} ->
+          :ssh.stop_daemon(daemon)
+          Lepton.Net.Sockets.unclaim(daemon)
       end
     end)
 
