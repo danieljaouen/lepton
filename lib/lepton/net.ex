@@ -48,6 +48,13 @@ defmodule Lepton.Net do
       # Let unprivileged-style ICMP echo sockets work for `ping`.
       File.write("/proc/sys/net/ipv4/ping_group_range", "0 2147483647")
       Netlink.link_up("lo")
+      # Connections tracked from the start, for a firewall turned on later
+      # (Lepton.Firewall.track/0)
+      case Lepton.Firewall.track() do
+        :ok -> :ok
+        err -> Logger.warning("net: connection tracking: #{inspect(err)}")
+      end
+
       # (servers of your own, at once: before any network is up)
       Lepton.Net.DNS.apply()
       wait_for_ethernet(30)

@@ -62,7 +62,9 @@ The rules are one nftables table, `inet lepton` (IPv4 and IPv6), whose
 kernel over netlink, as `nft` does, in one transaction: a change of
 ports never leaves the firewall half made. The table belongs to the
 `firewall server` process: when the service stops, however it stops,
-the kernel removes it, and the firewall is off.
+the kernel removes it, and the firewall is off. Connections are
+tracked from boot (a table of their own, `inet lepton-track`, that
+decides nothing), so the firewall, once on, knows those already open.
 
 A port that a program listens on is not opened by itself: allow it
 (`sudo firewall allow 80 443` for a web server on the usual ports).

@@ -170,6 +170,33 @@ defmodule Lepton.Firewall do
       Enum.join(lines) <> "\t}\n}\n"
   end
 
+  # -- connection tracking from boot -------------------------------------------------------------------
+
+  @track_table "lepton-track"
+  def track_table, do: @track_table
+
+  @doc """
+  Have the kernel track connections from now on, firewall on or not
+  (at boot, before any network is up). Conntrack runs only while a rule
+  uses it: without this, a firewall turned on later wouldn't know the
+  connections already open (Firefox's QUIC ones, say), and turned away
+  what came back on them until the program sent again. A table of its
+  own, `inet lepton-track`, whose one rule reads a packet's conntrack
+  state and decides nothing (its chain accepts everything). `:ok` or
+  `{:error, why}`.
+  """
+  def track do
+    for m <- @modules, do: Lepton.Kmod.modprobe(m)
+
+    with {:ok, sock} <- Nft.open() do
+      try do
+        Nft.apply(sock, [Nft.ct_state([:established])], table: @track_table, owner: false, policy: :accept)
+      after
+        :socket.close(sock)
+      end
+    end
+  end
+
   # -- the service ----------------------------------------------------------------------------------
 
   @doc """
@@ -457,23 +484,28 @@ defmodule Lepton.Firewall.Nft do
   The batch that makes the table anew with `rules` (`[{text, exprs}]` or
   `[exprs]`): `{binary, seqs}`, the sequence numbers that must be
   acknowledged. (Adding the table first, without flags, makes the
-  delete that follows work whether or not it was there.)
+  delete that follows work whether or not it was there.) `opts`:
+  `table:` (`"lepton"`), `owner: false` (a table that stays when the
+  socket closes), `policy: :accept` (the chain's; `:drop` by default).
   """
-  def batch(rules, first_seq \\ 1) do
-    name = str(1, @table)
+  def batch(rules, first_seq \\ 1, opts \\ []) do
+    table = Keyword.get(opts, :table, @table)
+    name = str(1, table)
     hook = nest(4, u32(1, 1) <> u32(2, 0))
-    chain = str(1, @table) <> str(3, @chain) <> hook <> u32(5, 0) <> str(7, "filter")
+    policy = if Keyword.get(opts, :policy, :drop) == :accept, do: 1, else: 0
+    chain = str(1, table) <> str(3, @chain) <> hook <> u32(5, policy) <> str(7, "filter")
+    flags = if Keyword.get(opts, :owner, true), do: u32(2, @owner_flag), else: <<>>
 
     msgs =
       [
         {@newtable, @create, name},
         {@deltable, 0, name},
-        {@newtable, @create, name <> u32(2, @owner_flag)},
+        {@newtable, @create, name <> flags},
         {@newchain, @create, chain}
       ] ++
         for rule <- rules do
           exprs = if is_tuple(rule), do: elem(rule, 1), else: rule
-          {@newrule, @create ||| @append, str(1, @table) <> str(2, @chain) <> nest(4, Enum.map_join(exprs, &expr/1))}
+          {@newrule, @create ||| @append, str(1, table) <> str(2, @chain) <> nest(4, Enum.map_join(exprs, &expr/1))}
         end
 
     numbered = Enum.with_index(msgs, first_seq + 1)
@@ -537,9 +569,9 @@ defmodule Lepton.Firewall.Nft do
   Make the table anew with `rules` through `sock` (which then owns it):
   `:ok`, or `{:error, {:netlink, errno}}` (nothing changed), `{:error, why}`.
   """
-  def apply(sock, rules) do
+  def apply(sock, rules, opts \\ []) do
     seq0 = :erlang.unique_integer([:positive]) &&& 0xFFFFFF
-    {data, seqs} = batch(rules, seq0)
+    {data, seqs} = batch(rules, seq0, opts)
 
     with :ok <- :socket.send(sock, data) do
       await(sock, MapSet.new(seqs), nil)
@@ -575,8 +607,8 @@ defmodule Lepton.Firewall.Nft do
   end
 
   @doc "Is the table there (the firewall on)? `true`, `false`, or `nil` when the kernel can't be asked."
-  def table? do
-    case request(@gettable, 0, str(1, @table)) do
+  def table?(name \\ @table) do
+    case request(@gettable, 0, str(1, name)) do
       {:ok, _} -> true
       {:error, {:netlink, 2}} -> false
       _ -> nil

@@ -133,6 +133,19 @@ defmodule Lepton.FirewallTest do
     assert Nft.attrs(verdict) == [{1, <<1::32>>}]
   end
 
+  test "tracking from boot: a table of its own, without the owner flag, whose chain accepts" do
+    {data, _} = Nft.batch([Nft.ct_state([:established])], 1, table: "lepton-track", owner: false, policy: :accept)
+    [_, _, _, t2, chain, rule, _] = Nft.messages(data)
+    {0x0A00, _, _, <<1, 0, 0::16, ta::binary>>} = t2
+    assert Nft.attrs(ta) == [{1, "lepton-track\0"}]
+    {0x0A03, _, _, <<1, 0, 0::16, ca::binary>>} = chain
+    assert {5, <<1::32>>} in Nft.attrs(ca) and {1, "lepton-track\0"} in Nft.attrs(ca)
+    {0x0A06, _, _, <<1, 0, 0::16, ra::binary>>} = rule
+    {4, list} = ra |> Nft.attrs() |> List.keyfind(4, 0)
+    # (a match and no verdict: it decides nothing)
+    assert (for {1, e} <- Nft.attrs(list), do: e |> Nft.attrs() |> List.keyfind(1, 0) |> elem(1)) == ["ct\0", "bitwise\0", "cmp\0"]
+  end
+
   test "listening for other machines: TCP listeners and UDP below the ephemeral ports, not loopback" do
     s = fn netid, state, local, port, inode -> %{netid: netid, state: state, local: local, local_port: port, peer_port: 0, inode: inode} end
 
@@ -283,6 +296,38 @@ defmodule Lepton.FirewallTest do
       assert Enum.any?(1..50, fn _ -> Nft.rule_count() == {:ok, plain} || (Process.sleep(100) && false) end)
     after
       Process.exit(server, :kill)
+      Process.sleep(200)
+    end
+  end
+  # (Lepton tracks connections from boot: Lepton.Net runs Firewall.track/0)
+  @tag :native
+  test "nftables: a connection under way before the firewall comes on goes on" do
+    assert Nft.table?("lepton-track") == true
+    assert Firewall.track() == :ok
+    {:ok, server} = :gen_udp.open(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, sport} = :inet.port(server)
+    {:ok, client} = :gen_udp.open(0, [:binary, ip: {0, 0, 0, 0}, active: false])
+    :ok = :gen_udp.send(client, {127, 0, 0, 1}, sport, "request")
+    {:ok, {cip, cport, _}} = :gen_udp.recv(server, 0, 1000)
+    test = self()
+
+    owner =
+      spawn(fn ->
+        {:ok, sock} = Nft.open()
+        send(test, {:applied, Nft.apply(sock, Firewall.rules([{:udp, sport, sport}], lo: false))})
+        receive do: (:stop -> :ok)
+      end)
+
+    try do
+      assert_receive {:applied, :ok}, 5000
+      # the server answers after the firewall came on, the client silent meanwhile
+      :ok = :gen_udp.send(server, cip, cport, "answer")
+      assert {:ok, {_, _, "answer"}} = :gen_udp.recv(client, 0, 1000)
+      {:ok, stranger} = :gen_udp.open(0, [:binary, ip: {127, 0, 0, 1}])
+      :ok = :gen_udp.send(stranger, cip, cport, "stranger")
+      assert {:error, :timeout} = :gen_udp.recv(client, 0, 1000)
+    after
+      Process.exit(owner, :kill)
       Process.sleep(200)
     end
   end

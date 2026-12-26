@@ -107,8 +107,10 @@ What the firewall turns away, as it comes (at most 20 packets a second); Ctrl-C 
 
 Each line is a packet: where it came from, the port on this machine it
 was for, and the network interface. To let such packets in, allow the
-port (`sudo firewall allow 8080`). On the internet, strangers' scans
-show up too: they are what a firewall is for. The firewall logs only
+port (`sudo firewall allow 8080`). Other computers' broadcasts to the
+whole network show up too, and are harmless to turn away: Dropbox's LAN
+Sync on port 17500, for one. On the internet, so do strangers' scans:
+they are what a firewall is for. The firewall logs only
 while you watch, so the system log doesn't fill up.
 
 ## What always comes in
@@ -141,5 +143,9 @@ Lepton writes it to the kernel itself, as `nft` would, in one
 transaction. Its `input` chain drops what no rule accepts. The table
 belongs to the `firewall` service: when the service stops, however it
 stops, the kernel removes the table, and the firewall is off.
+
+The kernel keeps track of connections from boot, whether the firewall is
+on or not, so that a firewall turned on later knows the connections
+already open and lets in what comes back on them.
 
 <!-- commands: firewall -->
