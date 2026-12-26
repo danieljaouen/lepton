@@ -571,21 +571,7 @@ defmodule Lepton.Services do
   end
 
   # The service's process and every descendant (by parent PID).
-  defp signal_tree(nil, _sig), do: :ok
-
-  defp signal_tree(pid, sig) do
-    procs = Lepton.Proc.list()
-    tree = descendants([pid], procs, [pid])
-    for p <- Enum.reverse(tree), do: Lepton.Proc.signal(p, sig)
-    :ok
-  end
-
-  defp descendants([], _procs, acc), do: acc
-
-  defp descendants(parents, procs, acc) do
-    kids = for p <- procs, p.ppid in parents, p.pid not in acc, do: p.pid
-    descendants(kids, procs, acc ++ kids)
-  end
+  defp signal_tree(pid, sig), do: Lepton.Proc.signal_tree(pid, sig)
 
   # -- logging --------------------------------------------------------------------------------------
 

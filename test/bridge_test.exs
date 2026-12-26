@@ -107,6 +107,27 @@ defmodule Lepton.BridgeTest do
     end
   end
 
+  # Killing `lepton httpd` left httpd serving: only the shell was stopped,
+  # and with no input sent, the client's going wasn't noticed at all.
+  test "when the client goes away, the command stops, and what it started too", %{path: path, dir: dir} do
+    for {line, stdin?, cmds} <- [{"sleep 41", false, ["sleep 41"]}, {"sleep 42 & sleep 43", true, ["sleep 42", "sleep 43"]}] do
+      {:ok, s} = :gen_tcp.connect({:local, String.to_charlist(path)}, 0, [:binary, packet: 4, active: false])
+      :ok = :gen_tcp.send(s, :erlang.term_to_binary({:run, line, dir, stdin?, %{}}))
+      running = fn -> Enum.filter(Lepton.Proc.list(), &(&1.cmd in cmds)) end
+      assert wait_until(fn -> Enum.count(running.(), &(&1.cmd == List.last(cmds))) >= 1 and (cmds == ["sleep 41"] or Enum.any?(running.(), &(&1.cmd == "sleep 42"))) end)
+      :gen_tcp.close(s)
+      assert wait_until(fn -> running.() == [] end), "#{line}: still running: #{inspect(Enum.map(running.(), & &1.cmd))}"
+    end
+  end
+
+  defp wait_until(fun, tries \\ 60) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(50); wait_until(fun, tries - 1)
+    end
+  end
+
   test "-t: off a terminal, or on one that isn't Lepton's, it says so", %{path: path} do
     {out, 1} = lepton(path, ["-t", "echo", "x"])
     assert out =~ "-t: not on a terminal"

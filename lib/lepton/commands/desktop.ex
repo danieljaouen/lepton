@@ -158,7 +158,7 @@ defmodule Lepton.Commands.Desktop do
   end
 
   defcmd "firefox", "the Firefox web browser (installs it the first time; needs Photon)",
-    usage: "firefox [--tor] [URL...]" do
+    help: false, usage: "firefox [--tor] [URL...]" do
     cond do
       "--tor" in args ->
         firefox_tor(args -- ["--tor"], ctx)

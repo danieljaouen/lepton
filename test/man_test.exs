@@ -100,6 +100,19 @@ defmodule Lepton.ManTest do
     assert out == "ls - list directory contents\nusage: ls [-1aAlhRrtSdF] [FILE...]\n`man ls` for the manual\n"
   end
 
+  # An unknown option was often ignored: `httpd --help` started a server.
+  test "COMMAND --help says what help COMMAND does, instead of running it" do
+    assert sh("ls --help") == sh("help ls")
+    {out, 0} = sh("httpd --help")
+    assert out =~ "httpd - web server" and out =~ "usage: httpd [-p PORT]"
+    refute Enum.any?(Lepton.Proc.list(), &(&1.cmd =~ "httpd --help" and &1.beam != self()))
+    # (root's commands too: the help isn't refused)
+    assert {"sshd - " <> _, 0} = sh("sshd --help")
+    # what passes it on: as text, or to the program it runs
+    assert {"--help\n", 0} = sh("echo --help")
+    assert {"", 0} = sh("true --help")
+  end
+
   test "colour: bold headings and code" do
     page = Man.render(Man.page("ls"), 80, true)
     assert page =~ "\e[1mOPTIONS\e[22m"

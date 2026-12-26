@@ -21,7 +21,7 @@ defmodule Lepton.Commands.VM do
   """
 
   defcmd "vm", "virtual machines: create, start, stop and attach to QEMU guests (like UTM)",
-    usage: "vm [list|create|start|stop|console|log|info|set|delete] [NAME] ..." do
+    help: false, usage: "vm [list|create|start|stop|console|log|info|set|delete] [NAME] ..." do
     vm(args, ctx)
   end
 

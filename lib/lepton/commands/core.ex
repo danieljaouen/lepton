@@ -6,7 +6,7 @@ defmodule Lepton.Commands.Core do
 
   # -- echo / printf / true / false ------------------------------------------------
 
-  defcmd "echo", "display a line of text", usage: "echo [-n] [-e] [STRING...]" do
+  defcmd "echo", "display a line of text", help: false, usage: "echo [-n] [-e] [STRING...]" do
     {flags, words} = Enum.split_while(args, &(&1 in ["-n", "-e", "-ne", "-en", "-E"]))
     text = Enum.join(words, " ")
     text = if Enum.any?(flags, &String.contains?(&1, "e")), do: unescape(text), else: text
@@ -15,7 +15,7 @@ defmodule Lepton.Commands.Core do
     0
   end
 
-  defcmd "printf", "format and print data", usage: "printf FORMAT [ARG...]" do
+  defcmd "printf", "format and print data", help: false, usage: "printf FORMAT [ARG...]" do
     case args do
       [] ->
         IO.err(ctx, "printf: usage: printf FORMAT [ARG...]")
@@ -27,10 +27,10 @@ defmodule Lepton.Commands.Core do
     end
   end
 
-  defcmd "true", "do nothing, successfully", usage: "true", do: 0
-  defcmd "false", "do nothing, unsuccessfully", usage: "false", do: 1
+  defcmd "true", "do nothing, successfully", help: false, usage: "true", do: 0
+  defcmd "false", "do nothing, unsuccessfully", help: false, usage: "false", do: 1
 
-  defcmd "yes", "output a string repeatedly until killed", usage: "yes [STRING...]" do
+  defcmd "yes", "output a string repeatedly until killed", help: false, usage: "yes [STRING...]" do
     line = if args == [], do: "y\n", else: Enum.join(args, " ") <> "\n"
     chunk = String.duplicate(line, 256)
     Stream.repeatedly(fn -> IO.write(ctx, chunk) end) |> Stream.run()
@@ -1002,7 +1002,7 @@ defmodule Lepton.Commands.Core do
     0
   end
 
-  defcmd "test", "check file types and compare values", usage: "test EXPRESSION   (also [ EXPRESSION ]: -e -f -d -L -s -x -z -n, = != -eq -ne -lt -le -gt -ge, !, -a)", aliases: ["["] do
+  defcmd "test", "check file types and compare values", help: false, usage: "test EXPRESSION   (also [ EXPRESSION ]: -e -f -d -L -s -x -z -n, = != -eq -ne -lt -le -gt -ge, !, -a)", aliases: ["["] do
     args = if List.last(args) == "]", do: Enum.drop(args, -1), else: args
     if test(args, ctx), do: 0, else: 1
   end
@@ -1040,7 +1040,7 @@ defmodule Lepton.Commands.Core do
   defp test([s], _), do: s != ""
   defp test(_, _), do: false
 
-  defcmd "expr", "evaluate expressions", usage: "expr INT +|-|*|/|% INT" do
+  defcmd "expr", "evaluate expressions", help: false, usage: "expr INT +|-|*|/|% INT" do
     case args do
       [a, op, b] when op in ~w(+ - * / %) ->
         {x, y} = {String.to_integer(a), String.to_integer(b)}

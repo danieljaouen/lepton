@@ -515,11 +515,27 @@ defmodule Lepton.Apps do
       old = dir(name) <> ".old"
       File.rm_rf!(old)
       had_old = File.dir?(dir(name))
-      if had_old, do: :ok = File.rename(dir(name), old)
-      :ok = File.rename(staged_dir(name), dir(name))
+
+      # (a folder it may not change, as an account but root, or a full
+      # disk: the update waits, and the app runs as it is; the command
+      # that started it doesn't crash)
+      moved =
+        with :ok <- if(had_old, do: File.rename(dir(name), old), else: :ok) do
+          case File.rename(staged_dir(name), dir(name)) do
+            :ok ->
+              :ok
+
+            err ->
+              if had_old, do: File.rename(old, dir(name))
+              err
+          end
+        end
 
       # Setup writes absolute paths (loader caches, fonts.conf): it runs in place.
-      case setup.(name, dir(name)) do
+      case moved == :ok && setup.(name, dir(name)) do
+        false ->
+          moved
+
         :ok ->
           File.rm_rf(old)
           # (a package's data in /usr/share: links into the new folder, and what's new in it)

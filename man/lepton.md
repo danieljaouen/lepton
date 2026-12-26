@@ -27,7 +27,9 @@ Lepton's own.
 
 If whatever reads `lepton`'s output stops early (`lepton git log | head`),
 `lepton` stops quietly, with status 141 as for SIGPIPE, and the command
-with it.
+with it. When `lepton` itself is stopped (Ctrl-C, killed), the command is
+hung up as a closed terminal's are, and so is everything it started: a
+server run with `lepton httpd` stops too.
 
 ## OPTIONS
 

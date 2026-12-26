@@ -194,6 +194,27 @@ defmodule Lepton.Proc do
   end
 
   @doc """
+  Signal process `pid` and every process it started (by parent PID), the
+  deepest first: what stops a service, or a command whose `lepton` client
+  went away, with all it runs (a server it started too).
+  """
+  def signal_tree(nil, _sig), do: :ok
+
+  def signal_tree(pid, sig) do
+    procs = list()
+    tree = descendants([pid], procs, [pid])
+    for p <- Enum.reverse(tree), do: signal(p, sig)
+    :ok
+  end
+
+  defp descendants([], _procs, acc), do: acc
+
+  defp descendants(parents, procs, acc) do
+    kids = for p <- procs, p.ppid in parents, p.pid not in acc, do: p.pid
+    descendants(kids, procs, acc ++ kids)
+  end
+
+  @doc """
   Hang up terminal `tty`: terminate every process it is the controlling
   terminal of (its shell, and what the shell started: `top`, a pipeline,
   background jobs), as closing a terminal window does on Unix. Apps

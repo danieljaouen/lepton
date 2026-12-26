@@ -35,7 +35,7 @@ defmodule Lepton.TutorialTest do
     assert List.last(cmds) == "classic" and Enum.count(cmds, &(&1 == "classic")) == 1
 
     # (the guides aren't on the ISO)
-    for guide <- ["docs/tutorial.md"], {:ok, text} <- [File.read(guide)] do
+    for guide <- ["docs/tutorial.md" | Path.wildcard("docs/tutorial/*.md")], {:ok, text} <- [File.read(guide)] do
       blocks = Regex.scan(~r/^```sh\n(.*?)^```/ms, text, capture: :all_but_first) |> List.flatten()
       assert List.last(blocks) == "classic\n" and Enum.count(blocks, &(&1 =~ ~r/^\s*classic\b/m)) == 1
     end

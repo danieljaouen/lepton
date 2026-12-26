@@ -8,7 +8,7 @@ defmodule Lepton.Commands.Dev do
   # -- editor & multiplexer ---------------------------------------------------------------
 
   defcmd "typst", "Typst, the typesetting system: typst compile, watch, init, fonts (installs as the typst app)",
-    usage: "typst compile FILE.typ [OUT.pdf] | watch FILE.typ | init TEMPLATE | fonts | query | ... (typst --help)" do
+    help: false, usage: "typst compile FILE.typ [OUT.pdf] | watch FILE.typ | init TEMPLATE | fonts | query | ... (typst --help)" do
     Lepton.Typst.run(args, ctx)
   end
 
@@ -62,11 +62,11 @@ defmodule Lepton.Commands.Dev do
   # -- Elixir ---------------------------------------------------------------------------------
 
   # (anyone but root: in a VM of their own, as themselves: Lepton.UserVM)
-  defcmd "iex", "interactive Elixir (loads ~/.iex.exs)", usage: "iex" do
+  defcmd "iex", "interactive Elixir (loads ~/.iex.exs)", help: false, usage: "iex" do
     if Lepton.UserVM.separate?(ctx), do: Lepton.UserVM.run(:iex, args, ctx), else: Lepton.IEx.run(ctx)
   end
 
-  defcmd "elixir", "run Elixir code", usage: "elixir [-e CODE] [FILE.exs] [ARGS...]" do
+  defcmd "elixir", "run Elixir code", help: false, usage: "elixir [-e CODE] [FILE.exs] [ARGS...]" do
     if Lepton.UserVM.separate?(ctx) and args not in [[], ["-v"]], do: Lepton.UserVM.run(:elixir, args, ctx), else: elixir_here(args, ctx)
   end
 
@@ -95,12 +95,12 @@ defmodule Lepton.Commands.Dev do
       1
   end
 
-  defcmd "mix", "Elixir's build tool, in a VM of its own: projects, Hex, Phoenix (mix phx.new, mix phx.server)", usage: "mix [TASK [ARGS...]]" do
+  defcmd "mix", "Elixir's build tool, in a VM of its own: projects, Hex, Phoenix (mix phx.new, mix phx.server)", help: false, usage: "mix [TASK [ARGS...]]" do
     Lepton.MixVM.run(args, ctx)
   end
 
   defcmd "claude", "Claude Code, Anthropic's coding agent (install it with: sudo claude-code install)",
-    usage: "claude [OPTIONS] [PROMPT] | claude -p PROMPT" do
+    help: false, usage: "claude [OPTIONS] [PROMPT] | claude -p PROMPT" do
     Lepton.ClaudeCode.run(args, ctx)
   end
 

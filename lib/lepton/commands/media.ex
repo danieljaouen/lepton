@@ -98,44 +98,44 @@ defmodule Lepton.Commands.Media do
   end
 
   defcmd "snes", "the SNES emulator: Super Nintendo games (.sfc, .smc ROMs) in a window on the desktop (needs the snes app)",
-    usage: "snes [ROM]" do
+    help: false, usage: "snes [ROM]" do
     Lepton.SNES.cli(args, ctx)
   end
 
   # -- images: ImageMagick ----------------------------------------------------------------------
 
   defcmd "magick", "ImageMagick: convert, crop, resize, rotate and edit images (installs as the imagemagick app)",
-    usage: "magick INPUT [OPTIONS...] OUTPUT | magick TOOL ... (magick -help)" do
+    help: false, usage: "magick INPUT [OPTIONS...] OUTPUT | magick TOOL ... (magick -help)" do
     Lepton.ImageMagick.run("magick", args, ctx)
   end
 
   defcmd "convert", "ImageMagick's convert: read an image, change it, write it (magick)",
-    usage: "convert INPUT [OPTIONS...] OUTPUT" do
+    help: false, usage: "convert INPUT [OPTIONS...] OUTPUT" do
     Lepton.ImageMagick.run("convert", args, ctx)
   end
 
   defcmd "identify", "ImageMagick's identify: an image's format, size and more (magick)",
-    usage: "identify [-verbose] [-format FMT] IMAGE..." do
+    help: false, usage: "identify [-verbose] [-format FMT] IMAGE..." do
     Lepton.ImageMagick.run("identify", args, ctx)
   end
 
   defcmd "mogrify", "ImageMagick's mogrify: change images in place, or into another format (magick)",
-    usage: "mogrify [OPTIONS...] IMAGE..." do
+    help: false, usage: "mogrify [OPTIONS...] IMAGE..." do
     Lepton.ImageMagick.run("mogrify", args, ctx)
   end
 
   defcmd "composite", "ImageMagick's composite: lay one image over another (magick)",
-    usage: "composite [OPTIONS...] OVERLAY BASE OUTPUT" do
+    help: false, usage: "composite [OPTIONS...] OVERLAY BASE OUTPUT" do
     Lepton.ImageMagick.run("composite", args, ctx)
   end
 
   defcmd "montage", "ImageMagick's montage: images side by side, as a contact sheet (magick)",
-    usage: "montage [OPTIONS...] IMAGE... OUTPUT" do
+    help: false, usage: "montage [OPTIONS...] IMAGE... OUTPUT" do
     Lepton.ImageMagick.run("montage", args, ctx)
   end
 
   defcmd "compare", "ImageMagick's compare: where two images differ, and by how much (magick)",
-    usage: "compare [-metric M] IMAGE1 IMAGE2 [DIFF]" do
+    help: false, usage: "compare [-metric M] IMAGE1 IMAGE2 [DIFF]" do
     Lepton.ImageMagick.run("compare", args, ctx)
   end
 

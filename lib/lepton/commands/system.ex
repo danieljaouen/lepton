@@ -152,7 +152,7 @@ defmodule Lepton.Commands.System do
   end
 
   defcmd "lsof", "list open files: which of Lepton's processes (and Linux ones, as kPID) has what open",
-    usage: "lsof [-atnPlw] [-p PID,...] [-u USER,...] [-c NAME] [-i [46][PROTO][@HOST][:PORT]] [+D DIR] [+d DIR] [FILE...]" do
+    help: false, usage: "lsof [-atnPlw] [-p PID,...] [-u USER,...] [-c NAME] [-i [46][PROTO][@HOST][:PORT]] [+D DIR] [+d DIR] [FILE...]" do
     case lsof_args(args, %{names: [], pids: [], users: [], cmds: [], nets: [], dirs: [], and: false, terse: false}) do
       {:ok, o} ->
         lsof(o, ctx)
@@ -1220,8 +1220,9 @@ defmodule Lepton.Commands.System do
     end
   end
 
-  # `help CMD`: the summary and synopsis.
-  defp brief(ctx, name) do
+  # `help CMD` (and `CMD --help`, Lepton.Command): the summary and synopsis.
+  @doc false
+  def brief(ctx, name) do
     case Lepton.Commands.lookup(name) do
       {:ok, c} ->
         IO.puts(ctx, "#{c.name} - #{c.summary}")

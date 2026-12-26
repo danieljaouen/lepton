@@ -247,9 +247,9 @@ about as long as on the Mac; see docs/building.md.
 (emulated: give it `--timeout 3600000`). It keeps its own USB-stick images
 and sound recording in `_build/lepton`, so it can run alongside an lts run.
 
-Current results: 1065 tests, 0 failures inside the VM (run from the live
-ISO; the 34 `:docs` tests, for the docs, site tags and build tasks, are
-host-only), and 1041 tests plus 59 excluded (native/network) on the host.
+Current results: 1067 tests, 0 failures inside the VM (run from the live
+ISO; the 35 `:docs` tests, for the docs, site tags and build tasks, are
+host-only), and 1044 tests plus 59 excluded (native/network) on the host.
 
 ## Official package updates
 
@@ -365,6 +365,7 @@ lib/lepton/            the operating system
 lib/lepton_build/      image and docs build tooling (not shipped in the image)
 lib/mix/tasks/         mix lepton.iso | qemu | shell | publish | official | docs
 docs/                  the user guides (Markdown; published to trylepton.app/docs)
+  tutorial/            the Tutorial in 17 more languages (LANG.md; kept in step by test/docs_test.exs)
 man/                   a manual page per command (Markdown; compiled into man, published with the docs)
 rootfs/etc/            /etc files (lshrc, motd, hostname, lepton/services, ssh/ssh_known_hosts, ...)
 rootfs/usr/share/      the Terminus console fonts Photon draws text with, and Unifont's glyphs (tools/unifont.exs)

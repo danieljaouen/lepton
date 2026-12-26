@@ -970,7 +970,7 @@ defmodule Lepton.Commands.Text do
   end
 
   defcmd "fzf", "a fuzzy finder: choose lines (or files) by typing parts of them, as fzf",
-    usage: "fzf [-m] [-q QUERY] [-e] [-i | +i] [--reverse] [--prompt STR] [--header STR] [--tac] [--no-sort] [-1] [-0] [--print-query] [-f QUERY]" do
+    help: false, usage: "fzf [-m] [-q QUERY] [-e] [-i | +i] [--reverse] [--prompt STR] [--header STR] [--tac] [--no-sort] [-1] [-0] [--print-query] [-f QUERY]" do
     Lepton.Fzf.cli(args, ctx)
   end
 

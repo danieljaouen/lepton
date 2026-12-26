@@ -149,7 +149,7 @@ defmodule Lepton.Bridge do
     ctx = Users.as(%Ctx{cwd: cwd, env: Map.merge(passed_env(given), env(user))}, user)
     parent = self()
 
-    {_pid, beam, ref} =
+    {pid, beam, ref} =
       Proc.spawn(line, [user: user.name, monitor: true], fn _ ->
         Pipe.set_reader(stdin, self())
         send(parent, :started)
@@ -158,8 +158,11 @@ defmodule Lepton.Bridge do
       end)
 
     receive(do: (:started -> :ok))
-    if stdin?, do: :inet.setopts(sock, active: :once), else: Pipe.close_write(stdin)
-    status = relay(sock, stdin, beam, ref)
+    # (the socket is watched even with no input coming: its closing is the
+    # client gone)
+    unless stdin?, do: Pipe.close_write(stdin)
+    :inet.setopts(sock, active: :once)
+    status = relay(sock, stdin, {pid, beam, ref})
     :gen_tcp.send(sock, :erlang.term_to_binary({:exit, status}))
     Enum.each(outs, &send(&1, :stop))
     :gen_tcp.close(sock)
@@ -176,14 +179,14 @@ defmodule Lepton.Bridge do
             env = Map.merge(passed_env(given), env(user)) |> Map.merge(%{"TERM" => TTY.term(tty) || "xterm-256color", "COLORTERM" => "truecolor"})
             ctx = Users.as(%Ctx{cwd: cwd, env: env}, user)
 
-            {_pid, beam, ref} =
+            {pid, beam, ref} =
               Proc.spawn(line, [tty: tty, user: user.name, monitor: true], fn _ ->
                 status = Shell.run_string(line, cwd: ctx.cwd, env: ctx.env, stdin: tty, stdout: tty, stderr: tty, tty: tty, rc: true, user: user.name)
                 exit({:shutdown, {:status, status}})
               end)
 
             :inet.setopts(sock, active: :once)
-            relay(sock, nil, beam, ref)
+            relay(sock, nil, {pid, beam, ref})
           after
             TTY.set_mode(tty, :cooked)
             Lepton.Apps.Terminal.give_back(loan)
@@ -198,7 +201,7 @@ defmodule Lepton.Bridge do
     :gen_tcp.close(sock)
   end
 
-  defp relay(sock, stdin, beam, ref) do
+  defp relay(sock, stdin, {pid, beam, ref} = cmd) do
     receive do
       {:tcp, ^sock, frame} ->
         case decode(frame) do
@@ -208,12 +211,15 @@ defmodule Lepton.Bridge do
         end
 
         :inet.setopts(sock, active: :once)
-        relay(sock, stdin, beam, ref)
+        relay(sock, stdin, cmd)
 
-      # The client went away (C-c): so does the command.
+      # The client went away (C-c, killed): so does the command, with what
+      # it started (a server, `httpd`, runs as a process of its own), hung
+      # up as a closed terminal's are.
       {:tcp_closed, ^sock} ->
+        Proc.signal_tree(pid, :hup)
         Process.exit(beam, :kill)
-        relay(sock, stdin, beam, ref)
+        relay(sock, stdin, cmd)
 
       {:DOWN, ^ref, :process, ^beam, {:shutdown, {:status, status}}} -> status
       {:DOWN, ^ref, :process, ^beam, _} -> 255

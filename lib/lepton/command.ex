@@ -55,18 +55,28 @@ defmodule Lepton.Command do
         _ = var!(args)
         _ = var!(ctx)
 
-        # `root: true`: only root (or `sudo`) may run it.
-        if unquote(opts[:root] == true) and not Lepton.Users.root?(var!(ctx)) do
-          Lepton.Users.denied(var!(ctx), unquote(name))
-        else
-          # (an option that should be a number and isn't: Lepton.Args.int/3)
-          try do
-            unquote(block)
-          catch
-            :throw, {:lepton_usage, msg} ->
-              Lepton.IO.err(var!(ctx), unquote(name) <> ": " <> msg)
-              2
-          end
+        cond do
+          # `CMD --help`: what `help CMD` says, instead of running it (an
+          # unknown option is often ignored: `httpd --help` started serving,
+          # `reboot --help` would reboot). `help: false` passes it on: to
+          # the program a command runs (elixir, magick), to its own help,
+          # or as text (echo).
+          unquote(opts[:help] != false) and match?(["--help" | _], var!(args)) ->
+            Lepton.Commands.System.brief(var!(ctx), unquote(name))
+
+          # `root: true`: only root (or `sudo`) may run it.
+          unquote(opts[:root] == true) and not Lepton.Users.root?(var!(ctx)) ->
+            Lepton.Users.denied(var!(ctx), unquote(name))
+
+          true ->
+            # (an option that should be a number and isn't: Lepton.Args.int/3)
+            try do
+              unquote(block)
+            catch
+              :throw, {:lepton_usage, msg} ->
+                Lepton.IO.err(var!(ctx), unquote(name) <> ": " <> msg)
+                2
+            end
         end
       end
     end

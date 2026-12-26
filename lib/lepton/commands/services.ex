@@ -64,7 +64,7 @@ defmodule Lepton.Commands.Services do
   end
 
   defcmd "docker", "Docker's command: run and manage containers and images (docker run, ps, images, compose, build...)",
-    usage: "docker COMMAND [ARG...]" do
+    help: false, usage: "docker COMMAND [ARG...]" do
     Lepton.Docker.cli(args, ctx)
   end
 
@@ -74,7 +74,7 @@ defmodule Lepton.Commands.Services do
   end
 
   defcmd "psql", "PostgreSQL's SQL shell, with Lepton's line editor (as the postgres role by default)",
-    usage: "psql [-U ROLE] [-d DATABASE] [-h HOST] [-p PORT] [-c SQL] [-f FILE] [DATABASE [ROLE]]" do
+    help: false, usage: "psql [-U ROLE] [-d DATABASE] [-h HOST] [-p PORT] [-c SQL] [-f FILE] [DATABASE [ROLE]]" do
     Lepton.Postgres.Psql.run(args, ctx)
   end
 

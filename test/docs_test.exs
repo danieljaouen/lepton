@@ -62,6 +62,37 @@ defmodule Lepton.DocsTest do
     assert_raise RuntimeError, ~r/unknown section nowhere/, fn -> Docs.build(docs: bad, rev: "test") end
   end
 
+  test "the Tutorial's translations follow the English one, and each links the others", %{pages: pages} do
+    english = File.read!("docs/tutorial.md")
+    files = Path.wildcard("docs/tutorial/*.md")
+    langs = for f <- files, do: Path.basename(f, ".md")
+    assert Enum.sort(langs) == Enum.sort(Docs.tutorial_langs() -- ["en"]), "docs/tutorial/ should have one translation per language of Docs.tutorial_langs/0"
+
+    # A change to docs/tutorial.md (a lesson, a command, a link) goes into
+    # every docs/tutorial/LANG.md too.
+    for f <- files, do: assert(Docs.tutorial_problems(english, File.read!(f)) == [], "#{f} differs from docs/tutorial.md: #{inspect(Docs.tutorial_problems(english, File.read!(f)))}")
+
+    en = Enum.find(pages, &(&1.slug == "tutorial"))
+    dir = tmp_dir("docstr")
+    Docs.write(pages, dir, "test")
+
+    for lang <- Docs.tutorial_langs(), slug = Docs.tutorial_slug(lang) do
+      page = Enum.find(pages, &(&1.slug == slug))
+      # the same lessons, at the same anchors
+      assert Enum.map(page.headings, &elem(&1, 1)) == Enum.map(en.headings, &elem(&1, 1)), lang
+      html = File.read!(Path.join(dir, slug <> ".html"))
+      assert html =~ ~s(<article class="prose" lang="#{lang}"#{if lang in ~w(ar ps he), do: ~s( dir="rtl"), else: ""}>), lang
+      for other <- Docs.tutorial_langs(), do: assert(html =~ ~s(href="#{Docs.tutorial_slug(other)}.html" lang="#{other}"), "#{slug} doesn't link #{other}")
+      assert html =~ ~s(<link rel="alternate" hreflang="#{lang}" href="https://trylepton.app/docs/#{slug}.html">)
+    end
+
+    # (the menu is on the Tutorial only)
+    refute File.read!(Path.join(dir, "shell.html")) =~ "tutorial-langs"
+
+    bad = english |> String.replace("ip addr", "ip a") |> String.replace("(shell.html)", "(x.html)")
+    assert [_, _] = Docs.tutorial_problems(english, String.replace(bad, "title: Tutorial", "title: Tutorial\nlang: xx\nname: X\ntoc: T"))
+  end
+
   # The tutorial is a tour of everything, so it may be longer.
   @max_words 1_200
 

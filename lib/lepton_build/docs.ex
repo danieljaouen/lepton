@@ -37,7 +37,9 @@ defmodule LeptonBuild.Docs do
 
   defmodule Page do
     @moduledoc false
-    defstruct [:slug, :title, :summary, :order, :section, :markdown, :source, :html, headings: [], kind: :guide]
+    # (`lang`, `name`, `toc`: a translation's language, its name in that
+    # language, and "On this page" in it)
+    defstruct [:slug, :title, :summary, :order, :section, :markdown, :source, :html, headings: [], kind: :guide, lang: "en", name: "English", toc: "On this page"]
   end
 
   # The guides' sections, in order: each guide's front matter names one
@@ -55,6 +57,18 @@ defmodule LeptonBuild.Docs do
   ]
 
   def sections, do: @sections
+
+  # The Tutorial's translations (docs/tutorial/LANG.md), in the language
+  # menu's order: every language of the keyboard menu, and Chinese.
+  @tutorial_langs ~w(en zh-Hans zh-Hant ja ko th vi hi bn ta km lo my ar ps he ru uk)
+  @rtl ~w(ar ps he)
+
+  @doc "The languages the Tutorial is in, English first."
+  def tutorial_langs, do: @tutorial_langs
+
+  @doc "The page (slug) of the Tutorial in `lang`."
+  def tutorial_slug("en"), do: "tutorial"
+  def tutorial_slug(lang), do: "tutorial-" <> String.downcase(lang)
 
   @doc "All pages, rendered. `opts`: `:docs` (guide dir), `:home` (dotfiles home), `:rev`."
   def build(opts \\ []) do
@@ -81,21 +95,144 @@ defmodule LeptonBuild.Docs do
     pages = guides ++ reference ++ man_pages()
     index = index_page(guides, reference)
 
-    for page <- [index | pages] do
-      {html, headings} = Markdown.render(page.markdown)
-      %{page | html: html, headings: headings}
+    pages =
+      for page <- [index | pages] ++ translations(docs) do
+        {html, headings} = Markdown.render(page.markdown)
+        %{page | html: html, headings: headings}
+      end
+
+    # A translation's headings keep the English ones' ids (a heading in
+    # Thai has no letters a fragment keeps): tutorial-ja.html#8-git-github-and-ssh.
+    english = Enum.find(pages, &(&1.slug == "tutorial"))
+    for p <- pages, do: if(p.kind == :translation and english != nil, do: english_ids(p, english), else: p)
+  end
+
+  defp translations(docs) do
+    for path <- Path.wildcard(Path.join([docs, "tutorial", "*.md"])) |> Enum.sort() do
+      {meta, body} = front_matter(File.read!(path), path)
+      lang = meta["lang"] || raise("#{path}: front matter needs a lang")
+      if lang not in @tutorial_langs, do: raise("#{path}: lang #{lang} isn't one of the Tutorial's (#{Enum.join(@tutorial_langs, " ")})")
+      if Path.basename(path, ".md") != lang, do: raise("#{path}: the file of lang #{lang} is #{lang}.md")
+
+      %Page{
+        slug: tutorial_slug(lang),
+        kind: :translation,
+        title: meta["title"] || raise("#{path}: front matter needs a title"),
+        summary: meta["summary"],
+        order: 0,
+        section: "start",
+        markdown: body,
+        source: "docs/tutorial/" <> Path.basename(path),
+        lang: lang,
+        name: meta["name"] || raise("#{path}: front matter needs a name (the language's, in it)"),
+        toc: meta["toc"] || raise(~s[#{path}: front matter needs toc ("On this page" in the language)])
+      }
     end
+  end
+
+  # Each heading element, in order, gets the English one's id (its anchor
+  # link too).
+  defp english_ids(page, english) do
+    if length(page.headings) != length(english.headings),
+      do: raise("#{page.source}: #{length(page.headings)} headings, the English Tutorial has #{length(english.headings)}")
+
+    ids = Enum.map(english.headings, &elem(&1, 1))
+
+    {parts, []} =
+      Regex.split(~r/<h([1-4]) id="[^"]*">.*?<\/h\1>/s, page.html, include_captures: true)
+      |> Enum.map_reduce(ids, fn
+        "<h" <> _ = h, [id | rest] ->
+          {Regex.replace(~r/ id="[^"]*"/, h, ~s( id="#{id}"), global: false) |> then(&Regex.replace(~r/class="anchor" href="#[^"]*"/, &1, ~s(class="anchor" href="##{id}"))), rest}
+
+        part, ids ->
+          {part, ids}
+      end)
+
+    headings = Enum.zip_with(page.headings, english.headings, fn {l, _, t}, {_, id, _} -> {l, id, t} end)
+    %{page | html: Enum.join(parts), headings: headings}
+  end
+
+  @doc """
+  What keeps a translation of the Tutorial (`text`) from matching the
+  English one (`english`): its lessons (headings: their levels and
+  numbers), its commands (each example's lines without their comments,
+  which are translated), its links and its inline code. [] when it
+  matches; a change to the English Tutorial is then to be made in every
+  translation.
+  """
+  def tutorial_problems(english, text) do
+    {_, en} = front_matter(english, "docs/tutorial.md")
+    {meta, tr} = front_matter(text, "translation")
+    missing = for k <- ~w(title summary lang name toc), meta[k] in [nil, ""], do: "front matter: no #{k}"
+
+    checks = [
+      {"headings (level and number)", &heading_marks/1},
+      {"commands in the examples", &commands/1},
+      {"links", &(&1 |> prose() |> links())},
+      {"inline code", &(&1 |> prose() |> code_spans())}
+    ]
+
+    missing ++
+      for {what, fun} <- checks, a = fun.(en), b = fun.(tr), a != b do
+        diff = List.myers_difference(a, b) |> Enum.reject(&(elem(&1, 0) == :eq)) |> Enum.take(3)
+        "#{what}: #{inspect(diff, limit: 6)}"
+      end
+  end
+
+  # The text outside code blocks, and the code blocks' lines.
+  defp split_code(md) do
+    {prose, code, _} =
+      md
+      |> String.split("\n")
+      |> Enum.reduce({[], [], nil}, fn line, {prose, code, block} ->
+        fence = String.match?(line, ~r/^\s*```/)
+
+        cond do
+          fence and block == nil -> {prose, code, []}
+          fence -> {prose, [Enum.reverse(block) | code], nil}
+          block != nil -> {prose, code, [line | block]}
+          true -> {[line | prose], code, nil}
+        end
+      end)
+
+    {Enum.reverse(prose), Enum.reverse(code)}
+  end
+
+  defp prose(md), do: md |> split_code() |> elem(0) |> Enum.join("\n")
+
+  defp heading_marks(md) do
+    for line <- elem(split_code(md), 0), [_, hashes, title] <- [Regex.run(~r/^(\#{1,4})\s+(.*)$/, line)] do
+      {String.length(hashes), List.first(Regex.run(~r/^\d+\./, title) || [nil])}
+    end
+  end
+
+  # A comment: a line's `# ...` after a space, or a whole line of one.
+  defp commands(md) do
+    for block <- elem(split_code(md), 1) do
+      for line <- block, cmd = line |> String.replace(~r/(^|\s)#\s.*$/, "") |> String.trim(), cmd != "", do: cmd
+    end
+  end
+
+  defp links(text), do: Regex.scan(~r/\]\(([^)\s]+)\)/, text) |> Enum.map(&Enum.at(&1, 1)) |> Enum.sort()
+
+  defp code_spans(text) do
+    text
+    |> String.replace(~r/\s*\n\s*/, " ")
+    |> then(&Regex.scan(~r/`([^`]+)`/, &1))
+    |> Enum.map(&(&1 |> Enum.at(1) |> String.replace(~r/\s+/, " ")))
+    |> Enum.sort()
   end
 
   @doc "Write the pages to `out` (e.g. `../danieljaouen.github.io/docs`). Returns the paths written."
   def write(pages, out, rev) do
     File.mkdir_p!(out)
-    nav = Enum.reject(pages, &(&1.slug == "index" or &1.kind == :man))
+    nav = Enum.reject(pages, &(&1.slug == "index" or &1.kind in [:man, :translation]))
+    tutorials = for lang <- @tutorial_langs, p = Enum.find(pages, &(&1.slug == tutorial_slug(lang))), do: p
 
     written =
       for page <- pages do
         path = Path.join(out, page.slug <> ".html")
-        File.write!(path, layout(page, nav, rev))
+        File.write!(path, layout(page, nav, rev, tutorials))
         path
       end
 
@@ -133,7 +270,7 @@ defmodule LeptonBuild.Docs do
 
   # -- guides --------------------------------------------------------------------------------
 
-  defp section!(nil, "docs/tutorial.md"), do: "start"
+  defp section!(nil, path) when binary_part(path, byte_size(path) - 12, 12) == "/tutorial.md", do: "start"
   defp section!(nil, path), do: raise("#{path}: front matter needs a section (#{Enum.map_join(@sections, ", ", &elem(&1, 0))})")
 
   defp section!(name, path) do
@@ -402,13 +539,65 @@ defmodule LeptonBuild.Docs do
 
   # -- layout ---------------------------------------------------------------------------------------
 
-  defp layout(page, nav, rev) do
+  defp layout(page, nav, rev, tutorials) do
     e = &Markdown.escape/1
+    tutorial? = page.slug == "tutorial" or page.kind == :translation
+    tutorials = if tutorial?, do: tutorials, else: []
+    dir = if page.lang in @rtl, do: ~s( dir="rtl"), else: ""
+
+    # The Tutorial's languages: alternates for search engines, and a menu
+    # on each of its pages.
+    alternates =
+      Enum.map_join(tutorials, "", fn p ->
+        ~s(\n  <link rel="alternate" hreflang="#{p.lang}" href="https://trylepton.app/docs/#{p.slug}.html">)
+      end)
+
+    langs =
+      case tutorials do
+        [] ->
+          ""
+
+        _ ->
+          items =
+            Enum.map_join(tutorials, "\n", fn p ->
+              current = if p.slug == page.slug, do: ~s( aria-current="page"), else: ""
+              ~s(              <li><a href="#{p.slug}.html" lang="#{p.lang}" hreflang="#{p.lang}"#{if p.lang in @rtl, do: ~s( dir="rtl"), else: ""}#{current}>#{e.(p.name)}</a></li>)
+            end)
+
+          ~s(\n        <details class="tutorial-langs">\n          <summary><span aria-hidden="true">&#127760;</span> <span lang="#{page.lang}">#{e.(page.name)}</span></summary>\n          <ul>\n#{items}\n          </ul>\n        </details>)
+      end
+
+    style =
+      if tutorial? do
+        """
+          <style>
+            .tutorial-langs { position: relative; float: inline-end; margin: 4px 0 12px 16px; font-size: 0.92rem; }
+            .tutorial-langs summary { cursor: pointer; list-style: none; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
+            .tutorial-langs summary::-webkit-details-marker { display: none; }
+            .tutorial-langs[open] summary, .tutorial-langs summary:hover { color: var(--text); }
+            .tutorial-langs ul { position: absolute; inset-inline-end: 0; z-index: 5; margin: 6px 0 0; padding: 6px; list-style: none; columns: 2; column-gap: 4px; min-width: 300px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); }
+            .tutorial-langs li { break-inside: avoid; }
+            .tutorial-langs a { display: block; padding: 5px 10px; border-radius: 6px; text-decoration: none; color: var(--text); }
+            .tutorial-langs a[dir="rtl"] { text-align: right; }
+            .tutorial-langs a[aria-current] { color: var(--accent, #66d9ef); font-weight: 600; }
+            /* Right to left (Arabic, Pashto, Hebrew): the text; commands stay left to right. */
+            .prose[dir="rtl"] pre, .prose[dir="rtl"] code { direction: ltr; unicode-bidi: isolate; }
+            .prose[dir="rtl"] pre { text-align: left; }
+            .docs-toc[dir="rtl"] ul { border-left: 0; border-right: 1px solid var(--border); }
+            .docs-toc[dir="rtl"] a { padding: 4px 12px 4px 0; }
+            /* Scripts whose marks stack above and below the line need more room. */
+            .prose:is(:lang(my), :lang(km), :lang(lo), :lang(th), :lang(hi), :lang(bn), :lang(ta)) { line-height: 1.9; }
+            .prose:is(:lang(ja), :lang(zh), :lang(ko)) { line-height: 1.8; }
+          </style>
+        """
+      else
+        ""
+      end
     title = if page.slug == "index", do: "Lepton OS documentation", else: "#{page.title} - Lepton OS docs"
 
     # The Tutorial has its own place: the site's menu, and the top of the contents.
     {guides, reference} = nav |> Enum.reject(&(&1.slug == "tutorial")) |> Enum.split_with(&(&1.kind == :guide))
-    tutorial_current = if page.slug == "tutorial", do: "page", else: "false"
+    tutorial_current = if tutorial?, do: "page", else: "false"
 
     links = fn pages ->
       Enum.map_join(pages, "\n", fn p ->
@@ -435,7 +624,7 @@ defmodule LeptonBuild.Docs do
         [] -> ""
         h2s ->
           items = Enum.map_join(h2s, "\n", fn {id, text} -> ~s(          <li><a href="##{id}">#{e.(text)}</a></li>) end)
-          ~s(\n      <nav class="docs-toc" aria-label="On this page">\n        <p class="docs-toc-title">On this page</p>\n        <ul>\n#{items}\n        </ul>\n      </nav>)
+          ~s(\n      <nav class="docs-toc" aria-label="#{e.(page.toc)}" lang="#{page.lang}"#{dir}>\n        <p class="docs-toc-title">#{e.(page.toc)}</p>\n        <ul>\n#{items}\n        </ul>\n      </nav>)
       end
 
     source =
@@ -458,8 +647,8 @@ defmodule LeptonBuild.Docs do
       <link rel="icon" href="../favicon.ico" sizes="16x16 32x32 48x48">
       <link rel="apple-touch-icon" href="../apple-touch-icon.png">
       <link rel="stylesheet" href="../assets/style.css">
-      <link rel="stylesheet" href="../assets/docs.css">
-      <script>try { var t = localStorage.getItem("lepton-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+      <link rel="stylesheet" href="../assets/docs.css">#{alternates}
+#{style}      <script>try { var t = localStorage.getItem("lepton-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
     </head>
     <body class="docs">
       <a class="skip" href="#main">Skip to content</a>
@@ -487,13 +676,13 @@ defmodule LeptonBuild.Docs do
             <summary>Contents</summary>
             <p class="docs-nav-title"><a href="index.html">Documentation</a></p>
             <ul>
-              <li><a href="tutorial.html"#{if page.slug == "tutorial", do: ~s( aria-current="page"), else: ""}>Tutorial</a></li>
+              <li><a href="tutorial.html"#{if tutorial?, do: ~s( aria-current="page"), else: ""}>Tutorial</a></li>
             </ul>
     #{groups}
           </details>
         </nav>
         <main id="main" class="docs-main">
-          <article class="prose">
+          <article class="prose" lang="#{page.lang}"#{dir}>#{langs}
     #{page.html}
           </article>
           <footer class="docs-foot">#{source}</footer>

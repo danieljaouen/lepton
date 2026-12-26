@@ -8,7 +8,8 @@ summary: help, manual pages, and finding the command for a task with apropos.
 # Finding help
 
 `help` lists every command, and `help CMD` gives one's usage in a line or
-two. `man CMD` shows its manual page, with every option and examples.
+two (`CMD --help` says the same, and doesn't run it). `man CMD` shows its
+manual page, with every option and examples.
 Every command has one, and so does each shell builtin.
 
 When you don't know the command, `apropos` searches the pages:

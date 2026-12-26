@@ -302,6 +302,21 @@ defmodule Lepton.AppsTest do
     assert {:ok, {:staged, [{"firefox", "160.0-r0", "161.0-r0"}]}} = Apps.stage("firefox", fn _ -> :ok end, index: app_index("161.0-r0"))
     assert Apps.staged?("firefox")
 
+    # A folder it may not change (an account but root): an error, the app as it was, the
+    # update still staged (`magick` crashed when one was waiting). (Root may change it anyway.)
+    parent = Path.dirname(Apps.dir("firefox"))
+    File.chmod!(parent, 0o555)
+
+    try do
+      unless File.touch(Path.join(parent, "probe")) == :ok do
+        assert {:error, :eacces} = Apps.apply_staged("firefox", fn _, _ -> flunk("no setup") end)
+        assert Apps.version("firefox") == "160.0-r0" and Apps.staged?("firefox")
+      end
+    after
+      File.chmod!(parent, 0o755)
+      File.rm(Path.join(parent, "probe"))
+    end
+
     # Setup failing puts the old version back; succeeding swaps the new one in.
     assert {:error, "boom"} = Apps.apply_staged("firefox", fn _, _ -> {:error, "boom"} end)
     assert Apps.version("firefox") == "160.0-r0" and File.exists?(Path.join(Apps.dir("firefox"), "old"))
