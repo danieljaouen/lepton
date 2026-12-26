@@ -60,8 +60,8 @@ defmodule LeptonBuild.Docs do
 
   # The Tutorial's translations (docs/tutorial/LANG.md), in the language
   # menu's order: every language of the keyboard menu, Chinese, Filipino,
-  # Malay, Spanish and French.
-  @tutorial_langs ~w(en es fr zh-Hans zh-Hant ja ko th vi fil ms hi bn ta km lo my ar ps he ru uk)
+  # Malay, Spanish, French, German and Portuguese.
+  @tutorial_langs ~w(en es fr de pt-BR zh-Hans zh-Hant ja ko th vi fil ms hi bn ta km lo my ar ps he ru uk)
   @rtl ~w(ar ps he)
 
   @doc "The languages the Tutorial is in, English first."
@@ -157,7 +157,8 @@ defmodule LeptonBuild.Docs do
   What keeps a translation of the Tutorial (`text`) from matching the
   English one (`english`): its lessons (headings: their levels and
   numbers), its commands (each example's lines without their comments,
-  which are translated), its links and its inline code. [] when it
+  which are translated), its links and its inline code; and characters
+  written as escapes (`xc2xa0`, `\\u00a0`). [] when it
   matches; a change to the English Tutorial is then to be made in every
   translation.
   """
@@ -173,7 +174,11 @@ defmodule LeptonBuild.Docs do
       {"inline code", &(&1 |> prose() |> code_spans())}
     ]
 
-    missing ++
+    # (a UTF-8 lead and continuation byte as text, or a \x / \u escape)
+    escapes = Regex.scan(~r/x[c-f][0-9a-f]x[89ab][0-9a-f]|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}/, tr) |> List.flatten()
+    escaped = if escapes == [], do: [], else: ["characters written as escapes: #{inspect(Enum.uniq(escapes))}"]
+
+    missing ++ escaped ++
       for {what, fun} <- checks, a = fun.(en), b = fun.(tr), a != b do
         diff = List.myers_difference(a, b) |> Enum.reject(&(elem(&1, 0) == :eq)) |> Enum.take(3)
         "#{what}: #{inspect(diff, limit: 6)}"

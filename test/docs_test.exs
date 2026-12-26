@@ -91,6 +91,10 @@ defmodule Lepton.DocsTest do
 
     bad = english |> String.replace("ip addr", "ip a") |> String.replace("(shell.html)", "(x.html)")
     assert [_, _] = Docs.tutorial_problems(english, String.replace(bad, "title: Tutorial", "title: Tutorial\nlang: xx\nname: X\ntoc: T"))
+
+    # (a character written as the text of its bytes: "commentairesxc2xa0:")
+    escaped = String.replace(english, "title: Tutorial", "title: Tutorial\nlang: xx\nname: X\ntoc: T") <> "Plus de détailsxc2xa0:\n"
+    assert ["characters written as escapes: " <> _] = Docs.tutorial_problems(english, escaped)
   end
 
   # The tutorial is a tour of everything, so it may be longer.
