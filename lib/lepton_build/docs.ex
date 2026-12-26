@@ -60,8 +60,8 @@ defmodule LeptonBuild.Docs do
 
   # The Tutorial's translations (docs/tutorial/LANG.md), in the language
   # menu's order: every language of the keyboard menu, Chinese, Filipino,
-  # Malay, Spanish, French, German and Portuguese.
-  @tutorial_langs ~w(en es fr de pt-BR zh-Hans zh-Hant ja ko th vi fil ms hi bn ta km lo my ar ps he ru uk)
+  # Malay, Spanish, French, German, Portuguese and Italian.
+  @tutorial_langs ~w(en es fr de pt-BR it zh-Hans zh-Hant ja ko th vi fil ms hi bn ta km lo my ar ps he ru uk)
   @rtl ~w(ar ps he)
 
   @doc "The languages the Tutorial is in, English first."
