@@ -59,8 +59,9 @@ defmodule LeptonBuild.Docs do
   def sections, do: @sections
 
   # The Tutorial's translations (docs/tutorial/LANG.md), in the language
-  # menu's order: every language of the keyboard menu, and Chinese.
-  @tutorial_langs ~w(en zh-Hans zh-Hant ja ko th vi hi bn ta km lo my ar ps he ru uk)
+  # menu's order: every language of the keyboard menu, Chinese, Filipino,
+  # Malay, Spanish and French.
+  @tutorial_langs ~w(en es fr zh-Hans zh-Hant ja ko th vi fil ms hi bn ta km lo my ar ps he ru uk)
   @rtl ~w(ar ps he)
 
   @doc "The languages the Tutorial is in, English first."

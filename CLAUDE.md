@@ -23,9 +23,10 @@ anything a user would notice. For each one:
    tables from the registry rather than copying usage text.
    The Tutorial (`docs/tutorial.md`) is also translated, in
    `docs/tutorial/LANG.md` (one per language of `Docs.tutorial_langs/0`:
-   the keyboard menu's, and Chinese): a change to it goes into every
-   translation, the same lessons, commands, links and code (the docs test
-   compares them; commands and on-screen labels stay in English).
+   the keyboard menu's, Chinese, Filipino, Malay, Spanish and French): a
+   change to it goes into every translation, the same lessons, commands,
+   links and code (the docs test compares them; commands and on-screen
+   labels stay in English).
 4. **Check**: `mix test` (includes `test/docs_test.exs`: links, every
    guide linked, every command documented; `test/man_test.exs`: every
    command has a manual page). `mix lepton.docs` writes
