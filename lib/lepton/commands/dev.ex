@@ -391,8 +391,12 @@ defmodule Lepton.Commands.Dev do
 
   defp git_cmd("commit", rest, ctx) do
     repo = repo!(ctx)
-    {opts, _} = getopt(rest, "m:aF:q")
-    if opts["a"] || opts["all"], do: Git.add(repo, for({p, _} <- Git.status(repo).unstaged, do: Path.join(repo.root, p)))
+    {opts, paths} = getopt(rest, "m:aF:qio")
+    typed = Enum.reject(paths, &(&1 == "--"))
+    paths = Enum.map(typed, &Path.expand(&1, ctx.cwd))
+    include? = opts["i"] || opts["include"]
+    all? = opts["a"] || opts["all"]
+    if all? && paths == [], do: Git.add(repo, for({p, _} <- Git.status(repo).unstaged, do: Path.join(repo.root, p)))
 
     message =
       cond do
@@ -404,21 +408,27 @@ defmodule Lepton.Commands.Dev do
         true -> edit_message(ctx, repo)
       end
 
-    if String.trim(message || "") == "" do
-      IO.err(ctx, "Aborting commit due to empty commit message.")
-      1
-    else
-      case Git.commit(repo, message, amend: opts["amend"] == true, allow_empty: opts["allow-empty"] == true) do
-        {:ok, sha} ->
-          files = length(Git.commit_diff(repo, sha) |> String.split("diff --git") |> tl())
-          if !(opts["q"] || opts["quiet"]), do: IO.puts(ctx, "[#{Git.current_branch(repo) || "detached HEAD"} #{String.slice(sha, 0, 7)}] #{message |> String.split("\n") |> hd()}")
-          if !(opts["q"] || opts["quiet"]), do: IO.puts(ctx, " #{files} file#{if files == 1, do: "", else: "s"} changed")
-          0
+    commit_opts = [amend: opts["amend"] == true, allow_empty: opts["allow-empty"] == true]
 
-        {:error, msg} ->
-          IO.puts(ctx, msg)
-          1
-      end
+    cond do
+      all? && paths != [] ->
+        IO.err(ctx, "fatal: paths with -a does not make sense")
+        128
+
+      String.trim(message || "") == "" ->
+        IO.err(ctx, "Aborting commit due to empty commit message.")
+        1
+
+      true ->
+        # (git commit PATH...: only those paths; -i PATH...: them too, with what's staged)
+        result =
+          cond do
+            paths == [] -> Git.commit(repo, message, commit_opts)
+            include? -> with({:ok, _} <- Git.add(repo, paths), do: Git.commit(repo, message, commit_opts))
+            true -> Git.commit_only(repo, message, paths, [as: typed] ++ commit_opts)
+          end
+
+        commit_result(ctx, repo, message, opts, result)
     end
   end
 
@@ -1059,6 +1069,37 @@ defmodule Lepton.Commands.Dev do
     case Git.restore(repo, Enum.map(paths, &Ctx.path(ctx, &1))) do
       :ok -> 0
       {:error, e} -> IO.err(ctx, "error: #{e}"); 1
+    end
+  end
+
+  defp commit_result(ctx, repo, message, opts, result) do
+    case result do
+      {:ok, sha} ->
+        files = length(Git.commit_diff(repo, sha) |> String.split("diff --git") |> tl())
+        if !(opts["q"] || opts["quiet"]), do: IO.puts(ctx, "[#{Git.current_branch(repo) || "detached HEAD"} #{String.slice(sha, 0, 7)}] #{message |> String.split("\n") |> hd()}")
+        if !(opts["q"] || opts["quiet"]), do: IO.puts(ctx, " #{files} file#{if files == 1, do: "", else: "s"} changed")
+        0
+
+      # (a pathspec git doesn't know: an error, on stderr)
+      {:error, "error: " <> _ = msg} ->
+        IO.err(ctx, msg)
+        1
+
+      # (nothing staged: the tree isn't always clean; git says what there is)
+      {:error, "nothing to commit, working tree clean" = msg} ->
+        s = Git.status(repo)
+
+        IO.puts(ctx, cond do
+          s.unstaged != [] -> ~s[no changes added to commit (use "git add" and/or "git commit -a")]
+          s.untracked != [] -> ~s[nothing added to commit but untracked files present (use "git add" to track)]
+          true -> msg
+        end)
+
+        1
+
+      {:error, msg} ->
+        IO.puts(ctx, msg)
+        1
     end
   end
 

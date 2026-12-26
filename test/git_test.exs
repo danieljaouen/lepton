@@ -435,6 +435,50 @@ defmodule Lepton.GitTest do
     assert out =~ "not checked out"
   end
 
+  # git commit mix.lock committed what was staged (nothing: "nothing to
+  # commit, working tree clean"), not mix.lock.
+  test "commit PATH: only those paths, as they are; what else is staged stays staged; -i, -a, unknown paths" do
+    dir = tmp_dir("gitcommitpaths")
+    run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end
+    {_, 0} = run.("git init -b main && mkdir -p sub && echo a > a && echo b > b && echo c > sub/c && echo d > sub/d && git add . && git commit -qm one")
+    files = fn rev -> {out, 0} = run.("git show --stat --format=%s #{rev}"); out end
+
+    {out, 0} = run.("echo a2 > a && echo b2 > b && git add b && git commit -m 'only a' a")
+    assert out =~ "only a" and out =~ "1 file changed"
+    assert {"a2\n", 0} = run.("git show HEAD:a")
+    assert {"b\n", 0} = run.("git show HEAD:b")
+    # (b, staged before, is still staged; a is as committed)
+    assert {"M  b\n", 0} = run.("git status --short")
+
+    # A folder: its tracked files, a deletion too, not the untracked.
+    {_, 0} = run.("echo c2 > sub/c && rm sub/d && echo new > sub/new && git commit -qm sub --message=ignored-not-a-path sub")
+    assert {"c2\n", 0} = run.("git show HEAD:sub/c")
+    assert {_, n} = run.("git show HEAD:sub/d")
+    assert n != 0
+    assert {_, n} = run.("git show HEAD:sub/new")
+    assert n != 0
+    assert {"M  b\n?? sub/new\n", 0} = run.("git status --short")
+
+    # --message TEXT, a path after it; -i: the path and what's staged.
+    {_, 0} = run.("echo a3 > a && git commit -q --message 'long form' -i a")
+    assert files.("HEAD") =~ "long form" and files.("HEAD") =~ "a " and files.("HEAD") =~ "b "
+    assert {"?? sub/new\n", 0} = run.("git status --short")
+
+    {out, 1} = run.("git commit -m x nothere")
+    assert out =~ "error: pathspec 'nothere' did not match any file(s) known to git"
+    {out, 1} = run.("git commit -m x sub/new")
+    assert out =~ "did not match any file(s) known to git"
+    {out, 128} = run.("echo a4 > a && git commit -a -m x a")
+    assert out =~ "paths with -a does not make sense"
+    {out, 1} = run.("git checkout -q a && git commit -m x b")
+    assert out =~ "nothing added to commit but untracked files present"
+    {out, 1} = run.("echo a5 > a && git commit -m x")
+    assert out =~ ~s[no changes added to commit (use "git add" and/or "git commit -a")]
+    {_, 0} = run.("git checkout -q a && rm sub/new")
+    {out, 1} = run.("git commit -m x")
+    assert out =~ "nothing to commit, working tree clean"
+  end
+
   test "a push sends what the server lacks, and only that, walking only the new commits" do
     dir = tmp_dir("gitpush")
     run = fn cmd -> sh(cmd <> " 2>&1", cwd: dir) end

@@ -10,9 +10,11 @@ defmodule Mix.Tasks.Lepton.Publish do
        itself is never committed: release assets are free, unlimited in
        bandwidth and keep the repository small. The stable download link
        is `…/releases/latest/download/lepton.iso`.
-    3. updates the checksum and size shown on the site (`index.html` in the
-       site checkout,
-       elements marked `data-iso-sha256` / `data-iso-size`)
+    3. updates the checksum, size and versions shown on the site (`index.html`
+       in the site checkout, elements marked `data-iso-sha256` /
+       `data-iso-size`, and `data-linux` ("Linux 7.3") / `data-iso-contents`
+       ("Linux 7.3 · Erlang/OTP 29.2 · Elixir 1.20.5"), from what the ISO
+       was built with)
     4. puts the site-wide `<head>` tags on any page that lacks them
        (`mix lepton.site.tags`)
     5. regenerates the documentation (`mix lepton.docs`: the site's `docs/` from
@@ -208,30 +210,49 @@ defmodule Mix.Tasks.Lepton.Publish do
   @doc false
   def size_text(bytes), do: "#{:erlang.float_to_binary(bytes / 1_000_000, decimals: 1)} MB"
 
-  defp update_site(site, sha, size, rev, dry, push) do
-    path = Path.join(site, "index.html")
-    html = File.read!(path)
-
-    updated =
+  @doc false
+  # The site's page with this ISO's checksum, size and versions in the
+  # marked elements (the kernel as "Linux 7.3": its major and minor).
+  def site_html(html, sha, size, {kernel, otp, elixir}) do
+    html =
       html
       |> replace_marked("data-iso-sha256", sha)
       |> replace_marked("data-iso-size", String.replace(size, " ", "&nbsp;"))
+
+    case String.split(kernel, ".") do
+      [major, minor | _] ->
+        linux = "Linux #{major}.#{minor}"
+
+        html
+        |> replace_marked("data-linux", linux)
+        |> replace_marked("data-iso-contents", "#{linux} &middot; Erlang/OTP #{otp} &middot; Elixir #{elixir}")
+
+      # (no build's lock to read the kernel from: the versions stay as they are)
+      _ ->
+        html
+    end
+  end
+
+  defp update_site(site, sha, size, rev, dry, push) do
+    path = Path.join(site, "index.html")
+    html = File.read!(path)
+    updated = site_html(html, sha, size, versions())
 
     cond do
       not String.contains?(html, "data-iso-sha256") ->
         Mix.raise("#{path} has no data-iso-sha256 element to update")
 
       updated == html ->
-        info("site already shows this checksum")
+        info("site already shows this checksum and these versions")
         false
 
       dry ->
-        info("would update the checksum and size in #{path}")
+        info("would update the checksum, size and versions in #{path}")
         false
 
       true ->
         File.write!(path, updated)
-        commit_and_push(site, ["index.html"], "Update ISO checksum and size (lepton@#{rev})", push)
+        commit_and_push(site, ["index.html"], "Update ISO checksum, size and versions (lepton@#{rev})", push)
         true
     end
   end

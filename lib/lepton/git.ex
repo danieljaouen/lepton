@@ -553,7 +553,8 @@ defmodule Lepton.Git do
           nil -> Map.delete(idx, rel)
           {mode, sha} ->
             full = Path.join(repo.root, rel)
-            base = if present?(full), do: Index.entry_for(full, rel, sha), else: %{path: rel, size: 0, mtime: {0, 0}}
+            # (a file deleted from the worktree: an entry with no stat info, as git keeps it)
+            base = if present?(full), do: Index.entry_for(full, rel, sha), else: %{path: rel, sha: sha, mode: 0, size: 0, mtime: {0, 0}, ctime: {0, 0}, ino: 0, dev: 0}
             Map.put(idx, rel, %{base | sha: sha, mode: String.to_integer(mode, 8), mtime: {0, 0}})
         end
       end)
@@ -646,6 +647,46 @@ defmodule Lepton.Git do
         update_head(repo, sha)
         {:ok, sha}
       end
+    end
+  end
+
+  @doc """
+  `git commit PATH...`: a commit of only those paths as they are in the
+  worktree (the tracked files at or under each, deleted ones too), on
+  top of HEAD; whatever else is staged stays staged, not in it. The
+  index then has those paths as committed. `{:error, msg}` for a path
+  git doesn't know, as git says it.
+  """
+  def commit_only(repo, message, paths, opts \\ []) do
+    orig = Index.read(repo)
+    head = head_tree(repo)
+    known = Map.merge(head, orig)
+    rels = Enum.map(paths, &(normalize_path(repo, &1) |> String.trim("/")))
+
+    # (the paths' names as typed, for the error: opts[:as])
+    case Enum.find(Enum.zip(opts[:as] || paths, rels), fn {_, rel} -> matching(known, if(rel == ".", do: "", else: rel)) == [] end) do
+      {p, _} ->
+        {:error, "error: pathspec '#{p}' did not match any file(s) known to git"}
+
+      nil ->
+        rels = Enum.map(rels, &if(&1 == ".", do: "", else: &1))
+        under? = fn path -> Enum.any?(rels, &(&1 == "" or path == &1 or String.starts_with?(path, &1 <> "/"))) end
+
+        # (HEAD's tree, the paths' worktree files over it: not the untracked ones)
+        unstage(repo, :all)
+        add(repo, Enum.map(rels, &Path.join(repo.root, &1)))
+        staged = Index.read(repo) |> Map.filter(fn {path, _} -> not under?.(path) or Map.has_key?(known, path) end)
+        Index.write(repo, staged)
+
+        case commit(repo, message, opts) do
+          {:ok, _} = ok ->
+            Index.write(repo, Map.merge(Map.reject(orig, fn {path, _} -> under?.(path) end), Map.filter(staged, fn {path, _} -> under?.(path) end)))
+            ok
+
+          error ->
+            Index.write(repo, orig)
+            error
+        end
     end
   end
 

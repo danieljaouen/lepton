@@ -46,10 +46,12 @@ piped, redirected to a file, or run through `lepton`, it is plain text,
   resets the working tree too, discarding them. The old commit is kept
   in ORIG_HEAD: `reset --hard ORIG_HEAD` undoes a reset. `reset PATH`
   unstages PATH.
-- `commit [-a] [-q] [-m MESSAGE... | -F FILE] [--amend] [--allow-empty]`: record
+- `commit [-a] [-q] [-m MESSAGE... | -F FILE] [--amend] [--allow-empty] [-i] [--] [PATH...]`: record
   the staged changes. Without `-m` or `-F`, the editor opens for the
   message. Several `-m`s are paragraphs: a subject, then a body. `-q`:
-  quietly.
+  quietly. With PATHs (files or folders): only those, as they are in
+  the working tree (their tracked files, deleted ones too); what else is
+  staged stays staged for later. `-i PATH...`: those and what's staged.
 - `log [-n N] [-p] [--stat] [--oneline] [--graph] [--all] [--pretty=FORMAT]
   [--grep=PATTERN] [--author=PATTERN] [-i] [-S STRING] [-G REGEX] [REV...] [--] [PATH...]`:
   show the history, from HEAD or from each REV. `A..B`: what B has that A

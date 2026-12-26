@@ -21,6 +21,25 @@ defmodule Lepton.PublishTest do
     assert GitHub.git_env(nil) == []
   end
 
+  # The site said Linux 6.18 and OTP 29.1.3 long after Lepton moved to 7.3 and 29.2.
+  test "the site's page gets the ISO's checksum, size and versions in its marked elements" do
+    html = ~S"""
+    <div class="layer"><strong data-linux>Linux 6.18</strong><span>Alpine</span></div>
+    <dd><span data-iso-size>1&nbsp;MB</span></dd>
+    <dd data-iso-contents>Linux 6.18 &middot; Erlang/OTP 29.1.3 &middot; Elixir 1.20.4</dd>
+    <code class="hash" data-iso-sha256>old</code>
+    """
+
+    out = Mix.Tasks.Lepton.Publish.site_html(html, "abc123", "184.7 MB", {"7.3.11", "29.2", "1.20.5"})
+    assert out =~ ~s(<strong data-linux>Linux 7.3</strong><span>Alpine</span>)
+    assert out =~ ~s(<dd data-iso-contents>Linux 7.3 &middot; Erlang/OTP 29.2 &middot; Elixir 1.20.5</dd>)
+    assert out =~ ~s(<span data-iso-size>184.7&nbsp;MB</span>) and out =~ ~s(data-iso-sha256>abc123</code>)
+
+    # (no kernel known: the versions are left alone, the checksum still updated)
+    out = Mix.Tasks.Lepton.Publish.site_html(html, "abc123", "184.7 MB", {"?", "29.2", "1.20.5"})
+    assert out =~ "Linux 6.18 &middot; Erlang/OTP 29.1.3" and out =~ "abc123"
+  end
+
   test "the site submodule: only a checkout of its own counts, not a folder inside this repository" do
     root = tmp_dir("publish-root")
     {_, 0} = System.cmd("git", ["init", "-q", root])
