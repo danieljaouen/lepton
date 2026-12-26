@@ -130,4 +130,29 @@ defmodule Lepton.BidiTest do
     refute rows == Font.sized_rows("?", white, black, false, 16, 1)
     assert Enum.count(rows, &(:binary.match(&1, white) != :nomatch)) > 8
   end
+
+  # esbuild's "⚡" (two cells; the terminal draws "!" for it) was drawn one
+  # cell wide at 16 pixels: the row came out short and the Terminal window
+  # crashed (as when tmux brought back a pane that showed it).
+  test "a character fills the cells it is given at every text size" do
+    alias Lepton.Wayland.Font
+    white = <<255, 255, 255, 255>>
+    black = <<0, 0, 0, 255>>
+
+    for size <- Font.sizes(), cells <- [1, 2], g <- ["!", "a", "中", ""] do
+      {cw, ch} = Font.cell(size)
+      rows = Font.sized_rows(g, white, black, false, size, cells)
+      assert length(rows) == ch and Enum.all?(rows, &(byte_size(&1) == cells * cw * 4)), "#{inspect(g)} at #{size}, #{cells} cells"
+    end
+
+    # ("!" in two cells: in the middle)
+    rows = Font.sized_rows("!", white, black, false, 16, 2)
+    assert Enum.any?(rows, &(binary_part(&1, 0, 16) == :binary.copy(black, 4) and :binary.match(&1, white) != :nomatch))
+
+    for size <- Font.sizes() do
+      {cw, ch} = Font.cell(size)
+      {px, _} = Lepton.Photon.Term.render_row([{"x", ""}, {"⚡", ""}, {"", ""}, {"y", "1"}], %{}, %{text_size: size, cw: cw, ch: ch})
+      assert byte_size(px) == 4 * cw * ch * 4, "⚡ at #{size}"
+    end
+  end
 end

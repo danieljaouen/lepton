@@ -215,7 +215,9 @@ defmodule Lepton.Wayland.Font do
       {8, rows} = wide |> unifont_bits() |> scale(8, 16)
       for r <- rows, do: bit_row(r, 8, fg, bg)
     else
-      _ -> grapheme_rows(g, fg, bg, bold?)
+      # (as wide as its cells, as at every other size: a one-cell
+      # character in two, such as the terminal's "!" for ⚡, centred)
+      _ -> g |> grapheme_rows(fg, bg, bold?) |> fill(cells * 8, bg)
     end
   end
 
@@ -226,11 +228,29 @@ defmodule Lepton.Wayland.Font do
     {sw, bits} =
       case String.to_charlist(g) do
         [cp] when cells == 1 and is_map_key(map, cp) -> {w, psf_bits(elem(glyphs, map[cp]), size, w)}
-        [] -> {w, List.duplicate(0, size)}
+        [] -> {w * cells, List.duplicate(0, size)}
         cps -> cps |> cluster(bold?) |> unifont_bits() |> scale(w * cells, size)
       end
 
     for r <- bits, do: bit_row(r, sw, fg, bg)
+  end
+
+  # Rows exactly `px` pixels wide: narrower ones centred on `bg`, wider ones cut.
+  defp fill(rows, px, bg) do
+    want = px * byte_size(bg)
+
+    for row <- rows do
+      have = byte_size(row)
+
+      cond do
+        have == want -> row
+        have > want -> binary_part(row, 0, want)
+        true ->
+          left = div(div(want - have, byte_size(bg)), 2)
+          right = div(want - have, byte_size(bg)) - left
+          IO.iodata_to_binary([:binary.copy(bg, left), row, :binary.copy(bg, right)])
+      end
+    end
   end
 
   # A PSF glyph's rows as integers `w` bits wide.
