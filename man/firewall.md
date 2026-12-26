@@ -39,6 +39,12 @@ stopped, and what passes through (Docker's containers, so ports that
   (`51413/udp`; `/tcp` may be written too). Root only.
 - `deny PORT...`: stop allowing them. Connections already open stay
   open; new ones are turned away. Root only.
+- `watch`: show what the firewall turns away as it comes, a line a
+  packet (at most 20 a second), until Ctrl-C: the protocol, where it
+  came from (address and port), the port it was for, and the interface.
+  While it runs, the firewall logs those packets to the kernel's log
+  (`dmesg`, prefixed `lepton-firewall:`); it stops when no one watches.
+  Root only.
 - `rules`: the rules, as `nft list ruleset` would show them.
 - `server`: turn it on and keep it on until stopped: what the
   `firewall` service runs. Root only.
@@ -68,6 +74,7 @@ A port that a program listens on is not opened by itself: allow it
     sudo firewall allow 80 443
     sudo firewall allow 6881-6889 51820/udp
     sudo firewall deny 80
+    sudo firewall watch
     firewall rules
 
 ## SEE ALSO

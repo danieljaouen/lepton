@@ -115,8 +115,9 @@ defmodule LeptonBuild.Image do
   )
 
   # The firewall (Lepton.Firewall): nftables and its conntrack expression
-  # (with their dependencies), loaded when it starts.
-  @firewall_modules ~w(nf_tables nft_ct nf_conntrack)
+  # (with their dependencies), loaded when it starts; and for `firewall
+  # watch`, the limit and log expressions and the kernel log's logger.
+  @firewall_modules ~w(nf_tables nft_ct nf_conntrack nft_limit nft_log nf_log_syslog)
 
   # A VPN (Lepton.VPN): WireGuard, loaded when one connects.
   @vpn_modules ~w(wireguard)

@@ -27,6 +27,10 @@ defmodule Lepton.Firewall do
 
   @default [{:tcp, 22, 22}]
   @modules ~w(nf_tables nft_ct)
+  # (for `firewall watch`: the kernel's log of what is turned away)
+  @log_modules ~w(nft_limit nft_log nf_log_syslog)
+  @prefix "lepton-firewall: "
+  @limit "limit rate 20/second burst 40 packets"
 
   def path, do: Lepton.Persist.state_path("firewall/allowed")
 
@@ -125,16 +129,27 @@ defmodule Lepton.Firewall do
   The `input` chain's rules for `allowed`, in order: `[{text, exprs}]`,
   `text` as `nft list ruleset` shows the rule. (`lo: false` leaves out
   loopback's rule, which the tests need: everything they can reach
-  comes in through loopback.)
+  comes in through loopback.) `log: true` (while `firewall watch`
+  runs) logs what is turned away to the kernel's log, at most 20
+  packets a second, at debug level (no console shows it).
   """
   def rules(allowed, opts \\ []) do
     lo = if Keyword.get(opts, :lo, true), do: [{~s(iifname "lo" accept), Nft.iifname("lo") ++ [Nft.accept()]}], else: []
+    log? = Keyword.get(opts, :log, false)
+
+    log_invalid =
+      if log?, do: [{~s(ct state invalid #{@limit} log prefix "#{@prefix}invalid: " level debug), Nft.ct_state([:invalid]) ++ [Nft.limit(20, 40), Nft.log(@prefix <> "invalid: ")]}], else: []
+
+    log_rest = if log?, do: [{~s(#{@limit} log prefix "#{@prefix}" level debug), [Nft.limit(20, 40), Nft.log(@prefix)]}], else: []
 
     [{"ct state established,related accept", Nft.ct_state([:established, :related]) ++ [Nft.accept()]}] ++
       lo ++
       [
         {"meta l4proto icmp accept", Nft.l4proto(:icmp) ++ [Nft.accept()]},
-        {"meta l4proto ipv6-icmp accept", Nft.l4proto(:icmpv6) ++ [Nft.accept()]},
+        {"meta l4proto ipv6-icmp accept", Nft.l4proto(:icmpv6) ++ [Nft.accept()]}
+      ] ++
+      log_invalid ++
+      [
         {"ct state invalid drop", Nft.ct_state([:invalid]) ++ [Nft.drop()]},
         {"udp sport 67 udp dport 68 accept", Nft.l4proto(:udp) ++ Nft.sport(67) ++ Nft.dport(68, 68) ++ [Nft.accept()]},
         {"udp sport 5353 ip ttl 255 accept", Nft.nfproto(:ipv4) ++ Nft.l4proto(:udp) ++ Nft.sport(5353) ++ Nft.hop_limit(:ipv4, 255) ++ [Nft.accept()]},
@@ -143,7 +158,8 @@ defmodule Lepton.Firewall do
       for {proto, a, b} <- normalize(allowed) do
         ports = if a == b, do: "#{a}", else: "#{a}-#{b}"
         {"#{proto} dport #{ports} accept", Nft.l4proto(proto) ++ Nft.dport(a, b) ++ [Nft.accept()]}
-      end
+      end ++
+      log_rest
   end
 
   @doc "The rules for `allowed` as `nft list ruleset` shows them."
@@ -168,7 +184,7 @@ defmodule Lepton.Firewall do
       with {:ok, sock} <- Nft.open(),
            :ok <- first_apply(sock, 10) do
         out.("Firewall on: other machines can connect to #{describe(allowed())} only.\n")
-        loop(sock, out)
+        loop(%{sock: sock, out: out, watchers: %{}})
       else
         error ->
           Process.unregister(__MODULE__)
@@ -193,33 +209,76 @@ defmodule Lepton.Firewall do
     end
   end
 
-  defp loop(sock, out) do
+  defp loop(st) do
     receive do
       {:firewall_reload, from, ref} ->
         allowed = allowed()
 
         result =
-          case Nft.apply(sock, rules(allowed)) do
+          case apply_now(st) do
             :ok ->
-              out.("Rules changed: other machines can connect to #{describe(allowed)} only.\n")
+              st.out.("Rules changed: other machines can connect to #{describe(allowed)} only.\n")
               :ok
 
             {:error, why} ->
               msg = "the kernel refused the new rules (the old ones stay): #{Nft.describe_error(why)}"
-              out.(msg <> "\n")
+              st.out.(msg <> "\n")
               {:error, msg}
           end
 
         send(from, {ref, result})
-        loop(sock, out)
+        loop(st)
+
+      # `firewall watch`: log while a watcher runs
+      {:firewall_watch, from, ref} ->
+        for m <- @log_modules, do: Lepton.Kmod.modprobe(m)
+        mon = Process.monitor(from)
+        watching = %{st | watchers: Map.put(st.watchers, mon, from)}
+
+        case apply_now(watching) do
+          :ok ->
+            if st.watchers == %{}, do: st.out.("Logging what is turned away (firewall watch).\n")
+            send(from, {ref, :ok})
+            loop(watching)
+
+          {:error, why} ->
+            Process.demonitor(mon, [:flush])
+            send(from, {ref, {:error, "the kernel can't log what is turned away: #{Nft.describe_error(why)}"}})
+            loop(st)
+        end
+
+      {:DOWN, mon, :process, _, _} ->
+        if Map.has_key?(st.watchers, mon) do
+          st = %{st | watchers: Map.delete(st.watchers, mon)}
+
+          if st.watchers == %{} do
+            apply_now(st)
+            st.out.("No longer logging what is turned away.\n")
+          end
+
+          loop(st)
+        else
+          loop(st)
+        end
     end
   end
+
+  defp apply_now(st), do: Nft.apply(st.sock, rules(allowed(), log: st.watchers != %{}))
 
   @doc "Is the firewall on (its server running, in this Lepton)?"
   def running?, do: Process.whereis(__MODULE__) != nil
 
   @doc "Apply the ports allowed now: `:ok`, `:off` (not running), or `{:error, why}`."
-  def reload do
+  def reload, do: call(:firewall_reload)
+
+  @doc """
+  Log what is turned away (to the kernel's log, prefixed `#{@prefix}`)
+  while the calling process runs: `:ok`, `:off`, or `{:error, why}`.
+  `dropped/2` reads it back.
+  """
+  def watch, do: call(:firewall_watch)
+
+  defp call(tag) do
     case Process.whereis(__MODULE__) do
       nil ->
         :off
@@ -227,7 +286,7 @@ defmodule Lepton.Firewall do
       pid ->
         ref = make_ref()
         mon = Process.monitor(pid)
-        send(pid, {:firewall_reload, self(), ref})
+        send(pid, {tag, self(), ref})
 
         receive do
           {^ref, result} -> Process.demonitor(mon, [:flush]); result
@@ -235,6 +294,40 @@ defmodule Lepton.Firewall do
         after
           10_000 -> Process.demonitor(mon, [:flush]); {:error, "the firewall didn't answer"}
         end
+    end
+  end
+
+  @doc """
+  The packets turned away in the kernel's log (`dmesg` text) after the
+  timestamp `since`: `{[%{proto, from, port, to, iface, invalid}], last}`.
+  """
+  def dropped(text, since) do
+    {lines, last} = Lepton.KernelLog.new_lines(text, since)
+    {for(line <- lines, String.starts_with?(line, @prefix), do: parse_logged(line)), last}
+  end
+
+  @doc false
+  # nf_log_syslog's line: "IN=wlan0 OUT= MAC=... SRC=... DST=... ... PROTO=UDP SPT=443 DPT=39787 ..."
+  def parse_logged(line) do
+    f = for [_, k, v] <- Regex.scan(~r/\b([A-Z]+)=(\S*)/, line), into: %{}, do: {k, v}
+
+    %{proto: f["PROTO"], from: f["SRC"], from_port: f["SPT"], to: f["DST"], port: f["DPT"], iface: f["IN"],
+      type: f["TYPE"], invalid: String.starts_with?(line, @prefix <> "invalid: ")}
+  end
+
+  @doc "One packet turned away, as `firewall watch` shows it."
+  def format_dropped(p) do
+    from = if p.from_port, do: "#{p.from} port #{p.from_port}", else: p.from
+    to = if p.port, do: "to port #{p.port}", else: if(p.type, do: "(type #{p.type})", else: "")
+    notes = Enum.reject([p.iface, if(p.invalid, do: "not part of a connection the kernel knows: invalid")], &(&1 in [nil, ""]))
+    String.trim("#{p.proto || "?"} from #{from} #{to}") <> if(notes == [], do: "", else: " (#{Enum.join(notes, ", ")})")
+  end
+
+  @doc "The kernel's log, as `dmesg` prints it (\"\" when it can't be read)."
+  def kernel_log do
+    case Lepton.Sys.shim("dmesg", []) do
+      {out, 0} -> out
+      _ -> ""
     end
   end
 
@@ -327,6 +420,11 @@ defmodule Lepton.Firewall.Nft do
   end
 
   def verdict(code), do: {"immediate", u32(1, @verdict_reg) <> nest(2, nest(2, attr(1, <<code::signed-big-32>>)))}
+  # (limit: so many packets a second, `burst` at once; log: to the kernel's
+  # log through nf_log_syslog, at debug level, 7)
+  def limit(rate, burst), do: {"limit", u64(1, rate) <> u64(2, 1) <> u32(3, burst) <> u32(4, 0) <> u32(5, 0)}
+  def log(prefix), do: {"log", str(2, prefix) <> u32(5, 7)}
+
   def accept, do: verdict(1)
   def drop, do: verdict(0)
 
@@ -403,6 +501,7 @@ defmodule Lepton.Firewall.Nft do
   defp nest(type, data), do: attr(type ||| @nested, data)
   defp str(type, s), do: attr(type, s <> <<0>>)
   defp u32(type, v), do: attr(type, <<v::big-32>>)
+  defp u64(type, v), do: attr(type, <<v::big-64>>)
 
   @doc false
   # The messages in `data`: `[{type, flags, seq, payload}]`.

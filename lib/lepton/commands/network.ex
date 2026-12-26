@@ -1348,14 +1348,14 @@ defmodule Lepton.Commands.Network do
 
   # -- firewall ---------------------------------------------------------------------------------
 
-  @firewall_usage "usage: firewall [status] | allow PORT[/udp]... | deny PORT[/udp]... | rules | server"
+  @firewall_usage "usage: firewall [status] | allow PORT[/udp]... | deny PORT[/udp]... | watch | rules | server"
 
   defcmd "firewall", "turn away connections from other machines but to the ports you allow (off until you turn it on)",
-    usage: "firewall [status] | allow PORT[/udp]... | deny PORT[/udp]... | rules | server" do
+    usage: "firewall [status] | allow PORT[/udp]... | deny PORT[/udp]... | watch | rules | server" do
     firewall(args, ctx)
   end
 
-  defp firewall([cmd | _], ctx) when cmd in ~w(allow deny server) and ctx.user != "root", do: Lepton.Users.denied(ctx, "firewall #{cmd}")
+  defp firewall([cmd | _], ctx) when cmd in ~w(allow deny watch server) and ctx.user != "root", do: Lepton.Users.denied(ctx, "firewall #{cmd}")
 
   defp firewall(args, ctx) when args in [[], ["status"]] do
     alias Lepton.Firewall
@@ -1456,6 +1456,25 @@ defmodule Lepton.Commands.Network do
     end
   end
 
+  defp firewall(["watch"], ctx) do
+    alias Lepton.Firewall
+
+    case Firewall.watch() do
+      :ok ->
+        IO.puts(ctx, "What the firewall turns away, as it comes (at most 20 packets a second); Ctrl-C to stop:")
+        {_, since} = Firewall.dropped(Firewall.kernel_log(), -1.0)
+        firewall_watch(ctx, since)
+
+      :off ->
+        IO.err(ctx, "firewall: the firewall is off: nothing is turned away (sudo svc start firewall turns it on)")
+        1
+
+      {:error, why} ->
+        IO.err(ctx, "firewall: #{why}")
+        1
+    end
+  end
+
   defp firewall(["rules"], ctx) do
     alias Lepton.Firewall
 
@@ -1474,6 +1493,14 @@ defmodule Lepton.Commands.Network do
   defp firewall(_, ctx) do
     IO.err(ctx, @firewall_usage)
     2
+  end
+
+  defp firewall_watch(ctx, since) do
+    Process.sleep(500)
+    {packets, since} = Lepton.Firewall.dropped(Lepton.Firewall.kernel_log(), since)
+    time = Calendar.strftime(Lepton.Time.local(), "%H:%M:%S")
+    for p <- packets, do: IO.puts(ctx, "#{time}  " <> Lepton.Firewall.format_dropped(p))
+    firewall_watch(ctx, since)
   end
 
   defcmd "nc", "connect to a TCP port and pass standard input and output (netcat), optionally through a proxy",

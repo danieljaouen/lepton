@@ -69,6 +69,28 @@ defmodule Lepton.FirewallTest do
     assert names.(List.last(Firewall.rules([{:tcp, 6881, 6889}]))) == ~w(meta cmp payload cmp cmp immediate)
   end
 
+  test "watching: logging rules before the invalid drop and at the end, and the log lines read back" do
+    texts = for {t, _} <- Firewall.rules([{:tcp, 22, 22}], log: true), do: t
+    i = Enum.find_index(texts, &(&1 == "ct state invalid drop"))
+    assert Enum.at(texts, i - 1) == ~s(ct state invalid limit rate 20/second burst 40 packets log prefix "lepton-firewall: invalid: " level debug)
+    assert List.last(texts) == ~s(limit rate 20/second burst 40 packets log prefix "lepton-firewall: " level debug)
+    assert length(texts) == length(Firewall.rules([{:tcp, 22, 22}])) + 2
+    {_, last} = List.last(Firewall.rules([], log: true))
+    assert Enum.map(last, &elem(&1, 0)) == ~w(limit log)
+
+    dmesg = """
+    [  100.000000] usb 1-1: new device
+    [  101.500000] lepton-firewall: IN=wlan0 OUT= MAC=aa:bb:cc:dd:ee:ff:11:22:33:44:55:66:08:00 SRC=104.16.124.96 DST=192.168.1.23 LEN=1252 TOS=0x00 PREC=0x00 TTL=57 ID=0 DF PROTO=UDP SPT=443 DPT=39787 LEN=1232
+    [  102.250000] lepton-firewall: invalid: IN=wlan0 OUT= MAC=aa:bb SRC=2606:4700::6810:7c60 DST=2001:db8::5 LEN=72 TC=0 HOPLIMIT=57 FLOWLBL=0 PROTO=TCP SPT=443 DPT=50000 WINDOW=0 RES=0x00 RST URGP=0
+    """
+
+    assert {[udp, tcp], 102.25} = Firewall.dropped(dmesg, 100.0)
+    assert {[_tcp], _} = Firewall.dropped(dmesg, 101.5)
+    assert udp == %{proto: "UDP", from: "104.16.124.96", from_port: "443", to: "192.168.1.23", port: "39787", iface: "wlan0", type: nil, invalid: false}
+    assert Firewall.format_dropped(udp) == "UDP from 104.16.124.96 port 443 to port 39787 (wlan0)"
+    assert Firewall.format_dropped(tcp) == "TCP from 2606:4700::6810:7c60 port 443 to port 50000 (wlan0, not part of a connection the kernel knows: invalid)"
+  end
+
   test "the batch: begin, the table (made, deleted, made with the owner flag), the chain, the rules in order, end" do
     rules = Firewall.rules([{:tcp, 22, 22}])
     {data, seqs} = Nft.batch(rules, 100)
@@ -154,6 +176,10 @@ defmodule Lepton.FirewallTest do
     assert {out, 2} = sh("firewall allow 70000 2>&1")
     assert out =~ "70000: a port is a number"
     assert {_, 2} = sh("firewall allow 2>&1")
+    assert {out, 1} = sh("firewall watch 2>&1", user: "alice")
+    assert out =~ "permission denied"
+    assert {out, 1} = sh("firewall watch 2>&1")
+    assert out =~ "the firewall is off"
     assert {out, 2} = sh("firewall open 80 2>&1")
     assert out =~ "usage: firewall"
     assert Firewall.allowed() == [{:tcp, 80, 80}, {:udp, 6881, 6889}]
@@ -215,5 +241,49 @@ defmodule Lepton.FirewallTest do
 
     assert Nft.table?() == false
     assert connect.(pa) == :ok and connect.(pb) == :ok
+  end
+  # The kernel's log of what is turned away (firewall watch), for real.
+  @tag :native
+  test "nftables: watching logs what is turned away; a watcher's end stops the logging" do
+    for m <- ~w(nf_tables nft_ct nft_limit nft_log nf_log_syslog), do: Lepton.Kmod.modprobe(m)
+    {:ok, closed} = :gen_udp.open(0, ip: {127, 0, 0, 1})
+    {:ok, port} = :inet.port(closed)
+    test = self()
+
+    owner =
+      spawn(fn ->
+        {:ok, sock} = Nft.open()
+        send(test, {:applied, Nft.apply(sock, Firewall.rules([], lo: false, log: true))})
+        receive do: (:stop -> :ok)
+      end)
+
+    try do
+      assert_receive {:applied, :ok}, 5000
+      {_, since} = Firewall.dropped(Firewall.kernel_log(), -1.0)
+      {:ok, s} = :gen_udp.open(0, ip: {127, 0, 0, 1})
+      :ok = :gen_udp.send(s, {127, 0, 0, 1}, port, "knock")
+      Process.sleep(300)
+      {packets, _} = Firewall.dropped(Firewall.kernel_log(), since)
+      assert Enum.any?(packets, &(&1.proto == "UDP" and &1.port == "#{port}" and &1.iface == "lo"))
+    after
+      Process.exit(owner, :kill)
+      Process.sleep(200)
+    end
+
+    # through the service: a watcher adds the two logging rules, its end takes them away
+    server = spawn(fn -> Firewall.serve(fn _ -> :ok end) end)
+
+    try do
+      assert Enum.any?(1..50, fn _ -> Firewall.running?() || (Process.sleep(100) && false) end)
+      {:ok, plain} = Nft.rule_count()
+      watcher = spawn(fn -> send(test, {:watch, Firewall.watch()}); receive do: (:stop -> :ok) end)
+      assert_receive {:watch, :ok}, 5000
+      assert Nft.rule_count() == {:ok, plain + 2}
+      Process.exit(watcher, :kill)
+      assert Enum.any?(1..50, fn _ -> Nft.rule_count() == {:ok, plain} || (Process.sleep(100) && false) end)
+    after
+      Process.exit(server, :kill)
+      Process.sleep(200)
+    end
   end
 end

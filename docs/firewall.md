@@ -18,6 +18,7 @@ firewall                          # on or off, the ports allowed, what listens
 sudo svc enable --now firewall    # turn it on, now and at every boot
 sudo firewall allow 80 443        # let other machines reach a web server too
 sudo firewall deny 80             # ... and no longer
+sudo firewall watch               # what it turns away, as it comes
 sudo svc disable --now firewall   # turn it off
 ```
 
@@ -88,6 +89,27 @@ A change takes effect at once, with no moment when the firewall is off.
 It is kept in `/var/lib/lepton/firewall/allowed`, one port per line, so it
 persists after a restart on an installed system. Connections already open
 stay open after a `deny`.
+
+## Seeing what is turned away
+
+If something stops working while the firewall is on, watch what it
+turns away while you try again:
+
+```sh
+sudo firewall watch
+```
+
+```
+What the firewall turns away, as it comes (at most 20 packets a second); Ctrl-C to stop:
+20:41:03  TCP from 203.0.113.9 port 51234 to port 8080 (wlan0)
+20:41:05  UDP from 192.168.1.40 port 40000 to port 51413 (wlan0)
+```
+
+Each line is a packet: where it came from, the port on this machine it
+was for, and the network interface. To let such packets in, allow the
+port (`sudo firewall allow 8080`). On the internet, strangers' scans
+show up too: they are what a firewall is for. The firewall logs only
+while you watch, so the system log doesn't fill up.
 
 ## What always comes in
 
