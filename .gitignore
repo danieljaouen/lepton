@@ -7,3 +7,6 @@ erl_crash.dump
 
 # Logs left by test runs
 /*.log
+
+# Claude Code settings (local)
+/.claude/
