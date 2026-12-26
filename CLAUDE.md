@@ -56,10 +56,12 @@ layout); feature documentation lives in `docs/`, not in the README.
   Mac): the VM suite runs here too; don't send it to the Mac. QEMU is an
   app installed on demand: if `qemu-system-aarch64` isn't on PATH, ask
   the user to run `sudo app install qemu` (root only; `lepton app list`
-  shows what is installed). Lepton's `mix` and Claude Code's bash then
-  find it. Without `/dev/kvm` (Lepton not booted with nested
-  virtualization, as in UTM by default) QEMU emulates the CPU, many times
-  slower: pass a longer limit, `mix lepton.qemu --test --timeout 3600000`,
+  shows what is installed). Lepton's `mix` finds it at once; Claude
+  Code's bash only after Claude Code restarts (its PATH is set when it
+  starts), so ask the user to restart it. Without `/dev/kvm` (Lepton
+  not booted with nested virtualization, as in UTM by default) QEMU
+  emulates the CPU, many times slower: pass a longer limit,
+  `mix lepton.qemu --test --timeout 3600000`,
   and say the run was emulated. With `/dev/kvm` it takes about as long as
   on the Mac. See docs/virtual-machines.md.
 - The README "Testing" section and the site's stats quote the counts;
@@ -82,8 +84,8 @@ Firefox lives, gets updates only until the next stable release (about
 every six months), so move `@branch` when one comes out. Check what the
 app definition pins and excludes (gdk-pixbuf is pinned to v3.23: newer
 builds decode images through glycin's sandboxed helpers), update
-docs/apps.md, and test Firefox in a VM before publishing. The next,
-v3.26, is due around May 2027 (Alpine releases each May and November).
+docs/apps.md, and test Firefox in a VM before publishing. Alpine
+releases each May and November; `@branch` names the one in use.
 
 ## Version updates (on request)
 
@@ -129,5 +131,5 @@ before it builds again.
   `$LEPTON_DOTFILES`).
 - `../lepton.iso`: ISO releases (GitHub Releases; never commit the ISO)
 
-Commit or push only when asked. End commit messages with:
-`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+Commit or push only when asked. End commit messages with the
+`Co-Authored-By:` line Claude Code gives for the model doing the work.
