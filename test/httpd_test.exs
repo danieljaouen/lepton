@@ -334,7 +334,10 @@ defmodule Lepton.HTTPDTest do
     assert {200, _, "Contact: x"} = get(port, "/.well-known%2fsecurity.txt")
     assert {200, _, "page"} = get(port, "/sub%2Fpage/")
     assert {301, %{"location" => "/sub/page/"}, _} = get(port, "/sub%2fpage")
-    for p <- ["/%2f.git%2fconfig", "/sub%2f..%2f.env", "/%2f%2eenv"], do: assert({code, _, _} = get(port, p)) && assert(code in [403, 404], p)
+    for p <- ["/%2f.git%2fconfig", "/sub%2f..%2f.env", "/%2f%2eenv"] do
+      assert {code, _, _} = get(port, p)
+      assert code in [403, 404], p
+    end
     assert HTTPD.slashes("/a%2Fb%2fc/?next=%2Fd%2f") == "/a/b/c/?next=%2Fd%2f"
     assert {404, _, _} = get(port, "/%zz")
     assert {400, _, _} = get(port, "/a%00b")
