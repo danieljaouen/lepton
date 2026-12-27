@@ -45,6 +45,7 @@ defmodule Lepton.Photon.WM.Classic do
     {"Radio", :radio, [command: "radio", title: "Radio"]},
     {"Camera", :camera, [camera: true, title: "Camera"]},
     {"Photo", :photo, [photo: true, title: "Photo"]},
+    {"GIMP", :gimp, [app: "gimp", title: "GIMP"]},
     {"Torrents", :torrent, [command: "torrent", title: "Torrents"]},
     {"IRC", :irc, [command: "irc", title: "IRC"]},
     {"SNES", :snes, [command: "snes", title: "SNES"]},
@@ -74,7 +75,8 @@ defmodule Lepton.Photon.WM.Classic do
     {"Passwords", :vault, [vault: true, title: "Passwords"]},
     {"Monero", :monero, [monero: true, title: "Monero"]},
     {"Camera", :camera, [camera: true, title: "Camera"]},
-    {"Photo", :photo, [photo: true, title: "Photo"]}
+    {"Photo", :photo, [photo: true, title: "Photo"]},
+    {"GIMP", :gimp, [app: "gimp", title: "GIMP"]}
   ]
 
   @impl true
@@ -1014,8 +1016,9 @@ defmodule Lepton.Photon.WM.Classic do
 
   # -- the Start menu ------------------------------------------------------------------------------
 
-  # Items 24 pixels high, or 20 on a screen too short for the menu that way.
-  defp item_h(s), do: if(menu_height(@item_h) <= s.h - @taskbar, do: @item_h, else: 20)
+  # Items 24 pixels high, or as high as lets the menu fit on a shorter
+  # screen (20, 18, at least 16: an icon's height).
+  defp item_h(s), do: Enum.find([@item_h, 20, 18], 16, &(menu_height(&1) <= s.h - @taskbar))
   defp menu_height(item_h), do: Enum.reduce(@menu, 6, fn :separator, h -> h + @separator_h; _, h -> h + item_h end)
   defp menu_rect(s), do: {2, s.h - @taskbar - menu_height(item_h(s)) + 2, @menu_w, menu_height(item_h(s))}
 
@@ -1694,6 +1697,32 @@ defmodule Lepton.Photon.WM.Classic do
       |> Canvas.fill(x + 10 * s, y + 4 * s, 3 * s, 3 * s, Render.rgb("#f8d020"))
 
     Enum.reduce([{6, 5, 2}, {7, 4, 4}, {8, 3, 6}, {9, 2, 8}, {10, 2, 12}, {11, 2, 12}, {12, 2, 12}], c, fn {dy, dx, w}, c -> Canvas.fill(c, x + dx * s, y + dy * s, w * s, s, green) end)
+  end
+
+  # A painter's palette, its paints and a brush (GIMP).
+  defp icon(c, x, y, :gimp, size) do
+    s = div(size, 16)
+    dot = fn c, dx, dy, w, h, color -> Canvas.fill(c, x + dx * s, y + dy * s, w * s, h * s, Render.rgb(color)) end
+    wood = "#d8a860"
+
+    c =
+      Enum.reduce([{5, 3, 9}, {6, 2, 11}, {7, 1, 13}, {8, 1, 13}, {9, 1, 13}, {10, 1, 12}, {11, 1, 10}, {12, 2, 8}, {13, 4, 5}], c, fn {dy, dx, w}, c ->
+        c |> dot.(dx - 1, dy, 1, 1, "#7a4a1a") |> dot.(dx, dy, w, 1, wood) |> dot.(dx + w, dy, 1, 1, "#7a4a1a")
+      end)
+      |> dot.(3, 14, 4, 1, "#7a4a1a")
+      # the hole for the thumb, and the paints
+      |> dot.(4, 10, 2, 2, @dark)
+      |> dot.(2, 7, 2, 2, "#d02020")
+      |> dot.(5, 6, 2, 2, "#f8d020")
+      |> dot.(11, 7, 2, 2, "#2e8b40")
+      |> dot.(9, 9, 2, 2, "#1f4e9c")
+      |> dot.(6, 12, 2, 2, @white)
+
+    # the brush, from the top right: its handle, the ferrule, the tip
+    Enum.reduce(0..5, c, fn i, c -> dot.(c, 15 - i, i, 1, 2, "#5a3010") end)
+    |> dot.(9, 6, 1, 2, "#a0a0a0")
+    |> dot.(8, 7, 1, 2, "#a0a0a0")
+    |> dot.(7, 8, 1, 2, @dark)
   end
 
   # A radio: a box, its speaker and dial, an aerial.

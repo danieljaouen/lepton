@@ -60,7 +60,8 @@ echo '{"a": 1}' | jq .a          # in pipes too
 ```
 
 Most command-line programs work: `htop`, `jq`, `ripgrep`, `python3`,
-`nodejs`, `vim`, `yt-dlp`. Graphical ones often don't.
+`nodejs`, `vim`, `yt-dlp`. Graphical ones sometimes don't; [GIMP](#gimp)
+and Wireshark do.
 
 - A package never replaces one of Lepton's commands. To run its own `ls`,
   say, use `app run PACKAGE ls`.
@@ -69,6 +70,29 @@ Most command-line programs work: `htop`, `jq`, `ripgrep`, `python3`,
   [kept](persistence.html).
 - A server has to be started by hand, or as a [service](services.html):
   Alpine's setup scripts aren't run.
+
+## Graphical programs: GIMP {#gimp}
+
+[GIMP](https://www.gimp.org), the image editor, has an icon on the
+desktop and in the Start menu: the first click installs it (about
+110 MB to download), the next ones open it. Or:
+
+```sh
+sudo app install gimp
+app open gimp              # its window, and the prompt is yours again
+app open gimp photo.jpg    # with a picture
+```
+
+`app open` opens any graphical package's window that way, and what the
+program prints goes to `~/.cache/lepton/NAME.log`. Typed at the prompt,
+`gimp` runs in the terminal, as other packages' commands do, until you
+close it.
+
+A GTK program gets what Alpine's setup scripts would have done for it,
+as Firefox does: its settings' schemas, its image loaders and input
+methods. Its images are decoded by Alpine 3.23's gdk-pixbuf and librsvg:
+newer ones hand that to helper programs in a sandbox, which Lepton doesn't
+run.
 
 Some have pages here: [Rust and C](rust.html),
 [nmap and Wireshark](nmap.html), [Wikipedia](wikipedia.html).

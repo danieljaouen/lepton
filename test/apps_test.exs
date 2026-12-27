@@ -103,6 +103,42 @@ defmodule Lepton.AppsTest do
 
   # Wireshark: libproxy's backend in a folder of its own; Qt's plugins in
   # the app's folder, Wayland, and Photon's title bar rather than Qt's.
+  test "apps: babl's, GEGL's and GIMP's folders, where the app has them" do
+    prefix = tmp_dir("gimpenv")
+    for d <- ~w(usr/lib/babl-0.1 usr/lib/gegl-0.4 usr/lib/gimp/3.0 usr/share/gimp/3.0 etc/gimp/3.0 usr/lib/girepository-1.0), do: File.mkdir_p!(Path.join(prefix, d))
+    env = Apps.env(prefix, %{})
+    assert env["BABL_PATH"] == Path.join(prefix, "usr/lib/babl-0.1")
+    assert env["GEGL_PATH"] == Path.join(prefix, "usr/lib/gegl-0.4")
+    assert env["GIMP3_PLUGINDIR"] == Path.join(prefix, "usr/lib/gimp/3.0")
+    assert env["GIMP3_DATADIR"] == Path.join(prefix, "usr/share/gimp/3.0")
+    assert env["GIMP3_SYSCONFDIR"] == Path.join(prefix, "etc/gimp/3.0")
+    assert env["GI_TYPELIB_PATH"] == Path.join(prefix, "usr/lib/girepository-1.0")
+    # (no locale folder: not set)
+    refute Map.has_key?(env, "GIMP3_LOCALEDIR")
+    refute Map.has_key?(Apps.env("/apps/firefox", %{}), "BABL_PATH")
+  end
+
+  test "downloads: a package cut short is caught (it would unpack nothing, without an error)" do
+    dir = tmp_dir("dlcheck")
+    path = Path.join(dir, "p.apk")
+    File.write!(path, :binary.copy("x", 1000))
+    assert Alpine.complete(path, 1000) == :ok
+    assert Alpine.complete(path, 4000) == {:error, {:short, 1000, 4000}}
+    # (an index without sizes: nothing to check)
+    assert Alpine.complete(path, 0) == :ok
+    assert {:error, :enoent} = Alpine.complete(Path.join(dir, "none"), 10)
+
+    # Why: an apk whose files' part never came unpacks to nothing, and says :ok.
+    src = tmp_dir("dlsrc")
+    File.write!(Path.join(src, ".PKGINFO"), "pkgname = x\n")
+    tgz = Path.join(dir, "ctl.tgz")
+    File.cd!(src, fn -> :ok = :erl_tar.create(String.to_charlist(tgz), [~c".PKGINFO"], [:compressed]) end)
+    File.write!(path, File.read!(tgz))
+    dest = tmp_dir("dldest")
+    assert :ok = Alpine.extract(path, dest)
+    assert File.ls!(dest) == []
+  end
+
   test "apps: libraries in folders of their own, and Qt's environment" do
     app = tmp_dir("qtapp")
     for d <- ["usr/lib/libproxy", "usr/lib/qt6/plugins/platforms"], do: File.mkdir_p!(Path.join(app, d))
@@ -491,6 +527,93 @@ defmodule Lepton.AppsTest do
         assert Lepton.Apps.Packages.definition("old").packages == ["old", "font-dejavu"]
       after
         if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
+      end
+    end
+
+    test "a GTK program (GIMP): gdk-pixbuf and librsvg from 3.23, GTK's setup, and a window the desktop opens" do
+      index = """
+      P:gimp
+      V:3.2.4-r2
+      o:gimp
+      D:gtk+3.0
+      p:cmd:gimp=3.2.4-r2
+
+      P:gtk+3.0
+      V:3.24.52-r0
+      o:gtk+3.0
+
+      P:wireshark
+      V:4.6.9-r0
+      o:wireshark
+      D:qt6-qtbase
+      p:cmd:wireshark=4.6.9-r0
+
+      P:tshark
+      V:4.6.9-r0
+      o:wireshark
+
+      P:qt6-qtbase
+      V:6.11.1-r0
+      o:qt6-qtbase
+      """
+
+      state = tmp_dir("pkggtk")
+      prev = System.get_env("LEPTON_STATE_DIR")
+      System.put_env("LEPTON_STATE_DIR", state)
+      :persistent_term.erase({Lepton.Apps.Packages, :commands})
+      :persistent_term.erase({Lepton.Commands, :cache})
+
+      try do
+        idx = %{packages: Map.new(Alpine.parse_index(index, "community"), &{&1.name, &1}), provides: %{}}
+        defs = Path.join(state, "apps/.packages")
+        File.mkdir_p!(defs)
+
+        for name <- ~w(gimp wireshark) do
+          File.write!(Path.join(defs, name), :erlang.term_to_binary(%{description: name, commands: [name], url: nil}))
+          # (made from the index, as install does)
+          assert Lepton.Apps.Packages.add_docs(name, idx)
+        end
+
+        gimp = Apps.get("gimp")
+        assert gimp.gtk and gimp.gui
+        assert gimp.pins == %{"gdk-pixbuf" => "v3.23", "librsvg" => "v3.23"} and gimp.pins == Apps.gtk_pins()
+        # (not installed yet: no program to open)
+        assert gimp.exe == nil
+        # Qt's: none of GTK's
+        ws = Apps.get("wireshark")
+        assert ws.gui and not ws.gtk and ws.pins == %{}
+
+        # Installed: its program is the window the desktop (and app open) opens.
+        app = Path.join(state, "apps/gimp")
+        File.mkdir_p!(Path.join(app, "usr/bin"))
+        File.write!(Path.join(app, "usr/bin/gimp"), "#!/bin/sh\n")
+        File.chmod!(Path.join(app, "usr/bin/gimp"), 0o755)
+        File.write!(Path.join(app, ".lepton-app"), Base.encode64(:erlang.term_to_binary(%{packages: [{"gimp", "3.2.4-r2"}], size: 1, branch: Alpine.branch()})))
+        assert Apps.get("gimp").exe == "usr/bin/gimp"
+
+        # One installed before this was looked at: its libraries tell.
+        File.write!(Path.join(defs, "old"), :erlang.term_to_binary(%{description: "old", commands: ["old"], url: nil, docs: []}))
+        refute Apps.get("old").gtk
+        File.mkdir_p!(Path.join(state, "apps/old/usr/lib"))
+        File.write!(Path.join(state, "apps/old/usr/lib/libgtk-3.so.0"), "")
+        assert %{gtk: true, gui: true, pins: %{"gdk-pixbuf" => "v3.23"}} = Apps.get("old")
+
+        # app open: the window, on the desktop only; not for what has none
+        err = StringIO.open("") |> elem(1)
+        assert {"", 1} = sh("app open gimp", stderr: err)
+        assert StringIO.flush(err) =~ "gimp opens on the desktop (photon)"
+        assert {"", 1} = sh("app open wireshark", stderr: err)
+        assert StringIO.flush(err) =~ "wireshark isn't installed (app install wireshark)"
+        hello = Path.join(state, "apps/hello")
+        File.mkdir_p!(Path.join(hello, "usr/bin"))
+        File.write!(Path.join(hello, ".lepton-app"), Base.encode64(:erlang.term_to_binary(%{packages: [{"hello", "1-r0"}], size: 1, branch: Alpine.branch()})))
+        File.write!(Path.join(defs, "hello"), :erlang.term_to_binary(%{description: "hello", commands: ["hello"], url: nil, docs: [], gui: false, gtk: false}))
+        assert {"", 1} = sh("app open hello", stderr: err)
+        assert StringIO.flush(err) =~ "hello has no window to open: its commands are hello, typed at the prompt"
+      after
+        if prev, do: System.put_env("LEPTON_STATE_DIR", prev), else: System.delete_env("LEPTON_STATE_DIR")
+        :persistent_term.erase({Lepton.Apps.Packages, :commands})
+        :persistent_term.erase({Lepton.Commands, :cache})
       end
     end
 

@@ -1405,67 +1405,71 @@ defmodule Lepton.PhotonTest do
     click.(top.x + fw - 32, top.y + 10)
 
     # The Start menu: Firefox first, then Firefox (Tor), Terminal; Ctrl+Esc opens it too.
-    # (its items 20 pixels high: at 24, it wouldn't fit on this short screen)
-    menu_top = 480 - 28 - 454 + 2
+    # (its items 18 pixels high: at 24 or 20, it wouldn't fit on this short screen)
+    menu_top = 480 - 28 - 428 + 2
     click.(20, 470)
     Photon.sync(ph)
     assert pixel_at(out, 100, 480 - 28 - 20) == Render.rgb("#c0c0c0")
-    click.(80, menu_top + 10)
+    click.(80, menu_top + 3 + 9)
     assert_receive {:spawned, [app_id: _, app: "firefox", title: "Firefox"]}, 1000
     # Firefox (Tor), the second: Firefox through Tor (or what's missing for it)
     click.(20, 470)
-    click.(80, menu_top + 3 + 20 + 10)
+    click.(80, menu_top + 3 + 18 + 9)
     assert_receive {:spawned, [app_id: _, tor_firefox: true, title: "Firefox (Tor)"]}, 1000
     click.(20, 470)
-    click.(80, menu_top + 3 + 2 * 20 + 10)
+    click.(80, menu_top + 3 + 2 * 18 + 9)
     assert_receive {:spawned, [app_id: "lepton.term"]}, 1000
     # The Typst Editor, the fifth: le on a Typst file
     click.(20, 470)
-    click.(80, menu_top + 3 + 4 * 20 + 10)
+    click.(80, menu_top + 3 + 4 * 18 + 9)
     assert_receive {:spawned, [app_id: _, command: "le --typst", title: "Typst Editor"]}, 1000
     # The Reader, the sixth: its window
     click.(20, 470)
-    click.(80, menu_top + 3 + 5 * 20 + 10)
+    click.(80, menu_top + 3 + 5 * 18 + 9)
     assert_receive {:spawned, [app_id: "lepton.reader", reader: true, title: "Reader"]}, 1000
     # Wikipedia, the seventh: from a drive, in Firefox
     click.(20, 470)
-    click.(80, menu_top + 3 + 6 * 20 + 10)
+    click.(80, menu_top + 3 + 6 * 18 + 9)
     assert_receive {:spawned, [app_id: _, wikipedia: true, title: "Wikipedia"]}, 1000
     # The Media Player, the ninth: play's folder view in a terminal window
     click.(20, 470)
-    click.(80, menu_top + 3 + 8 * 20 + 10)
+    click.(80, menu_top + 3 + 8 * 18 + 9)
     assert_receive {:spawned, [app_id: _, command: "play", title: "Media Player"]}, 1000
     # Camera, the eleventh: the camera's window
     click.(20, 470)
-    click.(80, menu_top + 3 + 10 * 20 + 10)
+    click.(80, menu_top + 3 + 10 * 18 + 9)
     assert_receive {:spawned, [app_id: "lepton.camera", camera: true, title: "Camera"]}, 1000
     # Photo, the twelfth: the pictures' window
     click.(20, 470)
-    click.(80, menu_top + 3 + 11 * 20 + 10)
+    click.(80, menu_top + 3 + 11 * 18 + 9)
     assert_receive {:spawned, [app_id: "lepton.photo", photo: true, title: "Photo"]}, 1000
-    # IRC, the fourteenth: irc in a terminal window
+    # GIMP, the thirteenth: the app (installed first, in a terminal, if it isn't)
     click.(20, 470)
-    click.(80, menu_top + 3 + 13 * 20 + 10)
+    click.(80, menu_top + 3 + 12 * 18 + 9)
+    assert_receive {:spawned, [app_id: _, app: "gimp", title: "GIMP"]}, 1000
+    # IRC, the fifteenth: irc in a terminal window
+    click.(20, 470)
+    click.(80, menu_top + 3 + 14 * 18 + 9)
     assert_receive {:spawned, [app_id: _, command: "irc", title: "IRC"]}, 1000
-    # SNES, the fifteenth: the game chooser in a terminal window
+    # SNES, the sixteenth: the game chooser in a terminal window
     click.(20, 470)
-    click.(80, menu_top + 3 + 14 * 20 + 10)
+    click.(80, menu_top + 3 + 15 * 18 + 9)
     assert_receive {:spawned, [app_id: _, command: "snes", title: "SNES"]}, 1000
-    # Burn ISO, the sixteenth: burn in a terminal window
+    # Burn ISO, the seventeenth: burn in a terminal window
     click.(20, 470)
-    click.(80, menu_top + 3 + 15 * 20 + 10)
+    click.(80, menu_top + 3 + 16 * 18 + 9)
     assert_receive {:spawned, [app_id: _, command: "burn", title: "Burn ISO"]}, 1000
-    # Printers, the seventeenth: the chooser in a terminal window
+    # Printers, the eighteenth: the chooser in a terminal window
     click.(20, 470)
-    click.(80, menu_top + 3 + 16 * 20 + 10)
+    click.(80, menu_top + 3 + 17 * 18 + 9)
     assert_receive {:spawned, [app_id: _, command: "printers" <> _, title: "Printers"]}, 1000
-    # Passwords, the eighteenth: the password manager's window
+    # Passwords, the nineteenth: the password manager's window
     click.(20, 470)
-    click.(80, menu_top + 3 + 17 * 20 + 10)
+    click.(80, menu_top + 3 + 18 * 18 + 9)
     assert_receive {:spawned, [app_id: _, vault: true, title: "Passwords"]}, 1000
-    # Monero, the nineteenth: the wallet's window
+    # Monero, the twentieth: the wallet's window
     click.(20, 470)
-    click.(80, menu_top + 3 + 18 * 20 + 10)
+    click.(80, menu_top + 3 + 19 * 18 + 9)
     assert_receive {:spawned, [app_id: "lepton.monero", monero: true, title: "Monero"]}, 1000
     for {k, down} <- [{29, true}, {1, true}, {1, false}, {29, false}], do: Photon.input(ph, {:key, k, down})
     Photon.sync(ph)

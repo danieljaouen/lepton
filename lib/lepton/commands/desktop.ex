@@ -28,7 +28,7 @@ defmodule Lepton.Commands.Desktop do
   end
 
   defcmd "app", "native Linux apps (from Alpine's packages): search, install any package, list, update, remove",
-    usage: "app [list] | search WORDS | info NAME | install NAME | reinstall NAME | update [NAME] | update-all | remove NAME | run NAME COMMAND [ARGS]" do
+    usage: "app [list] | search WORDS | info NAME | install NAME | reinstall NAME | update [NAME] | update-all | remove NAME | run NAME COMMAND [ARGS] | open NAME [FILE...]" do
     app(args, ctx)
   end
 
@@ -930,6 +930,35 @@ defmodule Lepton.Commands.Desktop do
   end
 
   # app run PACKAGE COMMAND [ARGS]: a package's command, also one named like a Lepton command
+  # A graphical app's window, on the desktop, without waiting for it
+  # (as the desktop's icons open it): GIMP, say. Its output goes to
+  # ~/.cache/lepton/NAME.log.
+  defp app(["open", name | files], ctx) do
+    app = Apps.get(name)
+
+    cond do
+      not Apps.installed?(name) ->
+        IO.err(ctx, "app: #{name} isn't installed (#{if Users.root?(ctx), do: "", else: "sudo "}app install #{name})")
+        1
+
+      app[:exe] == nil ->
+        IO.err(ctx, "app: #{name} has no window to open#{commands_hint(app)}")
+        1
+
+      !ctx.env["WAYLAND_DISPLAY"] ->
+        IO.err(ctx, "app: #{name} opens on the desktop (photon)")
+        1
+
+      true ->
+        Apps.maintain(name)
+        # (files as the app will find them: it starts in your home)
+        args = Enum.map(files, &if(File.exists?(Path.expand(&1, ctx.cwd)), do: Path.expand(&1, ctx.cwd), else: &1))
+        {:ok, pid} = Apps.launch(name, args, ctx)
+        IO.puts(ctx, "#{app.title} is starting (process #{pid}); what it prints goes to ~/.cache/lepton/#{name}.log.")
+        0
+    end
+  end
+
   defp app(["run", name, cmd | args], ctx) do
     cond do
       not Apps.installed?(name) ->
@@ -1374,13 +1403,20 @@ defmodule Lepton.Commands.Desktop do
 
       app ->
         install = if Users.root?(ctx), do: "app install #{app}", else: "sudo app install #{app}"
-        command = "#{install} && #{app} || read -p 'Press Enter to close this window. ' answer"
+        # (Firefox's command opens its window; a package's, GIMP's, in the
+        # terminal: app open, and the terminal closes)
+        open = if Apps.get_builtin(app), do: app, else: "app open #{app}"
+        command = "#{install} && #{open} || read -p 'Press Enter to close this window. ' answer"
         Term.start(env: env, user: ctx.user, cwd: env["HOME"], command: command, title: "Installing #{opts[:title] || app}")
 
       true ->
         Term.start(env: env, user: ctx.user, cwd: opts[:cwd] || env["HOME"], command: opts[:command], title: opts[:title], app_id: opts[:app_id])
     end
   end
+
+  # (app open's: what a package without a window has)
+  defp commands_hint(%{commands: [_ | _] = cmds}), do: ": its commands are #{Enum.join(cmds, ", ")}, typed at the prompt"
+  defp commands_hint(_), do: ""
 
   @doc false
   # `wifi connect` for the applet's terminal: open networks need no

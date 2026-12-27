@@ -64,6 +64,7 @@ defmodule Lepton.Apps.Packages do
     with {:ok, bin} <- File.read(def_file(name)),
          %{} = d <- safe_term(bin) do
       gui = Map.get_lazy(d, :gui, fn -> gui_files?(Apps.dir(name)) end)
+      gtk = Map.get_lazy(d, :gtk, fn -> gtk_files?(Apps.dir(name)) end)
 
       %{
         title: name,
@@ -72,9 +73,13 @@ defmodule Lepton.Apps.Packages do
         # for a graphical one, fonts: Alpine's GUI programs bring none)
         packages: [name | companions(name)] ++ with_docs(Map.get(d, :docs, [])) ++ if(gui, do: @gui_fonts, else: []),
         exclude: @exclude,
+        # (GTK's images: gdk-pixbuf's and librsvg's as Firefox has them, Apps.gtk_pins/0)
+        pins: if(gtk, do: Apps.gtk_pins(), else: %{}),
         main: name,
-        exe: nil,
-        gtk: false,
+        # (a graphical one's program of its name, which the desktop opens: GIMP's gimp)
+        exe: if(gui, do: window_program(name)),
+        # (GTK's setup, as for Firefox: its settings' schemas, image loaders, input methods)
+        gtk: gtk,
         gui: gui,
         generic: true,
         commands: if(d.commands == [] and program(name, name) != nil, do: [name], else: d.commands)
@@ -91,6 +96,27 @@ defmodule Lepton.Apps.Packages do
     end
   end
 
+  # Its program named after it, relative to its folder (Apps.launch/3), or nil.
+  defp window_program(name) do
+    case program(name, name) do
+      nil -> nil
+      path -> Path.relative_to(path, Apps.dir(name))
+    end
+  end
+
+  # A GTK program: one that uses GTK (the packages it brings).
+  @gtk_toolkits ~w(gtk+3.0 gtk4.0 gtk+2.0)
+  defp gtk?(index, pkg) do
+    case Alpine.resolve(index, [pkg.name | companions(pkg.name)], @exclude) do
+      {:ok, pkgs} -> Enum.any?(pkgs, &(&1.name in @gtk_toolkits))
+      _ -> false
+    end
+  end
+
+  defp gtk_files?(prefix) do
+    Enum.any?(~w(libgtk-3.so.0 libgtk-4.so.1 libgtk-x11-2.0.so.0), &File.exists?(Path.join([prefix, "usr/lib", &1])))
+  end
+
   defp gui_files?(prefix) do
     Enum.any?(~w(libQt6Gui.so.6 libQt5Gui.so.5 libgtk-3.so.0 libgtk-4.so.1 libgtk-x11-2.0.so.0), &File.exists?(Path.join([prefix, "usr/lib", &1])))
   end
@@ -104,7 +130,7 @@ defmodule Lepton.Apps.Packages do
   defp write_def(name, index, pkg) do
     docs = Enum.uniq(for(base <- [name, pkg.origin], is_binary(base), doc = base <> "-doc", Map.has_key?(index.packages, doc), do: doc))
     File.mkdir_p!(defs_dir())
-    File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: commands_of(index, pkg), url: pkg.url, docs: docs, gui: gui?(index, pkg)}))
+    File.write!(def_file(name), :erlang.term_to_binary(%{description: pkg.description, commands: commands_of(index, pkg), url: pkg.url, docs: docs, gui: gui?(index, pkg), gtk: gtk?(index, pkg)}))
   end
 
   @doc """

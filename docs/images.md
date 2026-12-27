@@ -10,7 +10,8 @@ summary: Crop, resize, rotate and convert images from the command line, with Ima
 Lepton edits images with [ImageMagick](https://imagemagick.org), and
 offers to install it the first time (about 46 MB). It reads and writes
 PNG, JPEG, GIF, WebP, TIFF, PDF and dozens more, and reads SVG and HEIC.
-To look at the result, [`open`](opening-files.html) it.
+To look at the result, [`open`](opening-files.html) it. To paint, retouch
+or work in layers, there's [GIMP](apps.html#gimp).
 
 ## Crop
 

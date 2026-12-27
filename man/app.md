@@ -24,10 +24,17 @@ installing, updating and removing take `sudo`.
   `yt-dlp`) become Lepton commands (not over Lepton's own of the same
   name); scripts run with the app's own interpreter. Not every program
   works on Lepton, graphical (GUI) apps especially: it says so. A
-  graphical (Qt or GTK) package gets fonts with it; `nmap` comes with
-  its scripting engine, `wireshark` with `tshark`.
+  graphical (Qt or GTK) package gets fonts with it, a GTK one GTK's
+  setup (settings' schemas, image loaders, input methods) and Alpine
+  3.23's gdk-pixbuf and librsvg; `nmap` comes with its scripting
+  engine, `wireshark` with `tshark`. A package whose download is cut
+  short is downloaded again.
 - `run NAME COMMAND [ARGS]`: run a package's command, also one named
   like a Lepton command.
+- `open NAME [FILE...]`: open a graphical app's window on the desktop
+  (a package's program of its name: `gimp`), with files, and return at
+  once; what it prints goes to `~/.cache/lepton/NAME.log`. The
+  desktop's icons open apps that way.
 - `update [NAME]`: update an app (all installed apps with no NAME) to
   the latest packages.
 - `update-all`: update every installed app, one after another, then say
@@ -57,6 +64,8 @@ its programs look for it, unless something is there already.
     sudo nmap -sS -sV 192.168.1.0/24
     sudo app install wireshark
     sudo wireshark
+    sudo app install gimp
+    app open gimp photo.jpg
     sudo app update
     sudo app update-all
     sudo app reinstall firefox

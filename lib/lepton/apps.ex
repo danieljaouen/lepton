@@ -27,6 +27,19 @@ defmodule Lepton.Apps do
   @doc "The font packages Firefox gets for Asian scripts."
   def asian_fonts, do: @asian_fonts
 
+  # 3.24's and 3.25's gdk-pixbuf decode images through glycin, whose
+  # loaders run in a bubblewrap sandbox at fixed paths; 3.23's (2.44 too)
+  # has its own, and 3.23's librsvg the SVG one beside them (3.25's left
+  # it to glycin).
+  @gtk_pins %{"gdk-pixbuf" => "v3.23", "librsvg" => "v3.23"}
+
+  @doc """
+  The packages a GTK app gets from another Alpine branch: gdk-pixbuf and
+  librsvg, from 3.23, which decode images themselves (GIMP's icons are SVG:
+  without, it stopped at once).
+  """
+  def gtk_pins, do: @gtk_pins
+
   @apps %{
     "firefox" => %{
       title: "Firefox",
@@ -53,8 +66,7 @@ defmodule Lepton.Apps do
         ["firefox", "font-dejavu", "icu-data-en", "dbus", "gcompat", "xz", "libudev-zero"] ++
           ["pipewire", "pipewire-tools", "gstreamer-tools", "gst-plugins-base", "gst-plugin-pipewire"] ++
           ["pulseaudio", "pulseaudio-alsa", "pulseaudio-utils"] ++ @asian_fonts,
-      # 3.24's and 3.25's gdk-pixbuf decode images through glycin, whose loaders run
-      # in a bubblewrap sandbox at fixed paths; 3.23's (2.44 too) has its own.
+      # (gdk-pixbuf from 3.23: @gtk_pins. Firefox has no librsvg.)
       pins: %{"gdk-pixbuf" => "v3.23"},
       # (FFmpeg's libavcodec is linked with its encoders' libraries too: they stay in.)
       exclude: ~r/^(mesa.*|llvm.*|spirv-.*|busybox.*|bubblewrap|pkgconf|libxshmfence|libxxf86vm|mkfontscale|wireplumber.*|libcamera.*|libpisp|roc-toolkit-libs|avahi-libs|lua5\.4-libs)$/,
@@ -987,6 +999,7 @@ defmodule Lepton.Apps do
     |> then(&if(icu, do: Map.put(&1, "ICU_DATA", icu), else: &1))
     |> pipewire_env(prefix)
     |> qt_env(prefix)
+    |> gegl_env(prefix)
     # OpenSSL's providers (legacy.so), where the app has them: without,
     # Python (yt-dlp) warned that the legacy provider failed to load.
     |> then(&if(File.dir?(Path.join(prefix, "usr/lib/ossl-modules")), do: Map.put(&1, "OPENSSL_MODULES", Path.join(prefix, "usr/lib/ossl-modules")), else: &1))
@@ -1012,6 +1025,28 @@ defmodule Lepton.Apps do
     else
       env
     end
+  end
+
+  # babl's and GEGL's modules (image formats and operations: GIMP's), GIMP's
+  # plug-ins, data and settings, and GObject's introspection data (which
+  # GIMP's Python plug-ins import through), where the app has them: the
+  # programs look for them where they were built to (/usr/lib/babl-0.1...),
+  # not in the app's folder. Without babl's, GIMP stopped at once ("babl
+  # installation seems broken", then "CIE Lab float: not found").
+  defp gegl_env(env, prefix) do
+    [
+      {"BABL_PATH", "usr/lib/babl-0.1"},
+      {"GEGL_PATH", "usr/lib/gegl-0.4"},
+      {"GIMP3_PLUGINDIR", "usr/lib/gimp/3.0"},
+      {"GIMP3_DATADIR", "usr/share/gimp/3.0"},
+      {"GIMP3_SYSCONFDIR", "etc/gimp/3.0"},
+      {"GIMP3_LOCALEDIR", "usr/share/locale"},
+      {"GI_TYPELIB_PATH", "usr/lib/girepository-1.0"}
+    ]
+    |> Enum.reduce(env, fn {var, dir}, env ->
+      path = Path.join(prefix, dir)
+      if File.dir?(path), do: Map.put(env, var, path), else: env
+    end)
   end
 
   # Qt (Wireshark): its plugins and QML modules are in the app's folder,

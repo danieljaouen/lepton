@@ -206,11 +206,39 @@ defmodule Lepton.Alpine do
     File.mkdir_p!(root)
 
     try do
-      with :ok <- download(url, tmp, progress) do
+      with :ok <- fetch(url, tmp, pkg.size, progress, 2) do
         extract(tmp, root)
       end
     after
       File.rm(tmp)
+    end
+  end
+
+  # The package, downloaded whole: a connection that ends early ends the
+  # body as if it were all there, and an .apk cut short after its control
+  # part unpacked nothing, without an error (ImageMagick's update lost its
+  # programs that way: magick: not found). Tried again once.
+  defp fetch(url, tmp, size, progress, tries) do
+    with :ok <- download(url, tmp, progress),
+         :ok <- complete(tmp, size) do
+      :ok
+    else
+      {:error, {:short, _, _}} when tries > 1 -> fetch(url, tmp, size, progress, tries - 1)
+      {:error, {:short, got, want}} -> {:error, "download cut short (#{got} of #{want} bytes): try again"}
+      err -> err
+    end
+  end
+
+  @doc """
+  Is the file at `path` the `size` bytes the index says the package is?
+  `:ok`, or `{:error, {:short, got, size}}`. (A size of 0: the index
+  gave none, nothing to check.)
+  """
+  def complete(path, size) do
+    case File.stat(path) do
+      {:ok, %{size: got}} when size > 0 and got != size -> {:error, {:short, got, size}}
+      {:ok, _} -> :ok
+      {:error, why} -> {:error, why}
     end
   end
 

@@ -328,7 +328,11 @@ defmodule Lepton.DictationTest do
           {"the camera", "Camera"},
           {"the photo app", "Photo"},
           {"the picture viewer", "Photo"},
-          {"my photos", "Photo"}
+          {"my photos", "Photo"},
+          {"GIMP", "GIMP"},
+          {"the image editor", "GIMP"},
+          {"a photo editor", "GIMP"},
+          {"G.I.M.P.", "GIMP"}
         ] do
       assert opens.(said) == app, "open #{said}: #{inspect(opens.(said))}, not #{app}"
     end
