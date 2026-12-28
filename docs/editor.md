@@ -91,6 +91,10 @@ Text stays as you type it: in insert mode, in a search, after `f`, `t` and
 `r`, and after an ex command's name. `jk` leaves insert mode only as the
 letters `jk`; Esc always does.
 
+A key that is a layout's accent, such as Greek's tonos key, is the US key
+in normal and visual mode: `;` and, with Shift, `:` for the command line.
+In insert mode it puts the accent on the next letter (ά).
+
 ## Hebrew and Arabic
 
 Hebrew and Arabic run [right to left](keyboard.html#right-to-left). In

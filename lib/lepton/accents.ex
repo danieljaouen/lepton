@@ -21,6 +21,12 @@ defmodule Lepton.Accents do
   `feed/2` works on `Lepton.Keys` names, so every terminal gets it in one
   place (`Lepton.TTY`: the console, terminal windows, SSH, tmux panes),
   and Photon composes the same way for Firefox.
+
+  A keyboard layout's own dead keys (Greek's ΄ ¨ key, where US has ; :)
+  compose the same way, whether or not the Alt accents are on: Photon and
+  the terminal window name them `<dead_acute>`, `<dead_diaeresis>`, ...
+  (`Lepton.Wayland.Keymap.dead_key/3`). Two dead keys, in either order,
+  put both marks on the letter where Unicode has it (΄ ¨ ι → ΐ).
   """
 
   # dead key => {name, combining marks (the first Unicode composes with), the accent alone}
@@ -38,6 +44,17 @@ defmodule Lepton.Accents do
     "z" => {:dot, [0x307], "˙"},
     "=" => {:double_acute, [0x30B], "˝"}
   }
+
+  # A layout's dead keys (their XKB keysyms): the Alt dead key with that mark.
+  @layout_dead %{
+    "<dead_acute>" => "e", "<dead_grave>" => "`", "<dead_circumflex>" => "i", "<dead_diaeresis>" => "u",
+    "<dead_tilde>" => "n", "<dead_caron>" => "h", "<dead_cedilla>" => ",", "<dead_abovering>" => "k",
+    "<dead_macron>" => "m", "<dead_breve>" => "g", "<dead_abovedot>" => "z", "<dead_doubleacute>" => "="
+  }
+
+  # Two dead keys, either order (sorted, joined by +): both marks, the
+  # diaeresis first (Greek ΐ ΰ; ḯ ǘ).
+  @both %{"e+u" => {:umlaut_acute, [[0x308, 0x301]], "΅"}, "`+u" => {:umlaut_grave, [[0x308, 0x300]], "῭"}}
 
   # Letters with no combining mark, punctuation and symbols: one key each.
   # (Not Alt+b d f v x . or digits: the line editor, the pager and tmux's
@@ -71,7 +88,15 @@ defmodule Lepton.Accents do
     if Map.has_key?(@dead, k), do: k
   end
 
+  def dead("<dead_" <> _ = key), do: @layout_dead[key]
   def dead(_), do: nil
+
+  @doc """
+  The mark a layout's dead key (`"<dead_acute>"`) types alone (´), or nil:
+  what a terminal window sends for it where keys are commands, which `le`
+  takes by its place (`Lepton.Editor.Langmap`).
+  """
+  def layout_accent(key), do: with(d when d != nil <- @layout_dead[key], do: accent(d))
 
   @doc """
   One key with `pending` (nil, or the dead key typed before): `{pending,
@@ -89,6 +114,8 @@ defmodule Lepton.Accents do
   def feed(d, key) when is_binary(key) do
     cond do
       key == "SPC" or dead(key) == d -> {nil, [accent(d)]}
+      (d2 = dead(key)) && is_map_key(@both, both(d, d2)) -> {both(d, d2), []}
+      d2 = dead(key) -> {d2, [accent(d)]}
       letter?(key) -> {nil, if(c = compose(d, key), do: [c], else: [accent(d), key])}
       true -> {nil, [key]}
     end
@@ -100,17 +127,21 @@ defmodule Lepton.Accents do
   def accent_key?(key), do: dead(key) != nil or one_key(key) != nil
 
   @doc "The accent alone (dead key `\"e\"` → ´), shown while it waits for a letter."
-  def accent(d), do: elem(@dead[d], 2)
+  def accent(d), do: elem(info(d), 2)
+
+  defp info(d), do: @dead[d] || @both[d]
+
+  defp both(d1, d2), do: Enum.join(Enum.sort([d1, d2]), "+")
 
   defp one_key("M-" <> k), do: @one_key[k]
   defp one_key(_), do: nil
 
   # The letter with the dead key's mark, if Unicode has it as one character.
   defp compose(d, letter) do
-    {_, marks, _} = @dead[d]
+    {_, marks, _} = info(d)
 
-    Enum.find_value(marks, fn cp ->
-      c = :unicode.characters_to_nfc_binary(letter <> <<cp::utf8>>)
+    Enum.find_value(marks, fn mark ->
+      c = :unicode.characters_to_nfc_binary([letter | List.wrap(mark)])
       if length(String.codepoints(c)) == 1, do: c
     end)
   end

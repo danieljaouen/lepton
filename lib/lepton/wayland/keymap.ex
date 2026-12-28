@@ -79,6 +79,25 @@ defmodule Lepton.Wayland.Keymap do
   defp cased?(a, b) when is_integer(a) and is_integer(b) and a != b, do: String.upcase(<<a::utf8>>) == <<b::utf8>>
   defp cased?(_, _), do: false
 
+  @doc """
+  The dead key a key is in XKB group `group` (Greek's ΄ ¨ key), named as
+  `Lepton.Accents` does (`"<dead_acute>"`), or nil. With Ctrl or Alt it
+  is the US key.
+  """
+  def dead_key(code, mods, group) when group > 0 do
+    with 0 <- band(mods, @ctrl ||| @alt),
+         layout when layout != "us" <- Lepton.Keyboard.group_layout(group),
+         {_, table} <- Lepton.Wayland.Layouts.get(layout),
+         {plain, shifted} <- table[code],
+         {:dead, "dead_" <> name} <- if(band(mods, @shift) != 0, do: shifted, else: plain) do
+      "<dead_#{name}>"
+    else
+      _ -> nil
+    end
+  end
+
+  def dead_key(_code, _mods, _group), do: nil
+
   @doc "The text a key types with modifiers `mods` in XKB group `group` (0: US), or nil."
   def text(code, mods, group \\ 0)
 

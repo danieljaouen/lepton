@@ -1081,6 +1081,48 @@ defmodule Lepton.PhotonTest do
     assert {28, 1} in key_events.(evs) and not Enum.any?(ti_events.(evs), &match?({:commit_string, _}, &1))
   end
 
+  test "Greek's tonos key over text-input v3: ; a commits ά, accents on or off; without a text field the keys go on" do
+    System.put_env("LEPTON_STATE_DIR", tmp_dir("kbstate"))
+    on_exit(fn -> Lepton.Keyboard.set_accents(true); Lepton.Keyboard.set_sources(["us"]); System.delete_env("LEPTON_STATE_DIR") end)
+    {ph, _out, env} = start_photon()
+    win = window(env, 100, 60, Render.px(0, 0, 255))
+    {c, kbd} = Client.create(win.c, win.seat, :get_keyboard, "wl_keyboard")
+    {c, tim} = Client.bind(c, "zwp_text_input_manager_v3", 1)
+    {c, ti} = Client.create(c, tim, :get_text_input, "zwp_text_input_v3", [:new, win.seat])
+    {_, c} = events(c)
+    {:ok, _} = Lepton.Keyboard.set_sources(["us", "el"])
+    {:ok, _} = Lepton.Keyboard.use("el")
+    {:ok, _} = Lepton.Keyboard.set_accents(false)
+    {_, c} = events_until(c, fn evs -> Enum.any?(evs, &match?({^kbd, _, :modifiers, [_, _, 0, 0, 1]}, &1)) end)
+
+    tap = fn code -> Photon.input(ph, {:key, code, true}); Photon.input(ph, {:key, code, false}) end
+    ti_events = fn evs -> for {^ti, _, ev, args} <- evs, ev != :done, do: {ev, args} end
+    key_events = fn evs -> for {^kbd, _, :key, [_, _, code, state]} <- evs, do: {code, state} end
+
+    # No text field: the keys go on (the program composes with the keymap's dead_acute).
+    tap.(39)
+    {evs, c} = events(c)
+    assert key_events.(evs) == [{39, 1}, {39, 0}] and ti_events.(evs) == []
+
+    c = c |> Client.request(ti, :enable, []) |> Client.request(ti, :commit, [])
+    {c, _} = Client.roundtrip(c)
+
+    # ; waits as preedit, a commits ά; Shift+; Shift+i: Ϊ
+    tap.(39)
+    {evs, c} = events(c)
+    assert ti_events.(evs) == [{:preedit_string, ["´", 2, 2]}] and key_events.(evs) == []
+    tap.(30)
+    {evs, c} = events(c)
+    assert ti_events.(evs) == [{:commit_string, ["ά"]}, {:preedit_string, [nil, 0, 0]}] and key_events.(evs) == []
+    Photon.input(ph, {:key, 42, true})
+    tap.(39)
+    tap.(23)
+    Photon.input(ph, {:key, 42, false})
+    {evs, _c} = events(c)
+    assert {:commit_string, ["Ϊ"]} in ti_events.(evs)
+    refute {23, 1} in key_events.(evs)
+  end
+
   test "keyboard caps ctrl: Caps Lock reaches programs as Left Ctrl, with the Ctrl modifier; Caps Lock otherwise" do
     System.put_env("LEPTON_STATE_DIR", tmp_dir("kbstate"))
     on_exit(fn -> Lepton.Keyboard.set_caps(:lock); System.delete_env("LEPTON_STATE_DIR") end)

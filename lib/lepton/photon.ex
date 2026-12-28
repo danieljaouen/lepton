@@ -3251,13 +3251,17 @@ defmodule Lepton.Photon do
   # Accents (Alt+e e: é; Lepton.Accents) in a program with a text field on:
   # the accent waits as preedit and the letter is committed with it.
   # Lepton's own windows get them from their terminal (Lepton.TTY).
+  # A layout's dead keys (Greek's ΄ ¨) compose the same way, accents on or off.
   # nil: the key goes to the program as it is.
   defp accent(st, code) do
+    mods = bor(st.mods, st.locked)
+    dead = Keymap.dead_key(code, mods, group(st))
+
     with {sock, _} <- st.keyboard_focus,
-         true <- Map.get(st.kb, :accents, true),
+         true <- dead != nil or st.accent != nil or Map.get(st.kb, :accents, true),
          false <- Keymap.modifier(code) != nil or code == Keymap.capslock(),
          0 <- band(st.mods, Keymap.ctrl() ||| Keymap.super()),
-         key when key != nil <- Keymap.key_name(code, bor(st.mods, st.locked)),
+         key when key != nil <- dead || Keymap.key_name(code, mods, group(st)),
          true <- st.accent != nil or Lepton.Accents.accent_key?(key),
          [_ | _] <- enabled_inputs(st, sock) do
       {accent, keys} = Lepton.Accents.feed(st.accent, key)

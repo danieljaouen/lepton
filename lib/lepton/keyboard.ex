@@ -39,7 +39,7 @@ defmodule Lepton.Keyboard do
   @native_names %{
     "us" => "English", "ko" => "한국어", "ja" => "日本語", "th" => "ไทย", "hi" => "हिंदी", "bn" => "বাংলা", "ta" => "தமிழ்",
     "km" => "ខ្មែរ", "lo" => "ລາວ", "my" => "မြန်မာ", "ar" => "العربية", "ps" => "پښتو", "he" => "עברית", "vi" => "Tiếng Việt",
-    "ru" => "Русский", "uk" => "Українська"
+    "ru" => "Русский", "uk" => "Українська", "el" => "Ελληνικά"
   }
 
   def start_link(_), do: Agent.start_link(fn -> load() |> console() end, name: __MODULE__)

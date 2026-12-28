@@ -14,14 +14,21 @@ defmodule Lepton.Editor.Langmap do
   alias Lepton.Wayland.{Keymap, Layouts}
 
   # %{layout => %{character => US key}}: a plain character before a shifted
-  # one, when a layout has the same one twice.
+  # one, when a layout has the same one twice. A dead key (Greek's ΄ ¨) is
+  # its mark alone, as a terminal window sends it where keys are commands
+  # (Lepton.Photon.Term).
   @layouts (for id <- Layouts.ids(), into: %{} do
               {_, table} = Layouts.get(id)
+
+              typed = fn
+                {:dead, keysym} -> with(<<cp::utf8>> <- Lepton.Accents.layout_accent("<#{keysym}>"), do: cp)
+                cp -> cp
+              end
 
               map =
                 for shift <- [0, Keymap.shift()], {code, pair} <- Enum.sort(table), reduce: %{} do
                   acc ->
-                    with cp when is_integer(cp) <- elem(pair, if(shift == 0, do: 0, else: 1)),
+                    with cp when is_integer(cp) <- typed.(elem(pair, if(shift == 0, do: 0, else: 1))),
                          us when us != nil <- Keymap.text(code, shift) do
                       Map.put_new(acc, cp, us)
                     else

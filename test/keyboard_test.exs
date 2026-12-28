@@ -75,6 +75,42 @@ defmodule Lepton.KeyboardTest do
     assert xkb =~ ~s(key <K3> { type[Group1] = "TWO_LEVEL", type[Group2] = "TWO_LEVEL")
   end
 
+  test "Greek: its alphabet, small and capital; the tonos key composes ά ϊ ΐ, and is ; and : for le's commands" do
+    assert Keyboard.name("el") == "Greek" and Keyboard.native_name("el") == "Ελληνικά" and Keyboard.label(%{current: "el"}) == "EL"
+    {_, table} = Layouts.get("el")
+    typed = for {_, {a, b}} <- table, cp <- [a, b], is_integer(cp), into: "", do: <<cp::utf8>>
+    letters = "αβγδεζηθικλμνξοπρστυφχψως"
+    for l <- String.graphemes(letters <> String.upcase(letters)), do: assert(typed =~ l, l)
+
+    {:ok, _} = Keyboard.set_sources(["us", "el"])
+    on_exit(fn -> Keyboard.set_sources(["us"]) end)
+    sh = Keymap.shift()
+    # a is α, w is ς (Σ with Caps Lock), q is the Greek question mark ;
+    assert Keymap.text(30, 0, 1) == "α" and Keymap.text(17, Keymap.caps(), 1) == "Σ" and Keymap.text(16, 0, 1) == ";"
+    # The key right of l is the tonos, with Shift the dialytika: dead keys.
+    assert Keymap.dead_key(39, 0, 1) == "<dead_acute>" and Keymap.dead_key(39, sh, 1) == "<dead_diaeresis>"
+    assert Keymap.text(39, 0, 1) == nil and Keymap.key_name(39, 0, 1) == nil
+    assert Keymap.dead_key(39, 0, 0) == nil and Keymap.dead_key(39, Keymap.ctrl(), 1) == nil and Keymap.dead_key(30, 0, 1) == nil
+    assert Keymap.xkb(["us", "el"]) =~ "symbols[Group2] = [ dead_acute, dead_diaeresis ]"
+
+    # A terminal window composes them (Shift alone keeps the accent waiting).
+    term = fn keys, commands? ->
+      {dead, out} = Enum.reduce(keys, {nil, []}, fn {code, mods}, {d, acc} -> {d, ks} = Lepton.Photon.Term.typed(d, code, mods, 1, commands?); {d, acc ++ ks} end)
+      {dead, out}
+    end
+
+    assert term.([{39, 0}, {30, 0}, {39, 0}, {42, sh}, {30, sh}, {39, sh}, {23, 0}], false) == {nil, ["ά", "Ά", "ϊ"]}
+    # both marks, either order: ΐ ΰ; the key twice, or Space: the mark alone
+    assert term.([{39, 0}, {39, sh}, {23, 0}, {39, sh}, {39, 0}, {21, 0}, {39, 0}, {39, 0}, {39, 0}, {57, 0}], false) == {nil, ["ΐ", "ΰ", "´", "´"]}
+    assert term.([{39, 0}], false) == {"e", []}
+    # Where le takes commands: the marks alone, which le reads as ; and :,
+    # and q's ; as q.
+    assert term.([{39, 0}, {39, sh}, {16, 0}, {16, sh}], true) == {nil, ["´", "¨", ";", ":"]}
+    assert Lepton.Editor.Langmap.keys("´", "el") == [";"] and Lepton.Editor.Langmap.keys("¨", "el") == [":"]
+    assert Lepton.Editor.Langmap.keys(";", "el") == ["q"] and Lepton.Editor.Langmap.keys(":", "el") == ["Q"]
+    assert Lepton.Editor.Langmap.layout("´") == "el"
+  end
+
   # (a keysym the generator didn't know left a key that typed nothing: Pashto's ه)
   test "no layout has a key that types nothing" do
     for id <- Layouts.ids(), {_, table} = Layouts.get(id), {code, {a, b}} <- table, do: assert(a != nil and b != nil, "#{id} #{code}")
@@ -179,6 +215,9 @@ defmodule Lepton.KeyboardTest do
     assert type.(~w(M-s M-c M-l M-$ M-[ M-{ M-_)) == "ßçł€“”—"
     # Space or the dead key again: the accent alone; a letter without one follows it.
     assert type.(~w(M-u SPC M-e M-e M-e q)) == "¨´´q"
+    # Two dead keys: both marks where Unicode has the letter (ḯ), else the first alone and the second waits.
+    assert type.(~w(M-u M-e i M-e M-u U)) == "ḯǗ"
+    assert type.(~w(M-e M-n n)) == "´ñ"
     # Keys that aren't text end it; other Alt keys stay themselves.
     assert Accents.feed("e", "C-c") == {nil, ["C-c"]}
     assert Accents.feed("e", {:resize, 1, 2}) == {"e", [{:resize, 1, 2}]}

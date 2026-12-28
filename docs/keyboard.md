@@ -2,7 +2,7 @@
 title: Languages and keyboards
 order: 6
 section: desktop
-summary: Type Hebrew, Arabic, Russian, Ukrainian, Thai, Hindi and other languages, and switch between keyboards.
+summary: Type Greek, Hebrew, Arabic, Russian, Ukrainian, Thai, Hindi and other languages, and switch between keyboards.
 ---
 
 # Languages and keyboards
@@ -34,6 +34,7 @@ keyboard                # yours, with a * at the one in use
 | `bn` | Bengali | `uk` | Ukrainian |
 | `ta` | Tamil (InScript) | `km` | Khmer |
 | `lo` | Lao | `my` | Burmese |
+| `el` | [Greek](#greek) | | |
 
 They are the standard layouts of Linux desktops. You can have up to three
 besides English, Korean and Japanese. Shortcuts such as Ctrl+C stay where
@@ -45,6 +46,13 @@ they are on a US keyboard, and so do the commands in
 - **Hebrew**: the standard Israeli layout (`t` is א, `c` is ב).
 - **Russian and Ukrainian**: ЙЦУКЕН, as on Windows. Russian ё is left of
   `1`. In Ukrainian, і is on `s`, ї on `]`, є on `'` and ґ on `\`.
+- **Greek** {#greek}: the standard Greek layout (`a` is α, `w` is ς, `q`
+  is ;, the Greek question mark). The key right of `l` (`;` on a US
+  keyboard) is the tonos: press it, then the vowel (`; a` → ά, `; A` → Ά).
+  With Shift it is the dialytika (`: i` → ϊ); both, in either order, then
+  ι or υ give ΐ and ΰ. The key again, or Space, types the mark itself.
+  In [`le`](editor.html#other-keyboard-layouts)'s normal and visual mode the
+  key is `;` and `:`, as on a US keyboard.
 - **Pashto**: Afghanistan's standard layout. Letters of one shape share a
   key, the second with Shift: `a` ش and `A` ښ, `j` ت and `J` ټ, `n` د and
   `N` ډ, `k` ن and `K` ڼ, `o` خ and `O` ځ, `p` ح and `P` څ. Others: `m` ړ,
@@ -64,7 +72,7 @@ that way.
 ## Not yet
 
 - Chinese input.
-- Characters typed with AltGr, and dead keys of a layout.
+- Characters typed with AltGr.
 - Layouts on the text console, outside the desktop.
 - Full shaping of Indian, Burmese and Khmer scripts in terminal windows.
   Firefox has it.

@@ -147,6 +147,8 @@ defmodule Lepton.Photon.Term do
       drawn: %{},
       mods: 0,
       group: 0,
+      # a layout's dead key waiting for its letter (Greek's ΄: "<dead_acute>" → "e"; Lepton.Accents)
+      dead: nil,
       repeat: nil,
       dir: env["XDG_RUNTIME_DIR"] || System.tmp_dir!(),
       # what Korean or Japanese input is composing: {text, from, to} (bytes; from..to converting)
@@ -221,7 +223,7 @@ defmodule Lepton.Photon.Term do
   defp event({_, "wl_keyboard", :key, [_serial, _time, code, 1]}, st) do
     st = cancel_repeat(st)
     st = type_key(st, code)
-    if Keymap.modifier(code) == nil and code != Keymap.capslock(), do: %{st | repeat: {code, Process.send_after(self(), {:repeat, code}, @repeat_delay)}}, else: st
+    if Keymap.modifier(code) == nil and code != Keymap.capslock() and Keymap.dead_key(code, st.mods, st.group) == nil, do: %{st | repeat: {code, Process.send_after(self(), {:repeat, code}, @repeat_delay)}}, else: st
   end
 
   defp event({_, "wl_keyboard", :key, [_serial, _time, code, 0]}, st) do
@@ -363,19 +365,43 @@ defmodule Lepton.Photon.Term do
   @lam_alef %{"\uFEFB" => "\u0644\u0627", "\uFEF7" => "\u0644\u0623", "\uFEF9" => "\u0644\u0625", "\uFEF5" => "\u0644\u0622"}
 
   defp type_key(st, code) do
-    case Keymap.key_name(code, st.mods, st.group) do
-      nil -> st
-      key ->
-        key =
-          cond do
-            not st.screen.commands -> Map.get(@lam_alef, key, key)
-            # (a command, for `le`: the key it is, and Shift where the layout doesn't show it)
-            band(st.mods, 13) == 1 -> Lepton.Editor.Langmap.shifted(Lepton.Keyboard.group_layout(st.group), code) || key
-            true -> key
-          end
+    {dead, keys} = typed(st.dead, code, st.mods, st.group, st.screen.commands)
+    st = %{st | dead: dead}
 
-        TTY.input(st.tty, Lepton.Keys.encode(key))
-        if Keymap.modifier(code) == nil, do: %{st | sel: nil}, else: st
+    for key <- keys do
+      key =
+        cond do
+          not st.screen.commands -> Map.get(@lam_alef, key, key)
+          # (a command, for `le`: the key it is, and Shift where the layout doesn't show it)
+          band(st.mods, 13) == 1 -> Lepton.Editor.Langmap.shifted(Lepton.Keyboard.group_layout(st.group), code) || key
+          true -> key
+        end
+
+      TTY.input(st.tty, Lepton.Keys.encode(key))
+    end
+
+    if keys != [] and Keymap.modifier(code) == nil, do: %{st | sel: nil}, else: st
+  end
+
+  @doc false
+  # Key `code` in the terminal window, through a layout's dead keys (Greek's
+  # ΄ ¨, Lepton.Accents): `{dead, keys}`, what waits and the keys to send.
+  # Where the keys are commands (`le` outside insert mode) a dead key types
+  # its mark alone (´), which `le` takes as the US key there (Greek's ΄ ¨:
+  # ; and :); not the US key itself, which the layout may type elsewhere
+  # (Greek's ; is on q).
+  def typed(dead, code, mods, group, commands?) do
+    dk = Keymap.dead_key(code, mods, group)
+
+    cond do
+      dk && commands? -> {nil, [Lepton.Accents.layout_accent(dk)]}
+      dk -> Lepton.Accents.feed(dead, dk)
+      true ->
+        case Keymap.key_name(code, mods, group) do
+          nil -> {dead, []}
+          key when dead != nil -> Lepton.Accents.feed(dead, key)
+          key -> {nil, [key]}
+        end
     end
   end
 

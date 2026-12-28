@@ -1267,6 +1267,23 @@ defmodule Lepton.EditorTest do
     end
   end
 
+  test "Greek keys: the tonos key is ; and : (it types its mark there), q is q though it types ;" do
+    {st, _} = editor("one two one two\nsecond line\n")
+    # (as a terminal window sends them in normal mode: Lepton.Photon.Term.typed/5)
+    # f o, then the tonos key's ´: what ; does
+    st0 = st
+    st = keys(st, ["φ", "o", "´"])
+    us = keys(st0, ["f", "o", ";"])
+    assert {cursor(st), st.mode, st.pending} == {cursor(us), us.mode, us.pending}
+    st = keys(st, ["ESC", "g", "g", "0"])
+    # : (the tonos key with Shift: ¨) and δ (d): :d deletes the line
+    st = keys(st, ["¨", "δ", "RET"])
+    assert text(st) == "second line\n"
+    # Greek's q key types ; : it records a macro, as q
+    st = keys(st, [";", "α", "ξ", ";"])
+    assert st.macro_rec == nil and st.macros["a"] == ["j"]
+  end
+
   test "Hebrew keys: counts, text objects, marks, macros, . and the keys that are punctuation there" do
     {st, _} = editor("alpha beta gamma\ndelta (one two) end\nlast /slash\n", name: "a.txt")
     he = fn st, us -> keys(st, Enum.map(us, fn k -> if String.length(k) == 1, do: on_layout("he", k), else: k end)) end

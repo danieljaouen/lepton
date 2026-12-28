@@ -28,7 +28,7 @@ The sources:
   uses (SKK-JISYO.L, about 10 MB; without it, kana only).
 - `th` Thai, `hi` Hindi (InScript), `bn` Bengali, `ta` Tamil (InScript),
   `km` Khmer, `lo` Lao, `my` Burmese, `ar` Arabic, `ps` Pashto, `he`
-  Hebrew, `vi` Vietnamese, `ru` Russian, `uk` Ukrainian: the layouts of xkeyboard-config, as on other Linux
+  Hebrew, `vi` Vietnamese, `ru` Russian, `uk` Ukrainian, `el` Greek: the layouts of xkeyboard-config, as on other Linux
   desktops. At most three besides English (Korean and Japanese don't
   count).
 
@@ -40,6 +40,11 @@ kanji). The other layouts type in every window, and terminal windows
 show their text (Unifont's glyphs, where Terminus has none), Hebrew and
 Arabic right to left. `le`'s commands are the same keys in every layout:
 with Hebrew, ן is `i` in normal mode.
+
+Greek's tonos key (where US has ;) is a dead key: it, then a vowel, types
+ά; with Shift, the dialytika (ϊ); both give ΐ. It composes in terminal
+windows and Firefox, whether or not the Alt accents are on. Where `le`
+takes commands (normal and visual mode), the key is `;` and `:`.
 
 Caps Lock can be another Ctrl (`keyboard caps ctrl`), on the desktop
 and on the text console (the kernel's keymap, as `loadkeys` would set

@@ -24,7 +24,8 @@ layouts = [
   {"he", "il(basic)", "Hebrew"},
   {"vi", "vn(basic)", "Vietnamese"},
   {"ru", "ru(winkeys)", "Russian"},
-  {"uk", "ua(unicode)", "Ukrainian"}
+  {"uk", "ua(unicode)", "Ukrainian"},
+  {"el", "gr(simple)", "Greek"}
 ]
 
 # XKB key names => evdev codes (the typing block).
