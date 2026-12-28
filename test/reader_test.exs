@@ -200,6 +200,64 @@ defmodule Lepton.ReaderTest do
     assert key(%{st | zoom: 1.0}, "w").zoom > 1.0
   end
 
+  test "Readium LCP: books and licenses are recognised, and the Reader says why it can't open them" do
+    dir = tmp_dir("lcp")
+    lic = fn extra ->
+      JSON.encode!(Map.merge(%{
+        "id" => "6d0c6d58", "provider" => "https://www.example-library.org",
+        "encryption" => %{"profile" => "http://readium.org/lcp/profile-1.0", "content_key" => %{}, "user_key" => %{"text_hint" => "your library card"}},
+        "links" => [%{"rel" => "hint", "href" => "https://example-library.org/hint"}, %{"rel" => "publication", "href" => "https://example-library.org/books/42.epub", "type" => "application/epub+zip", "title" => "The Lent Book"}]
+      }, extra))
+    end
+
+    # an EPUB with its license inside
+    book = epub(Path.join(dir, "plain.epub"))
+    {:ok, files} = :zip.extract(String.to_charlist(book), [:memory])
+    lcp_book = Path.join(dir, "lent.epub")
+    {:ok, _} = :zip.create(String.to_charlist(lcp_book), files ++ [{~c"META-INF/license.lcpl", lic.(%{})}])
+    assert Reader.book?(lcp_book)
+    assert Reader.lcp(lcp_book) == %{kind: :book, provider: "example-library.org", publication: "https://example-library.org/books/42.epub", title: "The Lent Book"}
+    # an LCP PDF (.lcpdf): the license at the top
+    lcpdf = Path.join(dir, "paper.lcpdf")
+    {:ok, _} = :zip.create(String.to_charlist(lcpdf), [{~c"manifest.json", "{}"}, {~c"license.lcpl", lic.(%{"provider" => "https://shop.example.com/"})}, {~c"paper.pdf", "%PDF-1.7"}])
+    assert Reader.book?(lcpdf)
+    assert %{kind: :book, provider: "shop.example.com"} = Reader.lcp(lcpdf)
+    # a license alone, as a library lends it (any name)
+    lcpl = Path.join(dir, "loan.lcpl")
+    File.write!(lcpl, lic.(%{}))
+    File.write!(Path.join(dir, "loan.json"), "\n  " <> lic.(%{}))
+    assert Reader.book?(lcpl)
+    assert %{kind: :license, title: "The Lent Book"} = Reader.lcp(lcpl)
+    assert %{kind: :license} = Reader.lcp(Path.join(dir, "loan.json"))
+
+    # Not LCP: a plain EPUB, a PDF, other JSON, a zip, nothing much.
+    File.write!(Path.join(dir, "a.pdf"), "%PDF-1.7\n" <> :crypto.strong_rand_bytes(300))
+    File.write!(Path.join(dir, "other.json"), ~s({"links": [{"rel": "publication", "href": "x"}]}))
+    File.write!(Path.join(dir, "bin"), <<0xFF, 0xFE, 0, 1, 2>> <> :crypto.strong_rand_bytes(200))
+    File.write!(Path.join(dir, "empty.lcpl"), "")
+    {:ok, _} = :zip.create(String.to_charlist(Path.join(dir, "z.zip")), [{~c"a.txt", "hi"}])
+    for f <- ~w(plain.epub a.pdf other.json bin empty.lcpl z.zip missing.epub), do: assert(Reader.lcp(Path.join(dir, f)) == nil, f)
+
+    assert Reader.lcp_reason(Reader.lcp(lcp_book)) ==
+             "it's protected with Readium LCP from example-library.org, which Lepton can't open. Read it in Thorium Reader, or the app of the shop or library it came from."
+    assert Reader.lcp_reason(Reader.lcp(lcpl), link: true) =~
+             ~s{it's a Readium LCP license from example-library.org, not the book ("The Lent Book" downloads from https://example-library.org/books/42.epub): "The Lent Book" is protected with LCP}
+    refute Reader.lcp_reason(Reader.lcp(lcpl)) =~ "downloads from"
+
+    # The window: a note, not MuPDF's error.
+    st = UI.handle(UI.new(w: 800, h: 600, home: "/h"), {:open_failed, lcp_book, Reader.lcp_reason(Reader.lcp(lcp_book))}) |> elem(0)
+    assert st.message =~ "Can't open lent.epub: it's protected with Readium LCP"
+
+    # `reader` and `open`: why, for each; the exit status says some didn't open.
+    {:ok, err} = StringIO.open("")
+    assert {"", 1} = sh("reader lent.epub loan.lcpl", cwd: dir, stderr: err)
+    out = StringIO.flush(err)
+    assert out =~ "reader: can't open lent.epub: it's protected with Readium LCP from example-library.org"
+    assert out =~ "reader: can't open loan.lcpl: it's a Readium LCP license from example-library.org, not the book (\"The Lent Book\" downloads from https://example-library.org/books/42.epub)"
+    assert {"", 1} = sh("open paper.lcpdf", cwd: dir, stderr: err)
+    assert StringIO.flush(err) =~ ~r"reader: can't open \S*paper.lcpdf: it's protected with Readium LCP from shop.example.com"
+  end
+
   test "compose: sprites on a background, later ones on top" do
     red = <<0, 0, 255, 0>>
     blue = <<255, 0, 0, 0>>

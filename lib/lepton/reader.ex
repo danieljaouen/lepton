@@ -15,7 +15,8 @@ defmodule Lepton.Reader do
   alias Lepton.Apps
 
   @app "mupdf"
-  @formats ~w(.epub .pdf .cbz .fb2 .xps)
+  # (.lcpdf and .lcpl: Readium LCP's PDFs and licenses, which only say why they can't be opened: `lcp/1`)
+  @formats ~w(.epub .pdf .cbz .fb2 .xps .lcpdf .lcpl)
   @folders ~w(books Books Documents Downloads Desktop)
 
   def app, do: @app
@@ -59,6 +60,78 @@ defmodule Lepton.Reader do
 
   defp epub?(<<"PK", 3, 4, _::binary-size(26), rest::binary>>), do: String.contains?(binary_part(rest, 0, min(byte_size(rest), 60)), "application/epub+zip")
   defp epub?(_), do: false
+
+  # -- Readium LCP ------------------------------------------------------------------------------
+
+  @doc """
+  Whether `path` is protected with Readium LCP, the DRM of many shops and
+  libraries, which Lepton can't open (only readers EDRLab certifies get
+  its keys): `%{kind: :book | :license, provider: host, publication:
+  url, title: title}` (each but `kind` may be nil), or nil.
+
+  A book (an EPUB, or an LCP PDF, `.lcpdf`) carries its license inside,
+  `META-INF/license.lcpl` (or `license.lcpl`); a license alone (`.lcpl`,
+  what a library lends) is the JSON that says where the book downloads
+  from.
+  """
+  def lcp(path) do
+    case String.trim_leading(read_head(path), "\uFEFF") |> String.trim_leading() do
+      "PK" <> _ -> with({:ok, json} <- zip_license(path), do: license(json, :book), else: (_ -> nil))
+      # (a license is a few kilobytes)
+      "{" <> _ -> with({:ok, %{size: size}} when size < 1_000_000 <- File.stat(path), {:ok, json} <- File.read(path), do: license(json, :license), else: (_ -> nil))
+      _ -> nil
+    end
+  end
+
+  defp zip_license(path) do
+    case :zip.extract(String.to_charlist(path), [:memory, {:file_list, [~c"META-INF/license.lcpl", ~c"license.lcpl"]}]) do
+      {:ok, [{_, json} | _]} -> {:ok, json}
+      _ -> :none
+    end
+  end
+
+  defp license(json, kind) do
+    case JSON.decode(json) do
+      {:ok, %{} = l} ->
+        profile = get_in(l, ["encryption", "profile"])
+
+        if kind == :book or (is_binary(profile) and profile =~ "readium.org/lcp") do
+          links = if is_list(l["links"]), do: l["links"], else: []
+          pub = Enum.find(links, &(is_map(&1) and (&1["rel"] == "publication" or (is_list(&1["rel"]) and "publication" in &1["rel"]))))
+          %{kind: kind, provider: host(l["provider"]), publication: pub && string(pub["href"]), title: pub && string(pub["title"])}
+        end
+
+      # (a book's license that isn't JSON: still LCP)
+      _ -> if kind == :book, do: %{kind: :book, provider: nil, publication: nil, title: nil}
+    end
+  end
+
+  defp host(url) when is_binary(url), do: (URI.parse(url).host || url) |> String.replace_prefix("www.", "")
+  defp host(_), do: nil
+
+  defp string(s) when is_binary(s) and s != "", do: s
+  defp string(_), do: nil
+
+  @doc """
+  Why the Reader can't open an LCP book or license (`lcp/1`): a sentence
+  after "Can't open NAME: ". With `link: true`, a license's says where its
+  book downloads from.
+  """
+  def lcp_reason(lcp, opts \\ [])
+
+  def lcp_reason(%{kind: :book} = l, _opts),
+    do: "it's protected with Readium LCP#{from(l)}, which Lepton can't open. Read it in Thorium Reader, or the app of the shop or library it came from."
+
+  def lcp_reason(%{kind: :license} = l, opts) do
+    book = if l.title, do: "\"#{l.title}\"", else: "the book"
+    where = if opts[:link] && l.publication, do: " (#{book} downloads from #{l.publication})", else: ""
+
+    "it's a Readium LCP license#{from(l)}, not the book#{where}: #{book} is protected with LCP, which Lepton can't open. " <>
+      "Open the license in Thorium Reader, or the app of the shop or library it came from."
+  end
+
+  defp from(%{provider: nil}), do: ""
+  defp from(%{provider: p}), do: " from #{p}"
 
   # -- the library ------------------------------------------------------------------------------
 

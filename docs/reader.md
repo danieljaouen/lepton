@@ -48,4 +48,19 @@ addresses open in [Firefox](firefox.html).
 
 Your places are kept in `~/.config/lepton/reader.json`.
 
+## Books with DRM (Readium LCP) {#lcp}
+
+Some shops and libraries protect their books with Readium LCP, a DRM.
+Only reading apps that EDRLab, the group behind LCP, has certified get
+the keys to open them, so the Reader can't. It tells you so, rather
+than failing with an error from MuPDF, for:
+
+- an LCP book: an EPUB, or a PDF (`.lcpdf`), with its license inside;
+- a license on its own (`.lcpl`), which libraries often lend instead of
+  the book. `reader loan.lcpl` also says where the book downloads from.
+
+Read those books in [Thorium Reader](https://thorium.edrlab.org/) (on a
+Mac or PC), or in the shop's or library's own app. Many shops also sell
+books without DRM, and those open here as they are.
+
 <!-- commands: reader -->

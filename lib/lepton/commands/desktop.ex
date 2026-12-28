@@ -587,6 +587,9 @@ defmodule Lepton.Commands.Desktop do
   end
 
   # The Reader: the library, or each FILE in a window of its own.
+  defp nonempty([]), do: nil
+  defp nonempty(list), do: list
+
   defp reader(args, ctx) do
     paths = Enum.map(args, &Lepton.Ctx.path(ctx, &1))
 
@@ -598,6 +601,13 @@ defmodule Lepton.Commands.Desktop do
       missing = Enum.find(Enum.zip(args, paths), fn {_, p} -> not File.regular?(p) end) ->
         IO.err(ctx, "reader: #{elem(missing, 0)}: no such file")
         1
+
+      # Books with Readium LCP (DRM): why not, and the others still open.
+      # (Run from the desktop without a terminal, as from Files, the window says why.)
+      protected = (ctx.tty not in [nil, false] or match?({:error, _}, session_env(ctx))) && nonempty(Enum.filter(Enum.zip(args, paths), fn {_, p} -> Lepton.Reader.lcp(p) end)) ->
+        for {arg, p} <- protected, do: IO.err(ctx, "reader: can't open #{arg}: " <> Lepton.Reader.lcp_reason(Lepton.Reader.lcp(p), link: true))
+        rest = for {arg, p} <- Enum.zip(args, paths), not Enum.any?(protected, &(elem(&1, 1) == p)), do: arg
+        if rest == [], do: 1, else: max(reader(rest, ctx), 1)
 
       match?({:error, _}, session_env(ctx)) ->
         IO.err(ctx, "reader: the Reader is a window on the desktop (start it with: photon)")

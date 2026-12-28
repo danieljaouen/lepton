@@ -164,8 +164,10 @@ defmodule Lepton.Reader.Window do
 
   defp effect(st, {:open, path}) do
     l = UI.layout(st.ui)
+    lcp = Lepton.Reader.lcp(path)
 
-    case doc_engine(st) do
+    case lcp == nil && doc_engine(st) do
+      false -> ui(st, {:open_failed, path, Lepton.Reader.lcp_reason(lcp)})
       {:ok, st} -> ask_doc(st, %{op: "open", path: path, w: l.w, h: l.h, em: l.em}, {:open, path, l})
       {:error, why} -> ui(st, {:open_failed, path, why})
     end

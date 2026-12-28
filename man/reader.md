@@ -26,6 +26,14 @@ as you, so only books you can read open. The Reader needs the desktop
 (`photon` or `classic`); the classic desktop's Start menu and its
 **Reader** icon open it too, and so does `open` for books and PDFs.
 
+Books protected with Readium LCP (DRM) don't open: only reading apps
+that EDRLab certifies can decrypt them. For an LCP book (an EPUB, or a
+`.lcpdf` PDF, with `META-INF/license.lcpl` or `license.lcpl` inside) or
+a license alone (`.lcpl`), `reader` says so, with who issued it and, for
+a license, where the book downloads from. In the library such a book
+says so when opened. Read them in Thorium Reader or the shop's or
+library's app.
+
 ## EXAMPLES
 
     reader
@@ -40,8 +48,8 @@ as you, so only books you can read open. The Reader needs the desktop
 
 ## EXIT STATUS
 
-0 if the windows opened. 1 if a FILE doesn't exist, the desktop isn't
-running, or MuPDF isn't installed. 2 for an option it doesn't know.
+0 if the windows opened. 1 if a FILE doesn't exist or is protected
+with Readium LCP, the desktop isn't running, or MuPDF isn't installed. 2 for an option it doesn't know.
 
 ## SEE ALSO
 
