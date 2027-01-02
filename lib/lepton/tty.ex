@@ -166,7 +166,7 @@ defmodule Lepton.TTY do
   def handle_call({:set_mode, mode, owner}, _from, state) do
     state = maybe_monitor_owner(state, mode, owner)
     state = %{state | mode: mode}
-    state = if mode == :cooked, do: requeue_keys_as_input(state), else: state
+    state = if mode == :cooked, do: requeue_keys_as_input(state), else: requeue_lines_as_keys(state)
     {:reply, :ok, serve(state)}
   end
 
@@ -393,6 +393,18 @@ defmodule Lepton.TTY do
   defp requeue_keys_as_input(state) do
     keys = :queue.to_list(state.keys)
     Enum.reduce(keys, %{state | keys: :queue.new()}, &handle_key/2)
+  end
+
+  # What was typed (cooked) and not read yet, when a program takes the
+  # keys (raw): type-ahead for it, as on Unix, where the line discipline
+  # hands it over. A shell's line editor gets a command typed while the
+  # one before ran, and `script`'s session what was piped into it.
+  defp requeue_lines_as_keys(%{lines: [], line: "", eof: false} = state), do: state
+
+  defp requeue_lines_as_keys(state) do
+    typed = Enum.flat_map(state.lines, &(String.graphemes(String.trim_trailing(&1, "\n")) ++ ["RET"])) ++ String.graphemes(state.line)
+    typed = if state.eof, do: typed ++ ["C-d"], else: typed
+    %{state | keys: :queue.join(:queue.from_list(typed), state.keys), lines: [], line: "", eof: false}
   end
 
   defp maybe_monitor_owner(state, :raw, owner) do

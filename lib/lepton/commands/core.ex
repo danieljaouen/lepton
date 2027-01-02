@@ -9,7 +9,7 @@ defmodule Lepton.Commands.Core do
   defcmd "echo", "display a line of text", help: false, usage: "echo [-n] [-e] [STRING...]" do
     {flags, words} = Enum.split_while(args, &(&1 in ["-n", "-e", "-ne", "-en", "-E"]))
     text = Enum.join(words, " ")
-    text = if Enum.any?(flags, &String.contains?(&1, "e")), do: unescape(text), else: text
+    text = if Enum.any?(flags, &String.contains?(&1, "e")), do: unescape(text, :echo), else: text
     newline = if Enum.any?(flags, &String.contains?(&1, "n")), do: "", else: "\n"
     IO.write(ctx, text <> newline)
     0
@@ -528,6 +528,11 @@ defmodule Lepton.Commands.Core do
       {:ok, t} when depth < 40 -> resolve(Path.expand(t, Path.dirname(path)), depth + 1)
       _ -> path
     end
+  end
+
+  defcmd "namei", "follow a path name through every folder and symbolic link on the way, one line each, as util-linux's namei",
+    usage: "namei [-l] [-m] [-o] [-n] [-v] [-x] PATH..." do
+    Lepton.Namei.cli(args, ctx)
   end
 
   defcmd "chmod", "change file mode bits", usage: "chmod MODE FILE..." do
@@ -1063,16 +1068,23 @@ defmodule Lepton.Commands.Core do
 
   # -- helpers ------------------------------------------------------------------------------
 
-  def unescape(s) do
-    s
-    |> String.replace("\\n", "\n")
-    |> String.replace("\\t", "\t")
-    |> String.replace("\\e", "\e")
-    |> String.replace("\\033", "\e")
-    |> String.replace("\\a", "\a")
-    |> String.replace("\\r", "\r")
-    |> String.replace("\\\\", "\\")
+  @doc """
+  Backslash escapes, in one pass (`\\\\n` stays a backslash and an n):
+  `\\n \\t \\r \\a \\b \\e \\f \\v \\\\`, `\\xHH`, and octal bytes: `\\NNN`
+  (1 to 3 digits) as printf and tr read them, or `\\0NNN` as `echo -e`
+  does (`:echo`). `\\0` is a NUL.
+  """
+  def unescape(s, style \\ :printf) do
+    re = if style == :echo, do: ~r/\\(0[0-7]{0,3}|x[0-9a-fA-F]{1,2}|[\\abeEfnrtv])/, else: ~r/\\([0-7]{1,3}|x[0-9a-fA-F]{1,2}|[\\abeEfnrtv])/
+    Regex.replace(re, s, fn _, code -> escape_char(code, style) end)
   end
+
+  @escapes %{"\\" => "\\", "a" => "\a", "b" => "\b", "e" => "\e", "E" => "\e", "f" => "\f", "n" => "\n", "r" => "\r", "t" => "\t", "v" => "\v"}
+
+  defp escape_char("x" <> hex, _), do: <<String.to_integer(hex, 16)>>
+  defp escape_char("0" <> oct, :echo), do: <<Bitwise.band(String.to_integer("0" <> oct, 8), 255)>>
+  defp escape_char(<<d, _::binary>> = oct, _) when d in ?0..?7, do: <<Bitwise.band(String.to_integer(oct, 8), 255)>>
+  defp escape_char(c, _), do: @escapes[c]
 
   defp printf(fmt, args) do
     {out, rest} =

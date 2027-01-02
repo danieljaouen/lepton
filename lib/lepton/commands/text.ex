@@ -573,6 +573,16 @@ defmodule Lepton.Commands.Text do
     end)
   end
 
+  defcmd "shuf", "write a random permutation of lines, of arguments (-e) or of numbers (-i LO-HI), as GNU shuf",
+    usage: "shuf [-n COUNT] [-o FILE] [-r] [-z] [--random-source=FILE] [FILE] | shuf -e [OPTION]... [ARG...] | shuf -i LO-HI [OPTION]..." do
+    Lepton.Shuf.cli(args, ctx)
+  end
+
+  defcmd "column", "lay text out in columns, or as a table (-t), as util-linux's column",
+    usage: "column [-t [-s SEP] [-o STR] [-N NAMES] [-R COLS] [-H COLS] [-O COLS] [-J [-n NAME]] [-d] [-l N] [-L]] [-x] [-c WIDTH] [FILE...]" do
+    Lepton.Column.cli(args, ctx)
+  end
+
   defcmd "rev", "reverse lines characterwise", usage: "rev [FILE...]" do
     each_input(ctx, "rev", args, fn _f, lines -> Enum.each(lines, &IO.puts(ctx, &1 |> chomp() |> String.reverse())) end)
   end

@@ -74,4 +74,17 @@ defmodule Lepton.TTYTest do
     assert keys == for(i <- 1..n, do: <<?a + rem(i, 26)>>)
     Process.unlink(reader)
   end
+
+  test "what was typed and not read when a program takes the keys is type-ahead for it (a line editor after a command)" do
+    {:ok, tty} = TTY.start(backend: {Capture, nil})
+    # (typed while the terminal is cooked: lines, a part of one, then C-d)
+    TTY.input(tty, "ls\rec")
+    :ok = TTY.set_mode(tty, :raw)
+    assert for(_ <- 1..5, do: TTY.read_key(tty, 500)) == ["l", "s", "RET", "e", "c"]
+    assert TTY.read_key(tty, 100) == :timeout
+    :ok = TTY.set_mode(tty, :cooked)
+    TTY.input(tty, "x\r\x04")
+    :ok = TTY.set_mode(tty, :raw)
+    assert for(_ <- 1..3, do: TTY.read_key(tty, 500)) == ["x", "RET", "C-d"]
+  end
 end

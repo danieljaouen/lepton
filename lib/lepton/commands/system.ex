@@ -676,6 +676,16 @@ defmodule Lepton.Commands.System do
     end
   end
 
+  defcmd "timeout", "run a command with a time limit: TERM (or -s SIGNAL) when it is up, KILL -k DURATION later; 124 if it ran out, as GNU timeout",
+    usage: "timeout [-s SIGNAL] [-k DURATION] [-v] [--preserve-status] [--foreground] DURATION COMMAND [ARG...]" do
+    Lepton.Timeout.cli(args, ctx)
+  end
+
+  defcmd "script", "record a terminal session (a shell, or -c COMMAND) in a file, a typescript, as util-linux's script",
+    usage: "script [-a] [-q] [-e] [-f] [-c COMMAND] [-I FILE] [-O FILE] [-B FILE] [-T FILE | -t[FILE]] [FILE]" do
+    Lepton.Script.cli(args, ctx)
+  end
+
   defcmd "watch", "execute a program periodically, showing output fullscreen", usage: "watch [-n SECS] COMMAND" do
     {opts, cmd} = getopt(args, "n:")
     # (seconds, decimals too, as GNU watch; at least a tenth)

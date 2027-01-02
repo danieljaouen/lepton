@@ -76,3 +76,5 @@ them.
 
 - [History expansion and patterns](expansion.html): `!!`, `*.jpg`, `{a,b}`
 - [Shell scripting](scripting.html)
+- [Tables, random picks and time limits](command-line-tools.html): `column`,
+  `shuf`, `timeout`, `namei` and `script`
