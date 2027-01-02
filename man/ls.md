@@ -26,9 +26,14 @@ line without colour.
 - `-F`: mark entries by type: `/` directory, `@` symbolic link, `*`
   executable.
 - `-G`: colour the output even when it is not a terminal.
+- `-C`: columns even when the output is not a terminal (as dir(1)).
+- `-w COLS`: columns for a line COLS wide (0: no limit); otherwise
+  the terminal's width, or `COLUMNS`, or 80.
 
 ## ENVIRONMENT
 
+- `LS_COLORS`: colours in GNU format (`di=01;34:ln=01;36:*.tar=01;31`),
+  as dircolors(1) sets them; used instead of `LSCOLORS` when set.
 - `LSCOLORS`: colours in BSD format (11 foreground/background letter
   pairs, as on macOS). The default is `exfxcxdxbxegedabagacad`.
 - `NO_COLOR`: when set, never colour (unless `-G` is given).
@@ -45,4 +50,4 @@ line without colour.
 
 ## SEE ALSO
 
-tree(1), find(1), stat(1), du(1)
+tree(1), find(1), stat(1), du(1), dir(1), vdir(1), dircolors(1)

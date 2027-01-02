@@ -117,3 +117,4 @@ and `q` stops.
 - [Shell scripting](scripting.html)
 - [The shell](shell.html)
 - [Processes](system.html#processes): `ps`, `kill` and `time`
+- [Text, checksums and files](coreutils.html): the rest of GNU coreutils

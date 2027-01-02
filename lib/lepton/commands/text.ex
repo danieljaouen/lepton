@@ -583,6 +583,78 @@ defmodule Lepton.Commands.Text do
     Lepton.Column.cli(args, ctx)
   end
 
+  # -- GNU coreutils' text tools (Lepton.Coreutils.Text) ---------------------------------------------
+
+  defcmd "paste", "merge lines of files side by side, separated by tabs (-d LIST), or each file on one line (-s)",
+    usage: "paste [-s] [-d LIST] [-z] [FILE...]" do
+    Lepton.Coreutils.Text.paste(args, ctx)
+  end
+
+  defcmd "comm", "compare two sorted files line by line: lines only in the first, only in the second, in both",
+    usage: "comm [-1] [-2] [-3] [--output-delimiter=STR] [--total] [--check-order | --nocheck-order] [-z] FILE1 FILE2" do
+    Lepton.Coreutils.Text.comm(args, ctx)
+  end
+
+  defcmd "join", "join the lines of two sorted files that share a field (the first, or -1 N / -2 N)",
+    usage: "join [-t CHAR] [-1 FIELD] [-2 FIELD] [-j FIELD] [-i] [-a 1|2] [-v 1|2] [-e EMPTY] [-o FORMAT|auto] [--header] [--check-order | --nocheck-order] [-z] FILE1 FILE2" do
+    Lepton.Coreutils.Text.join(args, ctx)
+  end
+
+  defcmd "fold", "wrap each line at WIDTH columns (80), at a blank with -s",
+    usage: "fold [-w WIDTH] [-s] [-b] [FILE...]" do
+    Lepton.Coreutils.Text.fold(args, ctx)
+  end
+
+  defcmd "fmt", "fill and join lines into paragraphs of WIDTH columns (75)",
+    usage: "fmt [-w WIDTH] [-s] [-u] [-c] [-t] [-p PREFIX] [FILE...]" do
+    Lepton.Coreutils.Text.fmt(args, ctx)
+  end
+
+  defcmd "expand", "convert tabs to spaces (tab stops every 8 columns, or -t)",
+    usage: "expand [-i] [-t N | -t LIST] [FILE...]" do
+    Lepton.Coreutils.Text.expand(args, ctx)
+  end
+
+  defcmd "unexpand", "convert leading spaces to tabs (all of them with -a)",
+    usage: "unexpand [-a] [--first-only] [-t N | -t LIST] [FILE...]" do
+    Lepton.Coreutils.Text.unexpand(args, ctx)
+  end
+
+  defcmd "tsort", "sort pairs of words topologically: each before the words it is paired with",
+    usage: "tsort [FILE]" do
+    Lepton.Coreutils.Text.tsort(args, ctx)
+  end
+
+  defcmd "pr", "paginate files for printing: a header on each page, columns (-COLUMNS), line numbers (-n)",
+    usage: "pr [-COLUMNS] [-a] [-m] [-d] [-t] [-n[SEP[DIGITS]]] [-h HEADER] [-l LINES] [-w WIDTH] [-o INDENT] [-s[SEP]] [-F] [FILE...]" do
+    Lepton.Coreutils.Text.pr(args, ctx)
+  end
+
+  defcmd "ptx", "a permuted index: every word of the input in its context, in sorted order",
+    usage: "ptx [-f] [-A] [-R] [-w WIDTH] [-g GAP] [-i IGNORE-FILE] [-o ONLY-FILE] [-W REGEXP] [FILE...]" do
+    Lepton.Coreutils.Text.ptx(args, ctx)
+  end
+
+  defcmd "numfmt", "convert numbers to and from human-readable sizes (1.5K, 2.0Mi)",
+    usage: "numfmt [--from=none|auto|si|iec|iec-i] [--to=none|si|iec|iec-i] [--format=FMT] [--padding=N] [--round=METHOD] [--suffix=SUF] [--field=FIELDS] [-d CHAR] [--header[=N]] [--invalid=MODE] [--from-unit=N] [--to-unit=N] [-z] [NUMBER...]" do
+    Lepton.Coreutils.Text.numfmt(args, ctx)
+  end
+
+  defcmd "factor", "print the prime factors of each number",
+    usage: "factor [-h] [NUMBER...]" do
+    Lepton.Coreutils.Text.factor(args, ctx)
+  end
+
+  defcmd "split", "split a file into pieces: xaa, xab... of 1000 lines, or -l LINES, -b SIZE, -C SIZE, -n CHUNKS",
+    usage: "split [-l LINES | -b SIZE | -C SIZE | -n CHUNKS] [-a LEN] [-d | -x] [--additional-suffix=SUF] [-e] [-t SEP] [--verbose] [FILE [PREFIX]]" do
+    Lepton.Coreutils.Split.split(args, ctx)
+  end
+
+  defcmd "csplit", "split a file into pieces at the lines PATTERNs name: numbers, /REGEXP/, %REGEXP%, {N}",
+    usage: "csplit [-f PREFIX] [-b FORMAT] [-n DIGITS] [-k] [-s] [-z] [--suppress-matched] FILE PATTERN..." do
+    Lepton.Coreutils.Split.csplit(args, ctx)
+  end
+
   defcmd "rev", "reverse lines characterwise", usage: "rev [FILE...]" do
     each_input(ctx, "rev", args, fn _f, lines -> Enum.each(lines, &IO.puts(ctx, &1 |> chomp() |> String.reverse())) end)
   end
@@ -904,25 +976,28 @@ defmodule Lepton.Commands.Text do
 
   # -- checksums / encodings ---------------------------------------------------------------------
 
-  defcmd "md5sum", "compute MD5 message digest", usage: "md5sum [FILE...]", do: digest(ctx, args, "md5sum", :md5)
-  defcmd "sha1sum", "compute SHA1 message digest", usage: "sha1sum [FILE...]", do: digest(ctx, args, "sha1sum", :sha)
-  defcmd "sha256sum", "compute SHA256 message digest", usage: "sha256sum [FILE...]", do: digest(ctx, args, "sha256sum", :sha256)
-  defcmd "sha512sum", "compute SHA512 message digest", usage: "sha512sum [FILE...]", do: digest(ctx, args, "sha512sum", :sha512)
+  @sum_usage "[-b | -t] [--tag] [-z] [FILE...] | -c [--quiet] [--status] [--strict] [-w] [--ignore-missing] [FILE...]"
 
-  defp digest(ctx, args, name, algo) do
-    files = if args == [], do: ["-"], else: args
+  defcmd "md5sum", "print or check (-c) MD5 checksums", usage: "md5sum " <> @sum_usage, do: Lepton.Coreutils.Sums.digest(args, ctx, "md5sum", :md5)
+  defcmd "sha1sum", "print or check (-c) SHA-1 checksums", usage: "sha1sum " <> @sum_usage, do: Lepton.Coreutils.Sums.digest(args, ctx, "sha1sum", :sha)
+  defcmd "sha224sum", "print or check (-c) SHA-224 checksums", usage: "sha224sum " <> @sum_usage, do: Lepton.Coreutils.Sums.digest(args, ctx, "sha224sum", :sha224)
+  defcmd "sha256sum", "print or check (-c) SHA-256 checksums", usage: "sha256sum " <> @sum_usage, do: Lepton.Coreutils.Sums.digest(args, ctx, "sha256sum", :sha256)
+  defcmd "sha384sum", "print or check (-c) SHA-384 checksums", usage: "sha384sum " <> @sum_usage, do: Lepton.Coreutils.Sums.digest(args, ctx, "sha384sum", :sha384)
+  defcmd "sha512sum", "print or check (-c) SHA-512 checksums", usage: "sha512sum " <> @sum_usage, do: Lepton.Coreutils.Sums.digest(args, ctx, "sha512sum", :sha512)
 
-    Enum.reduce(files, 0, fn f, status ->
-      case digest_of(ctx, f, algo) do
-        {:ok, hash} ->
-          IO.puts(ctx, Base.encode16(hash, case: :lower) <> "  " <> f)
-          status
+  defcmd "b2sum", "print or check (-c) BLAKE2b checksums (512 bits, or -l BITS)",
+    usage: "b2sum [-l BITS] " <> @sum_usage do
+    Lepton.Coreutils.Sums.digest(args, ctx, "b2sum", :blake2b)
+  end
 
-        {:error, r} ->
-          IO.err(ctx, "#{name}: #{f}: #{:file.format_error(r)}")
-          1
-      end
-    end)
+  defcmd "cksum", "print CRC checksums and byte counts (POSIX), or any digest with -a",
+    usage: "cksum [-a crc|crc32b|sysv|bsd|md5|sha1|sha224|sha256|sha384|sha512|blake2b] [-l BITS] [--untagged] [--base64] [--raw] [-c] [FILE...]" do
+    Lepton.Coreutils.Sums.cksum(args, ctx)
+  end
+
+  defcmd "sum", "print a 16-bit checksum and block count of each file (BSD, or System V with -s)",
+    usage: "sum [-r | -s] [FILE...]" do
+    Lepton.Coreutils.Sums.sum(args, ctx)
   end
 
   # (a piece at a time: a file may be larger than memory)
@@ -1107,22 +1182,17 @@ defmodule Lepton.Commands.Text do
     end
   end
 
-  defcmd "base64", "base64 encode/decode data", usage: "base64 [-d] [FILE]" do
-    {opts, files} = getopt(args, "dw:")
-    data = case files do
-      [f | _] -> File.read!(Ctx.path(ctx, f))
-      [] -> IO.read_all(ctx.stdin)
-    end
+  defcmd "base64", "encode or decode (-d) base64", usage: "base64 [-d] [-i] [-w COLS] [FILE]" do
+    Lepton.Coreutils.Sums.encode(args, ctx, "base64", :base64)
+  end
 
-    if opts["d"] do
-      case Base.decode64(String.replace(data, ~r/\s/, "")) do
-        {:ok, bin} -> IO.write(ctx, bin); 0
-        :error -> IO.err(ctx, "base64: invalid input"); 1
-      end
-    else
-      data |> Base.encode64() |> String.graphemes() |> Enum.chunk_every(76) |> Enum.each(&IO.puts(ctx, Enum.join(&1)))
-      0
-    end
+  defcmd "base32", "encode or decode (-d) base32", usage: "base32 [-d] [-i] [-w COLS] [FILE]" do
+    Lepton.Coreutils.Sums.encode(args, ctx, "base32", :base32)
+  end
+
+  defcmd "basenc", "encode or decode (-d) data: base64, base64url, base32, base32hex, base16, base2, z85",
+    usage: "basenc --base64|--base64url|--base32|--base32hex|--base16|--base2msbf|--base2lsbf|--z85 [-d] [-i] [-w COLS] [FILE]" do
+    Lepton.Coreutils.Sums.encode(args, ctx, "basenc", nil)
   end
 
   defcmd "strings", "print printable character sequences in files", usage: "strings [FILE...]" do

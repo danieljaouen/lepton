@@ -29,7 +29,7 @@ defmodule Lepton.ManTest do
     {out, 0} = sh("man ls")
     assert out =~ ~r/^LS\(1\) +Lepton Manual +LS\(1\)\n/
     assert out =~ "NAME\n       ls - list directory contents\n"
-    assert out =~ "SYNOPSIS\n       ls [-1aAlhRrtSdF] [FILE...]\n"
+    assert out =~ "SYNOPSIS\n       ls [-1aAlhRrtSdFC] [-w COLS] [FILE...]\n"
     # tagged options: a short tag shares its line, a long one doesn't
     assert out =~ "\n       -l     long format:"
     assert out =~ "\n       LSCOLORS\n              colours in BSD format"
@@ -97,7 +97,7 @@ defmodule Lepton.ManTest do
 
   test "help COMMAND is the short form" do
     {out, 0} = sh("help ls")
-    assert out == "ls - list directory contents\nusage: ls [-1aAlhRrtSdF] [FILE...]\n`man ls` for the manual\n"
+    assert out == "ls - list directory contents\nusage: ls [-1aAlhRrtSdFC] [-w COLS] [FILE...]\n`man ls` for the manual\n"
   end
 
   # An unknown option was often ignored: `httpd --help` started a server.

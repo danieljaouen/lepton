@@ -70,6 +70,13 @@ set setopt unsetopt bindkey hash rehash umask local dirs pushd popd exec
 builtin command return break continue trap`. `man builtins` describes
 them.
 
+`watch` runs a command again and again, full screen; `watch -d` shows
+what changed since the last run in reverse video:
+
+```sh
+watch -d -n 1 'cat /proc/loadavg'
+```
+
 <!-- commands: lsh test env time watch -->
 
 ## See also
@@ -78,3 +85,5 @@ them.
 - [Shell scripting](scripting.html)
 - [Tables, random picks and time limits](command-line-tools.html): `column`,
   `shuf`, `timeout`, `namei`, `script` and `scriptreplay`
+- [Text, checksums and files](coreutils.html): `paste`, `join`, `split`,
+  `sha256sum -c`, `install`, `nohup` and the rest of GNU coreutils

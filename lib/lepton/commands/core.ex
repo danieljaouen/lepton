@@ -39,8 +39,8 @@ defmodule Lepton.Commands.Core do
 
   # -- ls ------------------------------------------------------------------------------
 
-  defcmd "ls", "list directory contents", usage: "ls [-1aAlhRrtSdF] [FILE...]" do
-    {opts, paths} = getopt(args, "1aAlhRrtSdFG")
+  defcmd "ls", "list directory contents", usage: "ls [-1aAlhRrtSdFC] [-w COLS] [FILE...]" do
+    {opts, paths} = getopt(args, "1aAlhRrtSdFGCw:")
     paths = if paths == [], do: ["."], else: paths
     color? = (Lepton.Style.color?(ctx) && Lepton.TTY.tty?(ctx.stdout)) || opts["G"] == true
     colors = lscolors(ctx)
@@ -66,6 +66,14 @@ defmodule Lepton.Commands.Core do
     |> Enum.each(fn {{p, full}, i} -> list_dir(ctx, p, full, opts, colors, color?, multiple, i > 0 or files != []) end)
 
     if length(files) + length(dirs) < length(paths), do: 2, else: 0
+  end
+
+  defcmd "dir", "list directory contents in columns (ls -C)", usage: "dir [-1aAlhRrtSdF] [-w COLS] [FILE...]" do
+    cmd_ls(["-C" | args], ctx)
+  end
+
+  defcmd "vdir", "list directory contents in long format (ls -l)", usage: "vdir [-aAhRrtSdF] [FILE...]" do
+    cmd_ls(["-l" | args], ctx)
   end
 
   defp list_dir(ctx, label, full, opts, colors, color?, header?, gap?) do
@@ -139,7 +147,8 @@ defmodule Lepton.Commands.Core do
       names = Enum.map(sorted, fn {name, _path, s} -> {name, s} end)
       tty? = Lepton.TTY.tty?(ctx.stdout)
 
-      if opts["1"] || not tty? do
+      # (-C: columns even into a pipe or a file)
+      if opts["1"] || !(tty? || opts["C"]) do
         for {name, s} <- names, do: IO.puts(ctx, [colorize(name, s, colors, color?), classify(s, opts)])
       else
         columns(ctx, names, opts, colors, color?)
@@ -150,7 +159,15 @@ defmodule Lepton.Commands.Core do
   defp columns(_ctx, [], _opts, _colors, _c), do: :ok
 
   defp columns(ctx, names, opts, colors, color?) do
-    {_, width} = Lepton.TTY.size(ctx.stdout)
+    width =
+      cond do
+        opts["w"] -> Lepton.Args.int(opts, "w", 80)
+        Lepton.TTY.tty?(ctx.stdout) -> elem(Lepton.TTY.size(ctx.stdout), 1)
+        true -> with({n, ""} <- Integer.parse(Ctx.get_env(ctx, "COLUMNS", "80")), do: n, else: (_ -> 80))
+      end
+
+    # (-w 0: no limit, one line)
+    width = if width <= 0, do: 1_000_000, else: width
     w = (names |> Enum.map(fn {n, _} -> Lepton.Width.string(n) end) |> Enum.max()) + 3
     per_row = max(div(width, w), 1)
     rows = div(length(names) + per_row - 1, per_row)
@@ -196,17 +213,13 @@ defmodule Lepton.Commands.Core do
     type = case s.type do
       :directory -> "d"
       :symlink -> "l"
-      :device -> "c"
+      :device -> if (s.mode &&& 0o170000) == 0o060000, do: "b", else: "c"
+      # (named pipes and sockets, by their mode's type bits)
+      :other -> %{0o010000 => "p", 0o140000 => "s"}[s.mode &&& 0o170000] || "-"
       _ -> "-"
     end
 
-    perms =
-      for shift <- [6, 3, 0], into: "" do
-        bits = s.mode >>> shift &&& 7
-        (if (bits &&& 4) != 0, do: "r", else: "-") <> (if (bits &&& 2) != 0, do: "w", else: "-") <> (if (bits &&& 1) != 0, do: "x", else: "-")
-      end
-
-    type <> perms
+    type <> Lepton.Coreutils.Files.mode_string(s.mode)
   end
 
   defp classify(nil, _), do: ""
@@ -221,9 +234,28 @@ defmodule Lepton.Commands.Core do
 
   defp classify(_, _), do: ""
 
-  # BSD LSCOLORS (the user's zshrc exports one): 11 fg/bg pairs for
+  # GNU LS_COLORS when set (dircolors writes it: di=01;34:ln=01;36:*.tar=01;31:...),
+  # else BSD LSCOLORS (the user's zshrc exports one): 11 fg/bg pairs for
   # dir, symlink, socket, pipe, exec, block, char, setuid, setgid, sticky+ow, ow.
   defp lscolors(ctx) do
+    case Ctx.get_env(ctx, "LS_COLORS", "") do
+      "" -> bsd_lscolors(ctx)
+      gnu -> gnu_lscolors(gnu)
+    end
+  end
+
+  defp gnu_lscolors(spec) do
+    pairs = for entry <- String.split(spec, ":", trim: true), [k, v] <- [String.split(entry, "=", parts: 2)], do: {k, v}
+    get = fn k -> case List.keyfind(pairs, k, 0) do
+      {_, v} -> [v]
+      nil -> nil
+    end end
+
+    ext = for {"*" <> suffix, v} <- pairs, into: %{}, do: {String.downcase(suffix), [v]}
+    %{dir: get.("di") || ["01", "34"], link: get.("ln") || ["01", "36"], exec: get.("ex") || ["01", "32"], char: get.("cd") || ["40", "33", "01"], fifo: get.("pi"), ext: ext}
+  end
+
+  defp bsd_lscolors(ctx) do
     spec = Ctx.get_env(ctx, "LSCOLORS", "exfxcxdxbxegedabagacad")
 
     spec
@@ -248,7 +280,9 @@ defmodule Lepton.Commands.Core do
         s.type == :directory -> colors.dir
         s.type == :symlink -> colors.link
         s.type == :device -> colors.char
+        s.type == :other and colors[:fifo] != nil -> colors.fifo
         (s.mode &&& 0o111) != 0 -> colors.exec
+        (e = colors[:ext]) != nil -> Enum.find_value(e, [], fn {suffix, c} -> String.ends_with?(String.downcase(name), suffix) && c end)
         true -> []
       end
 
@@ -535,54 +569,56 @@ defmodule Lepton.Commands.Core do
     Lepton.Namei.cli(args, ctx)
   end
 
-  defcmd "chmod", "change file mode bits", usage: "chmod MODE FILE..." do
-    case args do
-      [mode | files] when files != [] ->
-        Enum.reduce(files, 0, fn f, status ->
-          path = Ctx.path(ctx, f)
-
-          with :ok <- Lepton.Users.check_write(ctx, path),
-               {:ok, st} <- File.stat(path),
-               {:ok, new} <- parse_mode(mode, st.mode &&& 0o7777),
-               :ok <- File.chmod(path, new) do
-            status
-          else
-            _ ->
-              IO.err(ctx, "chmod: cannot change '#{f}'")
-              1
-          end
-        end)
-
-      _ ->
-        IO.err(ctx, "usage: chmod MODE FILE...")
-        1
-    end
+  defcmd "chmod", "change file mode bits: octal (755) or symbolic (u+x,go-w), -R through folders",
+    usage: "chmod [-R] [-v] [-c] [-f] MODE[,MODE]... FILE... | chmod [-R] --reference=RFILE FILE..." do
+    Lepton.Coreutils.Files.chmod(args, ctx)
   end
 
-  defp parse_mode(mode, current) do
-    cond do
-      Regex.match?(~r/^[0-7]{3,4}$/, mode) ->
-        {:ok, String.to_integer(mode, 8)}
+  defcmd "chgrp", "change the group of files (root, or the owner to a group of theirs)",
+    usage: "chgrp [-R] [-h] [-v] [-c] [-f] GROUP FILE... | chgrp [-R] --reference=RFILE FILE..." do
+    Lepton.Coreutils.Files.chgrp(args, ctx)
+  end
 
-      m = Regex.run(~r/^([ugoa]*)([+\-=])([rwx]+)$/, mode) ->
-        [_, who, op, perms] = m
-        who = if who in ["", "a"], do: "ugo", else: who
-        bits = (if perms =~ "r", do: 4, else: 0) ||| (if perms =~ "w", do: 2, else: 0) ||| (if perms =~ "x", do: 1, else: 0)
-        mask = Enum.reduce(String.graphemes(who), 0, fn
-          "u", acc -> acc ||| bits <<< 6
-          "g", acc -> acc ||| bits <<< 3
-          "o", acc -> acc ||| bits
-        end)
+  defcmd "install", "copy files and set their mode (755, or -m), as a Makefile's install does; -d makes folders",
+    usage: "install [-D] [-C] [-p] [-v] [-m MODE] [-o OWNER] [-g GROUP] SOURCE DEST | ... SOURCE... DIR | -t DIR SOURCE... | -d DIR..." do
+    Lepton.Coreutils.Files.install(args, ctx)
+  end
 
-        {:ok, case op do
-          "+" -> current ||| mask
-          "-" -> current &&& bnot(mask)
-          "=" -> mask
-        end}
+  defcmd "link", "make a hard link FILE2 to FILE1 (ln without options)", usage: "link FILE1 FILE2" do
+    Lepton.Coreutils.Files.link(args, ctx)
+  end
 
-      true ->
-        :error
-    end
+  defcmd "unlink", "remove one file (not a folder), with no options", usage: "unlink FILE" do
+    Lepton.Coreutils.Files.unlink(args, ctx)
+  end
+
+  defcmd "mkfifo", "make named pipes (FIFOs)", usage: "mkfifo [-m MODE] NAME..." do
+    Lepton.Coreutils.Files.mkfifo(args, ctx)
+  end
+
+  defcmd "mknod", "make a block or character device file (or a named pipe: p)",
+    usage: "mknod [-m MODE] NAME b|c|u MAJOR MINOR | mknod [-m MODE] NAME p", root: true do
+    Lepton.Coreutils.Files.mknod(args, ctx)
+  end
+
+  defcmd "truncate", "shrink or extend files to a size (-s SIZE, +SIZE, -SIZE...), or to another file's (-r)",
+    usage: "truncate [-c] -s [+|-|<|>|/|%]SIZE FILE... | truncate [-c] -r RFILE FILE..." do
+    Lepton.Coreutils.Files.truncate(args, ctx)
+  end
+
+  defcmd "shred", "overwrite files with random data (3 passes), then zeros (-z), then remove them (-u)",
+    usage: "shred [-n PASSES] [-z] [-u] [-v] [-f] [-s SIZE] [-x] FILE..." do
+    Lepton.Coreutils.Files.shred(args, ctx)
+  end
+
+  defcmd "pathchk", "check that file names are valid and portable (-p: POSIX, -P: no leading -)",
+    usage: "pathchk [-p] [-P] [--portability] NAME..." do
+    Lepton.Coreutils.Files.pathchk(args, ctx)
+  end
+
+  defcmd "dircolors", "print the commands that set LS_COLORS, ls's colours, from a database (-p prints the default)",
+    usage: "dircolors [-b | -c] [FILE] | dircolors -p | dircolors --print-ls-colors [FILE]" do
+    Lepton.Coreutils.Files.dircolors(args, ctx)
   end
 
   defcmd "chown", "change file owner", usage: "chown [-R] USER[:GROUP] FILE...", root: true do
@@ -676,7 +712,7 @@ defmodule Lepton.Commands.Core do
         "G" -> Map.get(Lepton.Users.names_by_id().groups, s.gid, to_string(s.gid))
         "h" -> to_string(s.links)
         "i" -> to_string(s.inode)
-        "F" -> Map.get(%{regular: "regular file", directory: "directory", symlink: "symbolic link", device: "device"}, s.type, to_string(s.type))
+        "F" -> file_type(s)
         "X" -> to_string(s.atime)
         "Y" -> to_string(s.mtime)
         "y" -> "#{inspect_time(Lepton.Time.erl(s.mtime))} #{Lepton.Time.offset(Lepton.Time.local(s.mtime))}"
@@ -684,6 +720,20 @@ defmodule Lepton.Commands.Core do
         _ -> all
       end
     end)
+  end
+
+  # (as GNU's stat names them; an empty regular file too)
+  defp file_type(s) do
+    case {s.type, s.mode &&& 0o170000} do
+      {:regular, _} -> if s.size == 0, do: "regular empty file", else: "regular file"
+      {:directory, _} -> "directory"
+      {:symlink, _} -> "symbolic link"
+      {_, 0o010000} -> "fifo"
+      {_, 0o140000} -> "socket"
+      {_, 0o060000} -> "block special file"
+      {_, 0o020000} -> "character special file"
+      {t, _} -> to_string(t)
+    end
   end
 
   defp inspect_time({{y, mo, d}, {h, mi, s}}), do: "#{y}-#{pad2(mo)}-#{pad2(d)} #{pad2(h)}:#{pad2(mi)}:#{pad2(s)}"

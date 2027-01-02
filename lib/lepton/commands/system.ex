@@ -351,6 +351,18 @@ defmodule Lepton.Commands.System do
     0
   end
 
+  defcmd "arch", "print the machine's hardware name (uname -m)", usage: "arch" do
+    Lepton.Coreutils.System.arch(args, ctx)
+  end
+
+  defcmd "nproc", "print the number of processors available", usage: "nproc [--all] [--ignore=N]" do
+    Lepton.Coreutils.System.nproc(args, ctx)
+  end
+
+  defcmd "hostid", "print the host's numeric identifier, in hexadecimal", usage: "hostid" do
+    Lepton.Coreutils.System.hostid(args, ctx)
+  end
+
   defcmd "hostname", "show or set the system's host name", usage: "hostname [NAME]" do
     case args do
       [] -> IO.puts(ctx, Sys.hostname()); 0
@@ -408,6 +420,23 @@ defmodule Lepton.Commands.System do
   defp ancestor_login(nil, _, _), do: nil
   defp ancestor_login(_, _, 0), do: nil
   defp ancestor_login(p, pids, n), do: if(p.pid in pids, do: p.pid, else: ancestor_login(if(p.ppid > 0, do: Proc.lookup(p.ppid)), pids, n - 1))
+
+  defcmd "groups", "print the groups a user is in (you, or each USER)", usage: "groups [USER...]" do
+    Lepton.Coreutils.System.groups(args, ctx)
+  end
+
+  defcmd "users", "print the names of the users logged in, on one line", usage: "users" do
+    Lepton.Coreutils.System.users(args, ctx)
+  end
+
+  defcmd "logname", "print the name you logged in as (which su and sudo don't change)", usage: "logname" do
+    Lepton.Coreutils.System.logname(args, ctx)
+  end
+
+  defcmd "pinky", "a lightweight finger: who is logged in (name, terminal, since when, from where), or -l USER's details",
+    usage: "pinky [-f] [-w] [-i] [-q] [USER...] | pinky -l [-b] [-h] [-p] USER..." do
+    Lepton.Coreutils.System.pinky(args, ctx)
+  end
 
   defcmd "id", "print user and group information", usage: "id [USER]" do
     name = List.first(args) || ctx.user
@@ -676,6 +705,16 @@ defmodule Lepton.Commands.System do
     end
   end
 
+  defcmd "nice", "run a command at a lower priority (-n N: how much, 10), or print the current niceness",
+    usage: "nice [-n N] COMMAND [ARG...]" do
+    Lepton.Coreutils.System.nice(args, ctx)
+  end
+
+  defcmd "nohup", "run a command that goes on after you log out (a hangup), its output in nohup.out",
+    usage: "nohup COMMAND [ARG...]" do
+    Lepton.Coreutils.System.nohup(args, ctx)
+  end
+
   defcmd "timeout", "run a command with a time limit: TERM (or -s SIGNAL) when it is up, KILL -k DURATION later; 124 if it ran out, as GNU timeout",
     usage: "timeout [-s SIGNAL] [-k DURATION] [-v] [--preserve-status] [--foreground] DURATION COMMAND [ARG...]" do
     Lepton.Timeout.cli(args, ctx)
@@ -691,25 +730,9 @@ defmodule Lepton.Commands.System do
     Lepton.ScriptReplay.cli(args, ctx)
   end
 
-  defcmd "watch", "execute a program periodically, showing output fullscreen", usage: "watch [-n SECS] COMMAND" do
-    {opts, cmd} = getopt(args, "n:")
-    # (seconds, decimals too, as GNU watch; at least a tenth)
-    interval = max(Lepton.Args.number(opts, "n", 2), 0.1)
-    src = Enum.join(cmd, " ")
-    Lepton.TTY.set_mode(ctx.tty, :raw)
-
-    try do
-      Stream.repeatedly(fn ->
-        {out, _} = Lepton.Shell.run_capture(src, cwd: ctx.cwd, env: ctx.env, user: ctx.user)
-        IO.write(ctx, "\e[H\e[2JEvery #{interval}s: #{src}\n\n" <> out)
-        Lepton.TTY.read_key(ctx.tty, round(interval * 1000))
-      end)
-      |> Enum.find(&(&1 in ["q", "C-c"]))
-    after
-      Lepton.TTY.set_mode(ctx.tty, :cooked)
-    end
-
-    0
+  defcmd "watch", "run a command again and again, its output full screen; -d highlights what changed",
+    usage: "watch [-n SECS] [-d[=permanent]] [-t] [-g] [-e] [-b] [-q CYCLES] [-x] [-c] [-w] [-p] COMMAND" do
+    Lepton.Watch.cli(args, ctx)
   end
 
   # -- kernel & devices --------------------------------------------------------------------
