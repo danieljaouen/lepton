@@ -34,10 +34,15 @@ the session, and a Ctrl-D at its end.
   naming FILE).
 - `-I FILE`, `--log-in=FILE`: log what is typed to FILE, too.
 - `-B FILE`, `--log-io=FILE`: log both to FILE.
-- `-T FILE`, `--log-timing=FILE`: write timing to FILE: a line `SECONDS
-  BYTES` for each piece of output, how long after the one before it came
-  and how long it is, in the format `scriptreplay` reads. `-t` (or
-  `-tFILE`, `--timing[=FILE]`) writes it to standard error, or FILE.
+- `-T FILE`, `--log-timing=FILE`: write timing to FILE, for
+  `scriptreplay` to play the session back: a line `SECONDS BYTES` for
+  each piece of output, how long after the one before it came and how
+  long it is. `-t` (or `-tFILE`, `--timing[=FILE]`) writes it to
+  standard error, or FILE.
+- `-m FORMAT`, `--logging-format=FORMAT`: the timing's format: `classic`
+  (the lines above) or `advanced`, whose lines start with `O` for output
+  or `I` for input. It is `advanced` when input is logged too (`-I`,
+  `-B`), so that the timing says which is which; `classic` otherwise.
 
 ## EXIT STATUS
 
@@ -52,7 +57,8 @@ command.
     script -q -c 'mix test' test-run.log
     script -e -c './deploy.sh' deploy.log || echo failed
     script -T timing.log session.log
+    scriptreplay timing.log session.log
 
 ## SEE ALSO
 
-tmux(1), tee(1), less(1)
+scriptreplay(1), tmux(1), tee(1), less(1)

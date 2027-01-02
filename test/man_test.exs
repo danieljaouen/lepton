@@ -105,7 +105,8 @@ defmodule Lepton.ManTest do
     assert sh("ls --help") == sh("help ls")
     {out, 0} = sh("httpd --help")
     assert out =~ "httpd - web server" and out =~ "usage: httpd [-p PORT]"
-    refute Enum.any?(Lepton.Proc.list(), &(&1.cmd =~ "httpd --help" and &1.beam != self()))
+    # (no server left running; an entry of one just ended may linger a moment)
+    refute Enum.any?(Lepton.Proc.list(), &(&1.cmd =~ "httpd --help" and &1.beam != self() and Process.alive?(&1.beam)))
     # (root's commands too: the help isn't refused)
     assert {"sshd - " <> _, 0} = sh("sshd --help")
     # what passes it on: as text, or to the program it runs

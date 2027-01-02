@@ -15,14 +15,16 @@ defmodule Lepton.Script do
   COLUMNS=... LINES=...]` and ends with `Script done on DATE
   [COMMAND_EXIT_CODE="N"]`, as util-linux writes them. `-I FILE` logs
   the input too, `-B FILE` input and output in one file, `-T FILE` (or
-  `-t`, to standard error) the timing: a line `SECONDS BYTES` per piece
-  of output, as `scriptreplay` reads it. Exit status 0, or the session's
-  own with `-e`.
+  `-t`, to standard error) the timing, as `scriptreplay` reads it: a line
+  `SECONDS BYTES` per piece of output (util-linux's classic format), or,
+  when input is logged too (or with `-m advanced`), `O SECONDS BYTES` and
+  `I SECONDS BYTES`, in the order they came. Exit status 0, or the
+  session's own with `-e`.
   """
 
   alias Lepton.{IO, Keys, Proc, TTY}
 
-  @usage "script [-a] [-q] [-e] [-f] [-c COMMAND] [-I FILE] [-O FILE] [-B FILE] [-T FILE | -t[FILE]] [FILE]"
+  @usage "script [-a] [-q] [-e] [-f] [-c COMMAND] [-I FILE] [-O FILE] [-B FILE] [-T FILE | -t[FILE]] [-m classic|advanced] [FILE]"
 
   def usage, do: @usage
 
@@ -35,7 +37,7 @@ defmodule Lepton.Script do
   end
 
   def cli(args, ctx) do
-    o0 = %{append: false, quiet: false, return: false, command: nil, input: nil, output: nil, both: nil, timing: nil, file: nil}
+    o0 = %{append: false, quiet: false, return: false, command: nil, input: nil, output: nil, both: nil, timing: nil, file: nil, format: nil}
 
     case parse(args, o0) do
       {:error, msg} ->
@@ -48,8 +50,11 @@ defmodule Lepton.Script do
   end
 
   @takes %{"-c" => :command, "--command" => :command, "-I" => :input, "--log-in" => :input, "-O" => :output, "--log-out" => :output,
-           "-B" => :both, "--log-io" => :both, "-T" => :timing, "--log-timing" => :timing}
+           "-B" => :both, "--log-io" => :both, "-T" => :timing, "--log-timing" => :timing,
+           "-m" => :format, "--logging-format" => :format}
 
+  defp parse([], %{format: f}) when f not in [nil, "classic", "advanced"], do: {:error, "unsupported logging format: '#{f}' (classic or advanced)"}
+  defp parse([], %{format: "classic"} = o) when o.input != nil or o.both != nil, do: {:error, "the classic timing format can't tell input from output (-I, -B): use -m advanced"}
   defp parse([], o), do: {:ok, o}
   defp parse([f | rest], o) when f in ["-a", "--append"], do: parse(rest, %{o | append: true})
   defp parse([f | rest], o) when f in ["-q", "--quiet"], do: parse(rest, %{o | quiet: true})
@@ -94,7 +99,9 @@ defmodule Lepton.Script do
          {:ok, inp} <- if(in_log == out_log and out_log != nil, do: {:ok, out}, else: open_log(ctx, in_log, mode)),
          {:ok, timing} <- open_timing(ctx, o.timing, mode) do
       unless o.quiet, do: IO.puts(ctx, started(out_log, in_log))
-      status = session(ctx, o, %{out: out, in: inp, timing: timing})
+      # (input logged: the timing must say which is which)
+      format = if o.format == "advanced" or (o.format == nil and in_log != nil), do: :advanced, else: :classic
+      status = session(ctx, o, %{out: out, in: inp, timing: timing, format: format})
       for f <- Enum.uniq([out, inp, timing]), is_pid(f), do: File.close(f)
       unless o.quiet, do: IO.puts(ctx, "Script done.")
       if o.return, do: status, else: 0
@@ -202,19 +209,17 @@ defmodule Lepton.Script do
       {:script_output, data} ->
         IO.write(ctx, data)
         if logs.out, do: Elixir.IO.binwrite(logs.out, data)
-        loop(ctx, inner, ref, logs, timing(logs.timing, last, byte_size(data)))
+        loop(ctx, inner, ref, logs, timing(logs, "O", last, data))
 
       {:script_key, {:resize, rows, cols}} ->
         TTY.set_size(inner, {rows, cols})
         loop(ctx, inner, ref, logs, last)
 
       {:script_key, key} ->
-        typed(inner, logs, Keys.encode(key))
-        loop(ctx, inner, ref, logs, last)
+        loop(ctx, inner, ref, logs, typed(inner, logs, last, Keys.encode(key)))
 
       {:script_input, data} ->
-        typed(inner, logs, data)
-        loop(ctx, inner, ref, logs, last)
+        loop(ctx, inner, ref, logs, typed(inner, logs, last, data))
 
       {:DOWN, ^ref, :process, _, reason} ->
         # (output the session wrote before it ended is here by now: the terminal answers after it)
@@ -229,22 +234,32 @@ defmodule Lepton.Script do
       {:script_output, data} ->
         IO.write(ctx, data)
         if logs.out, do: Elixir.IO.binwrite(logs.out, data)
-        drain(ctx, logs, timing(logs.timing, last, byte_size(data)))
+        drain(ctx, logs, timing(logs, "O", last, data))
     after
       0 -> :ok
     end
   end
 
-  defp typed(inner, logs, data) do
-    if logs.in, do: Elixir.IO.binwrite(logs.in, data)
+  defp typed(inner, logs, last, data) do
     TTY.input(inner, data)
+
+    if logs.in do
+      Elixir.IO.binwrite(logs.in, data)
+      timing(logs, "I", last, data)
+    else
+      last
+    end
   end
 
-  defp timing(nil, last, _n), do: last
+  # A timing line for a piece of output (O) or input (I); classic: output only.
+  defp timing(%{timing: nil}, _type, last, _data), do: last
+  defp timing(%{format: :classic}, "I", last, _data), do: last
+  defp timing(%{format: :advanced, out: nil}, "O", last, _data), do: last
 
-  defp timing(dest, last, n) do
+  defp timing(%{timing: dest, format: format}, type, last, data) do
     now = System.monotonic_time(:microsecond)
-    line = :io_lib.format(~c"~.6f ~b~n", [(now - last) / 1_000_000, n]) |> Elixir.IO.iodata_to_binary()
+    line = :io_lib.format(~c"~.6f ~b~n", [(now - last) / 1_000_000, byte_size(data)]) |> Elixir.IO.iodata_to_binary()
+    line = if format == :advanced, do: type <> " " <> line, else: line
 
     case dest do
       {:stderr, dev} -> IO.write(dev, line)

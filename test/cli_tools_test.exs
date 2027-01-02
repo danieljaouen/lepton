@@ -1,5 +1,5 @@
 defmodule Lepton.CliToolsTest do
-  # timeout, namei, shuf, script and column; printf's and tr's escapes.
+  # timeout, namei, shuf, script, scriptreplay and column; printf's and tr's escapes.
   use ExUnit.Case
   import Lepton.TestHelpers
 
@@ -199,5 +199,57 @@ defmodule Lepton.CliToolsTest do
     log = File.read!(Path.join(dir, "log"))
     assert log =~ "after-2" and log =~ "30 100"
     assert log =~ ~s([COMMAND_EXIT_CODE="4"])
+  end
+
+  test "scriptreplay plays back what script recorded, at its speed (-d faster, -m at most); classic and advanced timing", %{dir: dir} do
+    home = tmp_dir("cli-home")
+    sh("script -q -T t -c 'echo one; sleep 0.3; echo two' log > /dev/null", cwd: dir)
+    {r, ms} = timed(fn -> sh("scriptreplay t log", cwd: dir) end)
+    assert r == {"one\r\ntwo\r\n", 0}
+    assert ms >= 250
+    {r, ms} = timed(fn -> sh("scriptreplay -d 100 t log", cwd: dir) end)
+    assert r == {"one\r\ntwo\r\n", 0}
+    assert ms < 200
+    assert {"one\r\ntwo\r\n", 0} = sh("scriptreplay -m 0.01 -t t -s log", cwd: dir)
+    assert {"one\r\ntwo\r\n", 0} = sh("scriptreplay t log 50", cwd: dir)
+
+    # input logged: advanced timing (O and I lines), -x in replays the input
+    sh("echo 'echo hi-$((2 * 3))' | script -q -B io -T t2 > /dev/null", cwd: dir, home: home)
+    timing = File.read!(Path.join(dir, "t2"))
+    assert timing =~ ~r/^I \d+\.\d{6} \d+$/m and timing =~ ~r/^O \d+\.\d{6} \d+$/m
+    {out, 0} = sh("scriptreplay -T t2 -B io -d 1000", cwd: dir)
+    assert out =~ "hi-6\r\n" and not String.contains?(out, "\x04")
+    assert {"echo hi-$((2 * 3))\n\x04", 0} = sh("scriptreplay -T t2 -B io -x in -d 1000", cwd: dir)
+    sh("echo 'echo hey' | script -q -I in -O out -T t3 > /dev/null", cwd: dir, home: home)
+    assert {"echo hey\n\x04", 0} = sh("scriptreplay -T t3 -I in -O out -x in -d 1000", cwd: dir)
+    assert Lepton.ScriptReplay.parse_timing("0.5 3\nH 0.0 TERM xterm\nO 0.25 2\nI 1 4\nS 0.1 SIGWINCH\nnonsense\n") ==
+             [{:out, 0.5, 3}, {:skip, 0.0, 0}, {:out, 0.25, 2}, {:in, 1.0, 4}, {:skip, 0.1, 0}]
+
+    # mistakes
+    assert {"", 1} = sh("scriptreplay", cwd: dir)
+    assert {"", 1} = sh("scriptreplay no-such-timing", cwd: dir)
+    assert {"", 1} = sh("scriptreplay -d 0 t log", cwd: dir)
+    assert {"", 1} = sh("script -q -m classic -B x -T tx -c true", cwd: dir)
+  end
+
+  test "scriptreplay on a terminal: Space pauses, → steps, q stops; the terminal is cooked again", %{dir: dir} do
+    File.write!(Path.join(dir, "log"), "Script started on 2027-01-02 10:00:00+00:00 [TERM=\"xterm\"]\nabcdef")
+    File.write!(Path.join(dir, "timing"), "0.0 2\n5.0 2\n5.0 2\n")
+    {:ok, tty} = TTY.start(backend: {Capture, nil})
+    {_, agent} = :sys.get_state(tty).backend
+    ctx = %Lepton.Ctx{cwd: dir, env: %{"HOME" => dir}, tty: tty, stdin: tty, stdout: tty, stderr: tty, user: "root"}
+    run = Task.async(fn -> Lepton.Shell.Exec.exec("scriptreplay", ["timing", "log"], %Lepton.Shell{ctx: ctx}) end)
+    seen = fn text -> Enum.any?(1..60, fn _ -> Capture.output(agent) == text || (Process.sleep(25) && false) end) end
+
+    assert seen.("ab")
+    TTY.input(tty, " ")
+    Process.sleep(100)
+    # (paused: → shows the next step at once, not 5 s later)
+    TTY.input(tty, "\e[C")
+    assert seen.("abcd")
+    TTY.input(tty, "q")
+    assert Task.await(run, 2000) == 0
+    assert Capture.output(agent) == "abcd"
+    assert TTY.mode(tty) == :cooked
   end
 end

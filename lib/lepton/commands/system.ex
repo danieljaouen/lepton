@@ -682,8 +682,13 @@ defmodule Lepton.Commands.System do
   end
 
   defcmd "script", "record a terminal session (a shell, or -c COMMAND) in a file, a typescript, as util-linux's script",
-    usage: "script [-a] [-q] [-e] [-f] [-c COMMAND] [-I FILE] [-O FILE] [-B FILE] [-T FILE | -t[FILE]] [FILE]" do
+    usage: "script [-a] [-q] [-e] [-f] [-c COMMAND] [-I FILE] [-O FILE] [-B FILE] [-T FILE | -t[FILE]] [-m classic|advanced] [FILE]" do
     Lepton.Script.cli(args, ctx)
+  end
+
+  defcmd "scriptreplay", "play back a session script recorded, at its own speed (faster with -d), from its timing file",
+    usage: "scriptreplay [-t] TIMING [TYPESCRIPT [DIVISOR]] | scriptreplay -T TIMING [-s FILE | -O FILE | -I FILE | -B FILE] [-d DIVISOR] [-m MAXDELAY] [-x out|in]" do
+    Lepton.ScriptReplay.cli(args, ctx)
   end
 
   defcmd "watch", "execute a program periodically, showing output fullscreen", usage: "watch [-n SECS] COMMAND" do

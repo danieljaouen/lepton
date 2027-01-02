@@ -2,7 +2,7 @@
 title: Tables, random picks and time limits
 order: 9
 section: shell
-summary: column lays text out as a table, shuf picks at random, timeout stops what runs too long, namei follows a path, and script records a session.
+summary: column lays text out as a table, shuf picks at random, timeout stops what runs too long, namei follows a path, and script records a session for scriptreplay to play back.
 ---
 
 # Tables, random picks and time limits
@@ -95,10 +95,22 @@ cat test-run.log                    # shows the session again, colours too
 
 Inside the session everything works as usual: Ctrl-C, full-screen
 programs like `le` and `top`, and resizing the window. `-a` adds to the
-file rather than replacing it, `-I` records what you typed as well, and
-`-T` writes timing for `scriptreplay`.
+file rather than replacing it, and `-I` records what you typed as well.
 
-<!-- commands: column shuf timeout namei script -->
+With `-T`, `script` also writes down when each piece of output came, and
+`scriptreplay` plays the session back at that speed, like a video of the
+terminal:
+
+```sh
+script -T timing.log demo.log       # ... work, then exit
+scriptreplay timing.log demo.log
+scriptreplay timing.log demo.log 3  # three times as fast
+```
+
+While it plays, Space pauses (→ then steps), ↑ and ↓ change the speed,
+and `q` stops.
+
+<!-- commands: column shuf timeout namei script scriptreplay -->
 
 ## See also
 
